@@ -48,6 +48,8 @@ const SUITES = [
   // suite, so a revert of the deletion cannot take the check with it (FOR-231).
   ['checkin record (FOR-231)', 'checkin-record.mjs'],
   ['program lineup (FOR-225)', 'program-lineup.mjs'],
+  // Curated demo video or a search fallback — its own suite (FOR-365).
+  ['exercise videos (FOR-365)', 'exercise-videos.mjs'],
   // The prep slot, the jump ramp and the ground-contact ceiling — its own suite,
   // so a revert of the prep cannot take the check that would catch it (FOR-244).
   ['ballistic load (FOR-244)', 'ballistic-load.mjs'],
