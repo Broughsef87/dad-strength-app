@@ -309,12 +309,14 @@ const CG: SlotMeso[] = [
   { names: ['Close-Grip Bench Press', 'Close-Grip Bench Press', 'Close-Grip Bench Press', 'Close-Grip Bench Press'], sets: 3, reps: 5, pctStart: 75, pctStep: 1 },
 ]
 
-// Saturday — Trap-bar deadlift, moderate. Replaces the heavy conventional and
-// deficit deadlifts. Off the deadlift max.
-const TB: SlotMeso[] = [
-  { names: ['Trap-Bar Deadlift', 'Deficit Trap-Bar Deadlift', 'Trap-Bar Deadlift, Pause Below Knee', 'Trap-Bar Deadlift'], offsets: [0, -5, -5, 0], sets: 4, reps: 5, pctStart: 65, pctStep: 2.5, note: 'Moderate: fast off the floor, nothing grinds. Deficit: stand on a 1-2" plate.' },
-  { names: ['Trap-Bar Deadlift', 'Trap-Bar Deadlift, Pause Below Knee', 'Deficit Trap-Bar Deadlift', 'Trap-Bar Deadlift'], offsets: [0, -5, -5, 0], sets: 4, reps: 4, pctStart: 70, pctStep: 2.5, note: 'Moderate: fast off the floor, nothing grinds.' },
-  { names: ['Trap-Bar Deadlift', 'Trap-Bar Deadlift', 'Trap-Bar Deadlift', 'Trap-Bar Deadlift'], sets: 3, reps: 3, pctStart: 75, pctStep: 2.5, note: 'Moderate: fast off the floor, nothing grinds.' },
+// Saturday — conventional deadlift, moderate. Off the deadlift max. Andrew
+// moved it back from the trap bar (2026-11-28). No deficit week: a deficit
+// conventional pull takes the knees deeper than the trap bar did, so
+// tempo takes its week.
+const DL: SlotMeso[] = [
+  { names: ['Deadlift', 'Tempo Deadlift (3s Lower)', 'Pause Deadlift, Below Knee', 'Deadlift'], offsets: [0, -5, -5, 0], sets: 4, reps: 5, pctStart: 65, pctStep: 2.5, note: 'Moderate: fast off the floor, nothing grinds.' },
+  { names: ['Deadlift', 'Pause Deadlift, Below Knee', 'Tempo Deadlift (3s Lower)', 'Deadlift'], offsets: [0, -5, -5, 0], sets: 4, reps: 4, pctStart: 70, pctStep: 2.5, note: 'Moderate: fast off the floor, nothing grinds.' },
+  { names: ['Deadlift', 'Deadlift', 'Deadlift', 'Deadlift'], sets: 3, reps: 3, pctStart: 75, pctStep: 2.5, note: 'Moderate: fast off the floor, nothing grinds.' },
 ]
 
 // Rotating accessories — one rotation per block (Build, Strength, Peak).
@@ -333,7 +335,7 @@ const SHOULDER_W: Four<string> = ['Face Pull', 'Band Pull-Apart', 'Face Pull', '
 const ARMS: Four<string> = ['Overhead Triceps Extension', 'Hammer Curl', 'Skull Crusher', 'Incline DB Curl']
 const HIP: Four<string> = ['Hip Thrust', 'Single-Leg Hip Thrust', 'B-Stance Hip Thrust', 'KB Swing']
 const LOW_BACK: Four<string> = ['45° Back Extension', 'Reverse Hyper', 'Banded Good Morning', '45° Back Extension']
-const TRUNK: Four<string> = ['Pallof Press', 'Landmine Rotation', 'Copenhagen Plank', 'Half-Kneeling Cable Chop']
+const TRUNK: Four<string> = ['Ab Wheel Rollout', 'Landmine Rotation', 'Copenhagen Plank', 'Half-Kneeling Cable Chop']
 const MEDBALL: Four<string> = ['Med-Ball Scoop Toss', 'Med-Ball Overhead Backward Throw', 'Med-Ball Rotational Side Throw', 'Med-Ball Chest Pass']
 const DB_ROW: Four<string> = ['One-Arm DB Row', 'Kroc Row', 'Pendlay Row', 'One-Arm DB Row']
 const REAR_DELT: Four<string> = ['Rear Delt Fly', 'Face Pull', 'Band Pull-Apart', 'Reverse Pec Deck']
@@ -563,19 +565,19 @@ function buildDay(weekNumber: number, dayNumber: number, maxes: Record<string, n
           lift('front_squat', FS[m], 'front_squat', SQUAT_CEILING, undefined, CHART),
           rotating('acc_hip', HIP, w, 3, 8),
           rotating('acc_lowback', LOW_BACK, w, 3, 12),
-          rotating('acc_trunk', TRUNK, w, 3, 10, 'Per side where it is one-sided. Rotation and anti-rotation are what rugby and hockey ask for.'),
+          rotating('acc_trunk', TRUNK, w, 3, 10, 'Per side where it is one-sided. Rollouts: slow out, as far as you can hold a flat back. Rotation and anti-rotation are what rugby and hockey ask for.'),
         ]),
       }
     case 6:
       return {
         dayNumber, dayName: 'Strict Press + Close-Grip + Hinge', dayType: 'gym',
-        sessionIntent: pos.isDeload ? 'Deload — move, don\'t grind.' : 'Throws to wake up, strict press, close-grip bench, a moderate trap-bar pull, back and rear delts.',
+        sessionIntent: pos.isDeload ? 'Deload — move, don\'t grind.' : 'Throws to wake up, strict press, close-grip bench, a moderate deadlift, back and rear delts.',
         items: deload([
           rotating('acc_medball', MEDBALL, w, 4, 3, 'Explosive, no landing. Full reset between throws.'),
           // A short Saturday keeps the press and the pull, not the warm-up throws.
           lift('ohp_press', OHP[m], 'ohp', undefined, { shortDay: true }, PRESS_CHART),
           lift('cg_bench', CG[m], 'bench', undefined, undefined, CHART),
-          lift('sat_dl', TB[m], 'deadlift', undefined, { shortDay: true }, CHART),
+          lift('sat_dl', DL[m], 'deadlift', undefined, { shortDay: true }, CHART),
           rotating('acc_db_row', DB_ROW, w, 3, 10),
           rotating('acc_rear_delt', REAR_DELT, w, 3, 15),
         ]),
@@ -594,7 +596,7 @@ export const hybridPower: ProgramConfig = {
   name: 'Power Dad',
   tagline: 'Athletic power · sprint return · knees first',
   description:
-    'Built to make you a faster, leaner, more powerful athlete without wrecking your knees. Four gym days: snatch, moderate back squat and heavy bench on Monday; push press and upper on Wednesday; cleans and a moderate front squat on Friday; strict press, close-grip bench and a trap-bar pull on Saturday. Thursday brings sprinting and jumping back on a slow, level-by-level ramp, then 15 minutes of low-impact engine. Every lift rotates through weekly variations: pauses, tempos, 1¼ reps, deficits, hang positions. Five days a week, 6 blocks max per gym day. 13-week macro: build, strength, peak, deload week 12, test week 13.',
+    'Built to make you a faster, leaner, more powerful athlete without wrecking your knees. Four gym days: snatch, moderate back squat and heavy bench on Monday; push press and upper on Wednesday; cleans and a moderate front squat on Friday; strict press, close-grip bench and a moderate deadlift on Saturday. Thursday brings sprinting and jumping back on a slow, level-by-level ramp, then 15 minutes of low-impact engine. Every lift rotates through weekly variations: pauses, tempos, 1¼ reps, deficits, hang positions. Five days a week, 6 blocks max per gym day. 13-week macro: build, strength, peak, deload week 12, test week 13.',
   daysPerWeek: 5,
   gymDayNumbers: [1, 3, 5, 6],
   macroWeeks: 13,
@@ -604,7 +606,7 @@ export const hybridPower: ProgramConfig = {
     { key: 'back_squat', label: 'Back Squat', hint: 'Best recent single (lbs)' },
     { key: 'front_squat', label: 'Front Squat', hint: 'Best recent single (lbs)' },
     { key: 'bench', label: 'Bench Press', hint: 'Best recent single (lbs)' },
-    { key: 'deadlift', label: 'Deadlift', hint: 'Best recent single — the trap-bar pull keys off this' },
+    { key: 'deadlift', label: 'Deadlift', hint: 'Best recent single — the Saturday deadlift keys off this' },
     { key: 'ohp', label: 'Overhead Press', hint: 'Strict press single — estimate: best 5×5 × 1.15' },
   ],
   rampLabel: (weekNumber, from) => `Thursday sprint return: ${LEVEL_COPY[sprintLevel(weekNumber, from)]}`,

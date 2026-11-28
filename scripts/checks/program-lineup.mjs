@@ -127,7 +127,7 @@ for (const [slug, p] of Object.entries(PROGRAMS)) {
   assert(fri.items.some((i) => i.kind === 'lift' && /clean/i.test(i.name)), 'Power Dad W1 Friday reduced keeps the clean')
   const sat = PROGRAMS['hybrid-power'].buildDay(1, 6, MAXES, {}, { timeConstrained: true })
   const names = sat.items.map((i) => i.name)
-  assert(names.join('|') === 'Overhead Press|Trap-Bar Deadlift', `Power Dad W1 Saturday reduced keeps the press and the pull — got ${names.join(', ')}`)
+  assert(names.join('|') === 'Overhead Press|Deadlift', `Power Dad W1 Saturday reduced keeps the press and the pull — got ${names.join(', ')}`)
   const intent = sat.sessionIntent.toLowerCase()
   assert(sat.items.every((i) => intent.includes(i.name.toLowerCase())), 'Power Dad W1 D6: the intent names what it keeps')
   assert(!/throws|close-grip|rear delt/.test(intent), `Power Dad W1 D6: the intent no longer names dropped work — "${sat.sessionIntent}"`)
