@@ -81,6 +81,7 @@ const SUITES = [
   ['exercise library (FOR-350)', 'exercise-library.mjs'],
   ['evening review + on awakening', 'evening.mjs'],
   ['lights on the classic lifts', 'lights.mjs'],
+  ['banned exercises (Andrew)', 'banned-exercises.mjs'],
   ['fuel solve (FOR-177)', 'fuel-solve.mjs'],
   // Its own suite, not a section of fuel-solve: a revert of the rotations
   // feature must not take the check that would catch the revert with it.
