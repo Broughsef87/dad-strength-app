@@ -40,7 +40,7 @@ export default function SetRow({
       </div>
 
       <div className="flex-grow min-w-0">
-        <p className={`font-display font-semibold text-sm lowercase truncate transition-colors ${isDone ? 'text-brand' : 'text-foreground'}`}>
+        <p className={`font-display font-semibold text-sm lowercase break-words transition-colors ${isDone ? 'text-brand' : 'text-foreground'}`}>
           {set.exercise}
         </p>
         <div className="flex items-center gap-2 mt-0.5">
