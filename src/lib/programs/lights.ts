@@ -39,7 +39,7 @@ const CLASSIC_MAX_KEYS = new Set(['snatch', 'clean_jerk'])
  */
 export function usesLights(slot: string, name: string, maxKey: string | undefined): boolean {
   if (!maxKey || !CLASSIC_MAX_KEYS.has(maxKey)) return false
-  // A complex ("Clean Pull + Power Clean") is rated on the lift it finishes
+  // A complex ("Clean Pull + 2 Power Cleans") is rated on the lift it finishes
   // with: you make or miss the clean, not the pull in front of it.
   const last = name.split(' + ').pop() ?? name
   const s = `${slot} ${last}`.toLowerCase()

@@ -296,7 +296,7 @@ const PP: SlotMeso[] = [
 const CL: SlotMeso[] = [
   // Andrew 2026-11-29: complexes in Build and Strength, the same each week.
   { names: same('Clean Pull + Hang Power Clean + Power Clean'), sets: 4, reps: 1, pctStart: 70, pctStep: 1.5, targetRpe: 7, note: `${COMPLEX_NOTE} Catch the cleans above parallel.` },
-  { names: same('Clean Pull + Power Clean'), sets: 4, reps: 1, pctStart: 75, pctStep: 1.5, targetRpe: 8, note: `${COMPLEX_NOTE} Same weight across.` },
+  { names: same('Clean Pull + 2 Power Cleans'), sets: 4, reps: 1, pctStart: 75, pctStep: 1.5, targetRpe: 8, note: 'One complex per set: one clean pull, then two power cleans, no rest between. Same weight across. Lights rate the whole complex.' },
   {
     names: ['Power Clean', 'Power Clean', 'Power Clean', 'Power Clean'], sets: 3, reps: 1, pctStart: 82, pctStep: 0.5, targetRpe: 8,
     sequence: [

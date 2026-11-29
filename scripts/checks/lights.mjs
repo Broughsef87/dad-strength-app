@@ -21,7 +21,7 @@ eq(usesLights('pd_jerk', 'Jerk from Rack', 'clean_jerk'), true, 'jerk gets light
 eq(usesLights('pd_snatch_heavy', 'Snatch — Heavy Single', 'snatch'), true, 'heavy climb gets lights')
 eq(usesLights('pd_snatch_pull', 'Snatch Pull', 'snatch'), false, 'a pull keeps RPE')
 eq(usesLights('push_press', 'Push Press', 'clean_jerk'), false, 'a press keeps RPE')
-eq(usesLights('cl_top', 'Clean Pull + Power Clean', 'clean_jerk'), true, 'a complex ending in a clean gets lights')
+eq(usesLights('cl_top', 'Clean Pull + 2 Power Cleans', 'clean_jerk'), true, 'a complex ending in a clean gets lights')
 eq(usesLights('cl_top', 'Clean Pull + Hang Power Clean + Power Clean', 'clean_jerk'), true, 'pull + hang + power gets lights')
 eq(usesLights('cl_top', 'Power Clean + Front Squat', 'clean_jerk'), false, 'a complex ending in a squat keeps RPE')
 eq(usesLights('sn_back', 'Overhead Squat', 'snatch'), false, 'a squat keeps RPE')
