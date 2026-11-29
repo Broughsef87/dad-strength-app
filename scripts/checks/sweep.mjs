@@ -150,7 +150,7 @@ for (const [slot, names] of whole) {
   else assert(names.size === 1, `${slot}: one exercise all macro — got ${[...names].join(' / ')}`)
 }
 // The classic lifts as Andrew wrote them.
-const OLY = { sn_top: [1, 'Hang Snatch', 3, 'Power Snatch', 2], cl_top: [5, 'Clean Pull + Hang Power Clean + Power Clean', 1, 'Clean Pull + Power Clean', 1] }
+const OLY = { sn_top: [1, 'Hang Snatch', 3, 'Power Snatch', 2], cl_top: [5, 'Clean Pull + Hang Power Clean + Power Clean', 1, 'Clean Pull + 2 Power Cleans', 1] }
 for (const [slot, [d, b1, r1, b2, r2]] of Object.entries(OLY)) {
   for (let wk = 1; wk <= 11; wk++) {
     const it = lifts(app.buildDay(wk, d, MAXES, {}, {})).find((i) => i.slot === slot)
