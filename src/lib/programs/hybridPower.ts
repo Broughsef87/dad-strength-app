@@ -214,9 +214,16 @@ function liftFromSlot(
   }
 }
 
+/**
+ * Accessories that load the spine or the hamstrings eccentrically never go to
+ * failure: their RPE stops at 9 while the rest of the block climbs to 10.
+ */
+const RPE9_CAP = /romanian deadlift|good morning|nordic/i
+
 /** RPE accessory. Rotating ones take the week's name from a four-name rotation. */
 function accessory(slot: string, name: string, sets: number, reps: number, note?: string, rpe = 7): LiftPrescription {
-  return { kind: 'lift', slot, name, sets, reps, rpe, note }
+  const capped = RPE9_CAP.test(name) ? Math.min(rpe, 9) : rpe
+  return { kind: 'lift', slot, name, sets, reps, rpe: capped, note }
 }
 
 function rotating(slot: string, names: Four<string>, weekInMeso: number, sets: number, reps: number, note?: string, rpe?: number): LiftPrescription {
@@ -356,11 +363,13 @@ const DB_ROW = per('One-Arm DB Row', 'Meadows Row', 'Kroc Row')
 const REAR_DELT = per('Rear Delt Fly', 'Reverse Pec Deck', 'Face Pull')
 
 // Wednesday — Barbell row, a main lift off its own max (Andrew 2026-11-29:
-// "rows (barbell) should be considered main compound lifts").
+// "rows (barbell) should be considered main compound lifts"). The scheme is the
+// one he approved: 4×6 @ 68-74%, 4×5 @ 74-80%, 4×4 @ 80-85% (at a 255 row:
+// 175-190, 190-205, 205-215).
 const ROW: SlotMeso[] = [
-  { names: same('Pause Barbell Row (1s at chest)'), sets: 4, reps: 8, pctStart: 65, pctStep: 2, note: 'Pull to the chest, hold a second, lower under control. Flat back, no heave.' },
-  { names: same('Pendlay Row'), sets: 4, reps: 6, pctStart: 72, pctStep: 2, note: 'Dead stop on the floor every rep. Explode up, flat back.' },
-  { names: same('Barbell Row'), sets: 4, reps: 5, pctStart: 78, pctStep: 2, note: 'Strict, a little body English at most.' },
+  { names: same('Pause Barbell Row (1s at chest)'), sets: 4, reps: 6, pctStart: 68, pctStep: 2, note: 'Pull to the chest, hold a second, lower under control. Flat back, no heave.' },
+  { names: same('Pendlay Row'), sets: 4, reps: 5, pctStart: 74, pctStep: 2, note: 'Dead stop on the floor every rep. Explode up, flat back.' },
+  { names: same('Barbell Row'), sets: 4, reps: 4, pctStart: 80, pctStep: 2.5, note: 'Strict, a little body English at most.' },
 ]
 
 // ═══════════════════════════════════════════════════════════════════════════════
