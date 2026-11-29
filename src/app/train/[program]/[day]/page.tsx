@@ -557,13 +557,6 @@ function LiftCard({ item, index, initialLogs, onLog, onSwap, history, onSetCompl
   return (
     <div className={` relative bg-card border transition-colors overflow-hidden ${allDone ? 'border-brand/50' : 'border-border'}`}>
       <div className="absolute top-0.5 right-0.5 z-10 flex items-center">
-        <ExerciseVideoButton name={item.name} />
-        {onSwap && (
-          <button onClick={onSwap} title="Substitute exercise"
-            className="p-2 text-muted-foreground/70 hover:text-brand transition-colors">
-            <Repeat size={12} />
-          </button>
-        )}
         {onRemove && (
           <button onClick={onRemove} title="Remove from today's session"
             className="p-2 text-muted-foreground/70 hover:text-brand transition-colors">
@@ -655,6 +648,19 @@ function LiftCard({ item, index, initialLogs, onLog, onSwap, history, onSetCompl
         </div>
       </button>
 
+      {/* watch + swap: labelled quiet pills under the name, thumb-sized, so
+          they read as controls. Remove stays a small × in the corner, apart
+          from them, so it is not hit by accident. Quiet, not volt: volt is one
+          control per screen and these repeat on every card. */}
+      <div className="px-4 pb-2 flex flex-wrap gap-2">
+        <ExerciseVideoButton name={item.name} />
+        {onSwap && (
+          <button onClick={onSwap} title="Substitute exercise"
+            className="pill-quiet inline-flex items-center gap-1.5 min-h-[44px] px-4 text-sm lowercase">
+            <Repeat size={14} aria-hidden="true" /> swap
+          </button>
+        )}
+      </div>
       {item.subbedFrom && (
         <p className="px-4 pb-1 eyebrow-mono">SUB // WAS {item.subbedFrom.toUpperCase()}</p>
       )}
@@ -887,13 +893,6 @@ function PlyoCard({ item, index, initialLogs, onLog, onSwap, onSetComplete, onSe
   return (
     <div className={` relative bg-card border transition-colors overflow-hidden ${allDone ? 'border-brand/50' : 'border-border'}`}>
       <div className="absolute top-0.5 right-0.5 z-10 flex items-center">
-        <ExerciseVideoButton name={item.name} />
-        {onSwap && (
-          <button onClick={onSwap} title="Substitute exercise"
-            className="p-2 text-muted-foreground/70 hover:text-brand transition-colors">
-            <Repeat size={12} />
-          </button>
-        )}
         {onRemove && (
           <button onClick={onRemove} title="Remove from today's session"
             className="p-2 text-muted-foreground/70 hover:text-brand transition-colors">
@@ -919,6 +918,19 @@ function PlyoCard({ item, index, initialLogs, onLog, onSwap, onSetComplete, onSe
             <span key={i} className={`ammo-cell ${s.done ? 'spent' : ''}`} />
           ))}
         </div>
+      </div>
+      {/* watch + swap: labelled quiet pills under the name, thumb-sized, so
+          they read as controls. Remove stays a small × in the corner, apart
+          from them, so it is not hit by accident. Quiet, not volt: volt is one
+          control per screen and these repeat on every card. */}
+      <div className="px-4 pb-2 flex flex-wrap gap-2">
+        <ExerciseVideoButton name={item.name} />
+        {onSwap && (
+          <button onClick={onSwap} title="Substitute exercise"
+            className="pill-quiet inline-flex items-center gap-1.5 min-h-[44px] px-4 text-sm lowercase">
+            <Repeat size={14} aria-hidden="true" /> swap
+          </button>
+        )}
       </div>
       {item.subbedFrom && (
         <p className="px-4 pb-1 eyebrow-mono">SUB // WAS {item.subbedFrom.toUpperCase()}</p>
