@@ -19,13 +19,13 @@ export default function ExerciseVideoButton({ name }: { name: string }) {
   const trigger = useRef<HTMLButtonElement>(null)
   const close = () => { setOpen(false); trigger.current?.focus() }
   const video = videoFor(name)
-  const cls = 'p-2 text-muted-foreground hover:text-brand transition-colors'
+  const cls = 'pill-quiet inline-flex items-center gap-1.5 min-h-[44px] px-4 text-sm lowercase'
 
   if (video.kind === 'search') {
     return (
       <a href={video.searchUrl} target="_blank" rel="noopener noreferrer"
         title={`Watch how: ${name}`} aria-label={`Watch how to do ${name} on YouTube`} className={cls}>
-        <PlayCircle size={12} />
+        <PlayCircle size={14} aria-hidden="true" /> watch
       </a>
     )
   }
@@ -33,7 +33,7 @@ export default function ExerciseVideoButton({ name }: { name: string }) {
     <>
       <button ref={trigger} onClick={() => setOpen(true)} title={`Watch how: ${name}`}
         aria-label={`Watch how to do ${name}`} className={cls}>
-        <PlayCircle size={12} />
+        <PlayCircle size={14} aria-hidden="true" /> watch
       </button>
       {mounted && createPortal(<BottomSheet open={open} onClose={close} title={name.toLowerCase()}>
         <div className="relative w-full aspect-video bg-background overflow-hidden rounded-[12px]">
@@ -45,8 +45,8 @@ export default function ExerciseVideoButton({ name }: { name: string }) {
         </div>
         <div className="flex items-center justify-between gap-3 mt-3">
           <p className="eyebrow-mono">
-            {video.source ? `${video.source.toUpperCase()} · ` : ''}
-            <a href={video.watchUrl} target="_blank" rel="noopener noreferrer" className="underline">OPEN IN YOUTUBE</a>
+            {video.source ? `${video.source.toLowerCase()} · ` : ''}
+            <a href={video.watchUrl} target="_blank" rel="noopener noreferrer" className="underline">open in youtube</a>
           </p>
           <button onClick={close} autoFocus aria-label="Close video"
             className="p-2 text-muted-foreground hover:text-brand transition-colors">
