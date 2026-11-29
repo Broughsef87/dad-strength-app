@@ -34,12 +34,15 @@ const CLASSIC_MAX_KEYS = new Set(['snatch', 'clean_jerk'])
  * Does this lift get lights? The snatch and clean & jerk and their variations
  * (hang, pause, power, jerk from rack, the heavy climbs). Not the strength
  * work keyed off the same maxes: pulls, presses and squats are rated by RPE
- * like everything else. Slot AND name are checked, because mesos rotate a
+ * like everything else. A complex is judged by its last movement. Slot AND name are checked, because mesos rotate a
  * slot from one movement to another.
  */
 export function usesLights(slot: string, name: string, maxKey: string | undefined): boolean {
   if (!maxKey || !CLASSIC_MAX_KEYS.has(maxKey)) return false
-  const s = `${slot} ${name}`.toLowerCase()
+  // A complex ("Clean Pull + Power Clean") is rated on the lift it finishes
+  // with: you make or miss the clean, not the pull in front of it.
+  const last = name.split(' + ').pop() ?? name
+  const s = `${slot} ${last}`.toLowerCase()
   return !/pull|press|squat|deadlift|rdl/.test(s)
 }
 

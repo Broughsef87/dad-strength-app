@@ -30,12 +30,15 @@ export function youtubeSearchUrl(name: string): string {
 }
 
 export function videoFor(name: string, table: Map<string, CuratedVideo> = CURATED): ExerciseVideo {
-  // A variation with no pick of its own ("Hang Power Clean, Below Knee",
-  // "Snatch — Openers") plays its base lift's video: the part before the comma
-  // or the dash.
-  const base = name.split(/,| — /)[0]
+  // A complex ("Power Snatch + Hang Snatch, Below Knee") plays its first
+  // movement's video. A variation with no pick of its own ("Hang Power Clean,
+  // Below Knee", "Snatch — Openers") plays its base lift's video: the part
+  // before the comma or the dash.
+  const head = name.split(' + ')[0]
+  const base = head.split(/,| — /)[0]
   const v = table.get(normalizeExerciseName(name))
-    ?? (base !== name ? table.get(normalizeExerciseName(base)) : undefined)
+    ?? (head !== name ? table.get(normalizeExerciseName(head)) : undefined)
+    ?? (base !== head ? table.get(normalizeExerciseName(base)) : undefined)
   if (!v) return { kind: 'search', searchUrl: youtubeSearchUrl(name) }
   const start = v.start && v.start > 0 ? Math.floor(v.start) : undefined
   const q = new URLSearchParams({ rel: '0', modestbranding: '1', playsinline: '1' })
