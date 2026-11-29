@@ -568,7 +568,7 @@ function LiftCard({ item, index, initialLogs, onLog, onSwap, history, onSetCompl
       <button onClick={() => setExpanded(e => !e)} className="w-full text-left px-4 pt-6 pb-3">
         <div className="flex items-end justify-between gap-3">
           <div className="min-w-0">
-            <p className="font-display text-lg leading-tight lowercase text-foreground truncate">{item.name}</p>
+            <p className="font-display text-lg leading-tight lowercase text-foreground break-words text-balance">{item.name}</p>
             {/* Prescription readout — target weight is the hero */}
             {item.targetWeightLbs != null ? (
               <div className="flex items-baseline gap-2 mt-1.5 flex-wrap">
@@ -904,7 +904,7 @@ function PlyoCard({ item, index, initialLogs, onLog, onSwap, onSetComplete, onSe
         <div className="min-w-0 flex items-center gap-3">
           <Zap size={15} className="text-brand shrink-0" />
           <div className="min-w-0">
-            <p className="font-display text-lg leading-tight lowercase text-foreground truncate">{item.name}</p>
+            <p className="font-display text-lg leading-tight lowercase text-foreground break-words text-balance">{item.name}</p>
             {/* The intensity label comes from the PRESCRIPTION, not from the card.
                 It used to read MAX INTENT unconditionally, so a ramp week showed
                 "MAX INTENT" in the header above a note asking for three-quarter
