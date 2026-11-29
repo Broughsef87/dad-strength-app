@@ -156,52 +156,19 @@ const row = (slot, w, reps, week = 5, day = 2) =>
   }
   const wed = wk => hybridPower.buildDay(wk, 3, MAXES).items.find(i => i.slot === 'db_incline')
 
+  // Andrew 2026-11-29: the Wednesday press is an RPE accessory now, not a
+  // double-progression window. One press per block, RPE 7 → 10 inside it.
   const w1 = wed(1)
-  ok('power dad: Wednesday incline is a range slot',
-    w1?.name === 'Incline DB Press' && Array.isArray(w1?.repRange) && w1?.percent == null,
-    { name: w1?.name, repRange: w1?.repRange, percent: w1?.percent })
+  ok('power dad: Wednesday press is an RPE accessory, not a range slot',
+    w1?.name === 'Incline DB Press' && w1?.repRange == null && w1?.percent == null && w1?.rpe === 7,
+    { name: w1?.name, repRange: w1?.repRange, percent: w1?.percent, rpe: w1?.rpe })
   ok('power dad: no history → no invented weight', w1?.targetWeightLbs === undefined, w1?.targetWeightLbs)
-
-  // Every set at the TOP of the window → the next build must show +5 lb.
-  const [lo, hi] = w1.repRange
-  const logs = Array.from({ length: w1.sets }, () => ({
-    slot: 'db_incline', block_name: 'Incline DB Press', weight_lbs: 60, reps: hi,
-    completed: true, week_number: 1, day_number: 3, log_type: 'strength_set',
-  }))
-  const lt = loadTargets(doubleProgression(logs, {
-    ranges: { db_incline: w1.repRange }, steps: { db_incline: w1.loadStepLbs }, defaultStep: 5,
-  }))
-  ok('power dad: a topped-out session suggests +5 lb/hand', lt.db_incline === 65, lt)
-
-  const next = hybridPower.buildDay(2, 3, MAXES, {}, { loadTargets: lt })
-    .items.find(i => i.slot === 'db_incline')
-  ok('power dad: buildDay reads opts.loadTargets and prints 65 lb',
-    next?.targetWeightLbs === 65, next?.targetWeightLbs)
-
-  // ...and it HOLDS when a set falls short, rather than climbing on partial work.
-  const short = [
-    { slot: 'db_incline', block_name: 'Incline DB Press', weight_lbs: 60, reps: hi,
-      completed: true, week_number: 1, day_number: 3, log_type: 'strength_set' },
-    { slot: 'db_incline', block_name: 'Incline DB Press', weight_lbs: 60, reps: lo,
-      completed: true, week_number: 1, day_number: 3, log_type: 'strength_set' },
-  ]
-  const held = loadTargets(doubleProgression(short, {
-    ranges: { db_incline: w1.repRange }, steps: { db_incline: w1.loadStepLbs }, defaultStep: 5,
-  }))
-  ok('power dad: one set short of the top holds the load', held.db_incline === 60, held)
-
-  // The windows tighten across the macro the way the percentages used to.
-  ok('power dad: the window narrows and climbs meso to meso',
-    JSON.stringify([wed(1).repRange, wed(5).repRange, wed(9).repRange])
-      === JSON.stringify([[10, 12], [8, 10], [6, 8]]),
-    [wed(1)?.repRange, wed(5)?.repRange, wed(9)?.repRange])
-
-  // The day page discovers ranges by PROBING buildDay with no loadTargets, so a
-  // slot that only reveals its repRange once it already has a load would never
-  // be discovered at all. Probe-shaped call, deliberately.
-  const probe = hybridPower.buildDay(1, 3, MAXES, {}, { forceDeload: false })
-  ok('power dad: the probe build still advertises the range',
-    probe.items.some(i => i.slot === 'db_incline' && i.repRange), null)
+  ok('power dad: the press changes block to block',
+    JSON.stringify([wed(1).name, wed(5).name, wed(9).name]) === JSON.stringify(['Incline DB Press', 'DB Bench Press', 'Landmine Press']),
+    [wed(1)?.name, wed(5)?.name, wed(9)?.name])
+  ok('power dad: press RPE climbs 7/8/9/10, then 8/9/10 in the peak',
+    JSON.stringify([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(w => wed(w)?.rpe)) === JSON.stringify([7, 8, 9, 10, 7, 8, 9, 10, 8, 9, 10]),
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(w => wed(w)?.rpe))
 }
 
 // ── Regressions found against Andrew's real session 1, 2026-08-25 ───────────

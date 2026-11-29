@@ -2,14 +2,15 @@
 // Andrew 2026-11-29: "I hate floor press... there are about 20 things I think
 // produce better results." A banned movement never appears in any program,
 // any week, any day, and is never offered from the exercise library.
-// The list lives here, in the check's own file, so a revert of a program
-// cannot also take the ban with it. A new ban is one line below.
+// A new ban is one line in src/lib/programs/banned.ts.
 import { PROGRAMS } from '../../src/lib/programs/index.ts'
-import { EXERCISE_LIBRARY } from '../../src/lib/programs/exerciseLibrary.ts'
+import { searchLibrary } from '../../src/lib/programs/exerciseLibrary.ts'
+import { BANNED_EXERCISES } from '../../src/lib/programs/banned.ts'
 
-const BANNED = [
-  { name: 'floor press', re: /floor\s*press/i, since: '2026-11-29' },
-]
+// The list itself is src/lib/programs/banned.ts (one source of truth). The
+// floor of bans below is pinned here, so dropping one from the list fails.
+const PINNED = ['floor press', 'Y-raise', 'band pull-apart', 'band exercises']
+const BANNED = BANNED_EXERCISES
 
 const MAXES = {
   snatch: 185, clean_jerk: 225, back_squat: 315, front_squat: 265, bench: 225, deadlift: 405,
@@ -32,7 +33,13 @@ for (const [slug, p] of Object.entries(PROGRAMS)) {
     }
   }
 }
-for (const ex of EXERCISE_LIBRARY) test('exercise library', ex.name)
+for (const ex of searchLibrary('', null, 1e6).items) test('exercise library (offered)', ex.name)
+for (const n of PINNED) if (!BANNED.some((b) => b.name === n)) fails.push(`"${n}" was dropped from the banned list`)
+// The offered library really filters: a banned name typed in finds nothing.
+for (const q of ['floor press', 'y raise', 'pull apart', 'band']) {
+  const hits = searchLibrary(q, null, 1e6).items.filter((e) => BANNED.some((b) => b.re.test(e.name)))
+  if (hits.length) fails.push(`searching "${q}" still offers ${hits.map((e) => e.name).join(', ')}`)
+}
 
 if (seen < 1000) fails.push(`only ${seen} names checked: the sweep is not reaching the programs`)
 if (fails.length) {

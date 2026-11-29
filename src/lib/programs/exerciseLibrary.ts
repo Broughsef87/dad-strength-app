@@ -7,6 +7,8 @@
 import { OLY_IMPORTS } from './exerciseImports/oly'
 import { EXRX_IMPORTS, EXRX_AKAS } from './exerciseImports/exrx'
 
+import { isBannedExercise } from './banned'
+
 export interface LibraryExercise {
   name: string
   cat: ExerciseCategory
@@ -282,7 +284,7 @@ export function searchLibrary(
     const names = [e.name, ...(e.aka ?? [])].map(normalizeExerciseName)
     return names.includes(q) ? 0 : names.some((n) => n.startsWith(q)) ? 1 : 2
   }
-  const all = library.filter(hit)
+  const all = library.filter((e) => !isBannedExercise(e.name) && hit(e))
   if (q) all.sort((a, b) => rank(a) - rank(b))
   return { items: all.slice(0, limit), total: all.length }
 }
