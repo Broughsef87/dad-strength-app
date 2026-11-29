@@ -348,6 +348,8 @@ const SHOULDER_W = per('Face Pull', 'Rear Delt Fly', 'Rear Delt DB Row')
 const ARMS = per('Overhead Triceps Extension', 'Skull Crusher', 'Rope Pushdown')
 const HIP = per('Hip Thrust', 'B-Stance Hip Thrust', 'Single-Leg Hip Thrust')
 const LOW_BACK = per('45° Back Extension', 'Reverse Hyper', 'Good Morning')
+// Andrew 2026-11-29: dips go where there is room — Friday, the shortest day.
+const DIP = per('Weighted Dip', 'Weighted Dip, Pause at Bottom', 'Weighted Dip, 3s Lower')
 const TRUNK = per('Ab Wheel Rollout', 'Hanging Leg Raise', 'Landmine Rotation')
 const MEDBALL = per('Med-Ball Scoop Toss', 'Med-Ball Rotational Side Throw', 'Med-Ball Overhead Backward Throw')
 const DB_ROW = per('One-Arm DB Row', 'Meadows Row', 'Kroc Row')
@@ -581,12 +583,13 @@ function buildDay(weekNumber: number, dayNumber: number, maxes: Record<string, n
     case 5:
       return {
         dayNumber, dayName: 'Clean + Front Squat', dayType: 'gym',
-        sessionIntent: pos.isDeload ? 'Deload — a few crisp cleans, nothing else heavy.' : 'Cleans first, then a moderate front squat, hips, low back and trunk.',
+        sessionIntent: pos.isDeload ? 'Deload — a few crisp cleans, nothing else heavy.' : 'Cleans first, then a moderate front squat, hips, low back, dips and trunk.',
         items: deload([
           lift('cl_top', CL[m], 'clean_jerk'),
           lift('front_squat', FS[m], 'front_squat', SQUAT_CEILING, undefined, CHART),
           rotating('acc_hip', HIP[m], w, 3, 8, undefined, r),
           rotating('acc_lowback', LOW_BACK[m], w, 3, 12, undefined, r),
+          rotating('acc_dip', DIP[m], w, 3, 8, undefined, r),
           rotating('acc_trunk', TRUNK[m], w, 3, 10, undefined, r),
         ]),
       }
