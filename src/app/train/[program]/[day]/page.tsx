@@ -26,6 +26,7 @@ import {
 import { computeAdjustments, RPE_HINTS } from '../../../../lib/programs/autoreg'
 import { LIGHTS_LABEL, LIGHTS_HINT, usesLights, isLights, shouldAskDeload } from '../../../../lib/programs/lights'
 import DeloadAsk from '../../../../components/DeloadAsk'
+import ExerciseVideoButton from '../../../../components/workout/ExerciseVideoButton'
 import { findOrCreateSession } from '../../../../lib/sessionLookup'
 import { doubleProgression, loadTargets as toLoadTargets } from '../../../../lib/programs/progression'
 import { EXERCISE_LIBRARY, CATEGORY_LABELS, ExerciseCategory, searchLibrary, normalizeExerciseName } from '../../../../lib/programs/exerciseLibrary'
@@ -556,6 +557,7 @@ function LiftCard({ item, index, initialLogs, onLog, onSwap, history, onSetCompl
   return (
     <div className={` relative bg-card border transition-colors overflow-hidden ${allDone ? 'border-brand/50' : 'border-border'}`}>
       <div className="absolute top-0.5 right-0.5 z-10 flex items-center">
+        <ExerciseVideoButton name={item.name} />
         {onSwap && (
           <button onClick={onSwap} title="Substitute exercise"
             className="p-2 text-muted-foreground/70 hover:text-brand transition-colors">
@@ -885,6 +887,7 @@ function PlyoCard({ item, index, initialLogs, onLog, onSwap, onSetComplete, onSe
   return (
     <div className={` relative bg-card border transition-colors overflow-hidden ${allDone ? 'border-brand/50' : 'border-border'}`}>
       <div className="absolute top-0.5 right-0.5 z-10 flex items-center">
+        <ExerciseVideoButton name={item.name} />
         {onSwap && (
           <button onClick={onSwap} title="Substitute exercise"
             className="p-2 text-muted-foreground/70 hover:text-brand transition-colors">
