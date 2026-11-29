@@ -7,6 +7,7 @@ import { usesLights, lightsDelta, shouldAskDeload, MISS_STEP_DOWN, CLEAN_STEP_UP
 import { computeAdjustments, MAX_ADJ } from '../../src/lib/programs/autoreg.ts'
 import { platformDad } from '../../src/lib/programs/platformDad.ts'
 import { RUN_EPOCH } from '../../src/lib/programs/run.ts'
+import { hybridPower } from '../../src/lib/programs/hybridPower.ts'
 
 let checks = 0
 const fails = []
@@ -20,6 +21,9 @@ eq(usesLights('pd_jerk', 'Jerk from Rack', 'clean_jerk'), true, 'jerk gets light
 eq(usesLights('pd_snatch_heavy', 'Snatch — Heavy Single', 'snatch'), true, 'heavy climb gets lights')
 eq(usesLights('pd_snatch_pull', 'Snatch Pull', 'snatch'), false, 'a pull keeps RPE')
 eq(usesLights('push_press', 'Push Press', 'clean_jerk'), false, 'a press keeps RPE')
+eq(usesLights('cl_top', 'Clean Pull + Power Clean', 'clean_jerk'), true, 'a complex ending in a clean gets lights')
+eq(usesLights('cl_top', 'Clean Pull + Hang Power Clean + Power Clean', 'clean_jerk'), true, 'pull + hang + power gets lights')
+eq(usesLights('cl_top', 'Power Clean + Front Squat', 'clean_jerk'), false, 'a complex ending in a squat keeps RPE')
 eq(usesLights('sn_back', 'Overhead Squat', 'snatch'), false, 'a squat keeps RPE')
 eq(usesLights('pd_back_squat', 'Back Squat', 'back_squat'), false, 'a squat max keeps RPE')
 eq(usesLights('x', 'Snatch', undefined), false, 'no max, no lights')
@@ -84,6 +88,21 @@ eq(Math.abs(bound) <= MAX_ADJ, true, 'bounded by MAX_ADJ')
 // The squat on the same day is untouched by lights.
 const sq = (await computeAdjustments(db([{ slot: 'pd_back_squat', rpe: null, lights: 0, weight_lbs: null, set_number: 1 }]), 'u', platformDad, 3, day, RUN_EPOCH, MAXES)).pd_back_squat ?? 0
 eq(sq, 0, 'a stray light on a squat does nothing')
+
+// Power Dad's Friday clean complex (PR #104, Codex P1): a complex is rated by
+// lights, so two misses in week 1 hold week 2 and step it down.
+{
+  const PD_MAXES = { snatch: 225, clean_jerk: 285, back_squat: 400, front_squat: 345, bench: 285, deadlift: 485, ohp: 170 }
+  const cl1 = hybridPower.buildDay(1, 5, PD_MAXES).items.find((i) => i.slot === 'cl_top')
+  const cl2 = hybridPower.buildDay(2, 5, PD_MAXES).items.find((i) => i.slot === 'cl_top')
+  eq(cl1?.name.includes(' + '), true, 'Power Dad week 1 clean is a complex')
+  eq(usesLights('cl_top', cl1.name, cl1.maxKey), true, 'the clean complex gets lights')
+  const clStep = cl2.percent - cl1.percent
+  eq(clStep > 0, true, 'the clean table climbs into week 2')
+  const clLogs = [0, 2, 0, 2].map((l, i) => ({ slot: 'cl_top', rpe: null, lights: l, weight_lbs: cl1.targetWeightLbs, set_number: i + 1 }))
+  const adj = (await computeAdjustments(db(clLogs), 'u', hybridPower, 2, 5, RUN_EPOCH, PD_MAXES)).cl_top ?? 0
+  eq(adj, -clStep - MISS_STEP_DOWN, 'two missed complexes: week 2 a step under week 1')
+}
 
 if (fails.length) {
   console.error(`lights: ${fails.length} of ${checks} failed`)
