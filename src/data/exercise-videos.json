@@ -171,6 +171,14 @@
     "id": "rRihE4weYg4",
     "source": "Squat University"
   },
+  "Broad Jump": {
+    "id": "0M10agVeUzw",
+    "source": "England Rugby"
+  },
+  "Broad Jump (stick it)": {
+    "id": "0M10agVeUzw",
+    "source": "England Rugby"
+  },
   "Cable Lateral Raise": {
     "id": "Sp8be0IFNvk",
     "source": "John Jewett"
@@ -374,6 +382,9 @@
   "Deficit Romanian Deadlift": {
     "id": "_oyxCn2iSjU",
     "source": "Jeff Nippard"
+  },
+  "Depth Drop (low box, ~12\")": {
+    "id": "jabIT9mcOiY"
   },
   "Dip Clean": {
     "id": "1G4UDrmWusI",
