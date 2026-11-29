@@ -215,30 +215,22 @@ function liftFromSlot(
 }
 
 /** RPE accessory. Rotating ones take the week's name from a four-name rotation. */
-function accessory(slot: string, name: string, sets: number, reps: number, note?: string): LiftPrescription {
-  return { kind: 'lift', slot, name, sets, reps, rpe: 7, note }
+function accessory(slot: string, name: string, sets: number, reps: number, note?: string, rpe = 7): LiftPrescription {
+  return { kind: 'lift', slot, name, sets, reps, rpe, note }
+}
+
+function rotating(slot: string, names: Four<string>, weekInMeso: number, sets: number, reps: number, note?: string, rpe?: number): LiftPrescription {
+  return accessory(slot, names[weekInMeso - 1], sets, reps, note, rpe)
 }
 
 /**
- * Double-progression slot (FOR-175): no 1RM, so the load comes from
- * opts.loadTargets — hold until every set clears the top of the window, then
- * add a step. The name stays fixed, because the progression is the variation.
+ * Accessory RPE (Andrew 2026-11-29): climbs 7, 8, 9, 10 through a four-week
+ * block. The peak block has three training weeks, so it runs 8, 9, 10 and
+ * still finishes at 10. The deload week sits back at 7.
  */
-function rangeSlot(
-  slot: string, name: string, sets: number, window: [number, number],
-  loadTargets: Record<string, number>, note?: string,
-): LiftPrescription {
-  const suggested = loadTargets[slot]
-  return {
-    kind: 'lift', slot, name, sets,
-    reps: window[0], repRange: window, targetRir: 2, loadStepLbs: 5,
-    targetWeightLbs: suggested != null && suggested > 0 ? suggested : undefined,
-    note,
-  }
-}
-
-function rotating(slot: string, names: Four<string>, weekInMeso: number, sets: number, reps: number, note?: string): LiftPrescription {
-  return accessory(slot, names[weekInMeso - 1], sets, reps, note)
+export function accessoryRpe(meso: number, weekInMeso: number, isDeload: boolean): number {
+  if (isDeload) return 7
+  return meso >= 3 ? 7 + weekInMeso : 6 + weekInMeso
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -344,21 +336,30 @@ const DL: SlotMeso[] = [
 
 // Accessories (Andrew 2026-11-29): no weekly rotation. Monday's change once
 // a block (Build, Strength, Peak); everything else stays put all macro.
-const HINGE: Four<string>[] = [same('Romanian Deadlift'), same('Snatch-Grip Romanian Deadlift'), same('Romanian Deadlift')]
-const HAM: Four<string>[] = [same('Lying Leg Curl'), same('Seated Leg Curl'), same('Lying Leg Curl')]
-const LATERAL: Four<string>[] = [same('DB Lateral Raise'), same('Cable Lateral Raise'), same('DB Lateral Raise')]
-const PULLUP: Four<string>[] = [same('Chin-Up'), same('Neutral-Grip Pull-Up'), same('Weighted Pull-Up')]
-// The incline window tightens block to block the way the percentages climb.
-const INCLINE_WINDOW: Array<[number, number]> = [[10, 12], [8, 10], [6, 8]]
-const ROW = same('Chest-Supported Row')
-const SHOULDER_W = same('Face Pull')
-const ARMS = same('Overhead Triceps Extension')
-const HIP = same('Hip Thrust')
-const LOW_BACK = same('45° Back Extension')
-const TRUNK = same('Ab Wheel Rollout')
-const MEDBALL = same('Med-Ball Scoop Toss')
-const DB_ROW = same('One-Arm DB Row')
-const REAR_DELT = same('Rear Delt Fly')
+// Accessories (Andrew 2026-11-29): a new exercise every block, the same one
+// all block, RPE climbing through it (accessoryRpe).
+const per = (a: string, b: string, c: string): Four<string>[] => [same(a), same(b), same(c)]
+const HINGE = per('Romanian Deadlift', 'Snatch-Grip Romanian Deadlift', 'Single-Leg DB Romanian Deadlift')
+const HAM = per('Lying Leg Curl', 'Seated Leg Curl', 'Nordic Curl (slow lower)')
+const LATERAL = per('DB Lateral Raise', 'Cable Lateral Raise', 'Lean-Away Lateral Raise')
+const PULLUP = per('Chin-Up', 'Neutral-Grip Pull-Up', 'Weighted Pull-Up')
+const PRESS_W = per('Incline DB Press', 'DB Bench Press', 'Landmine Press')
+const SHOULDER_W = per('Face Pull', 'Rear Delt Fly', 'Rear Delt DB Row')
+const ARMS = per('Overhead Triceps Extension', 'Skull Crusher', 'Rope Pushdown')
+const HIP = per('Hip Thrust', 'B-Stance Hip Thrust', 'Single-Leg Hip Thrust')
+const LOW_BACK = per('45° Back Extension', 'Reverse Hyper', 'Good Morning')
+const TRUNK = per('Ab Wheel Rollout', 'Hanging Leg Raise', 'Landmine Rotation')
+const MEDBALL = per('Med-Ball Scoop Toss', 'Med-Ball Rotational Side Throw', 'Med-Ball Overhead Backward Throw')
+const DB_ROW = per('One-Arm DB Row', 'Meadows Row', 'Kroc Row')
+const REAR_DELT = per('Rear Delt Fly', 'Reverse Pec Deck', 'Face Pull')
+
+// Wednesday — Barbell row, a main lift off its own max (Andrew 2026-11-29:
+// "rows (barbell) should be considered main compound lifts").
+const ROW: SlotMeso[] = [
+  { names: same('Pause Barbell Row (1s at chest)'), sets: 4, reps: 8, pctStart: 65, pctStep: 2, note: 'Pull to the chest, hold a second, lower under control. Flat back, no heave.' },
+  { names: same('Pendlay Row'), sets: 4, reps: 6, pctStart: 72, pctStep: 2, note: 'Dead stop on the floor every rep. Explode up, flat back.' },
+  { names: same('Barbell Row'), sets: 4, reps: 5, pctStart: 78, pctStep: 2, note: 'Strict, a little body English at most.' },
+]
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // THURSDAY — sprint-return ladder + engine
@@ -529,7 +530,7 @@ function testDay(dayNumber: number): DayPlan {
       return {
         dayNumber, dayName: 'Move + Update Maxes', dayType: 'outside',
         sessionIntent: 'The macro is done. Move easy and update your maxes.',
-        items: [{ kind: 'outside', slot: 'move', title: 'Celebrate & Move', parts: ['15-20 min easy walk or spin', 'Update your bench and OHP maxes in the app (and your clean, if you hit a new full clean). Next macro computes from them'] }],
+        items: [{ kind: 'outside', slot: 'move', title: 'Celebrate & Move', parts: ['15-20 min easy walk or spin', 'Update your bench, OHP and barbell row maxes in the app (and your clean, if you hit a new full clean). Next macro computes from them'] }],
       }
     default:
       return { dayNumber, dayName: 'Rest', dayType: 'rest', sessionIntent: 'Rest.', items: [] }
@@ -546,6 +547,7 @@ function buildDay(weekNumber: number, dayNumber: number, maxes: Record<string, n
   const lift = (slot: string, def: SlotMeso, maxKey: string, ceiling?: number, overrides?: Partial<LiftPrescription>, chart?: ChartRpe) =>
     liftFromSlot(slot, def, w, maxKey, maxes, pos.meso, adjustments, { ceiling, chart, overrides })
   const deload = (items: Prescription[]) => (pos.isDeload ? items.map((i) => deloadItem(i, maxes)) : items)
+  const r = accessoryRpe(pos.meso, w, pos.isDeload)
 
   switch (dayNumber) {
     case 1:
@@ -556,22 +558,22 @@ function buildDay(weekNumber: number, dayNumber: number, maxes: Record<string, n
           lift('sn_top', SN[m], 'snatch'),
           lift('back_squat_heavy', BS[m], 'back_squat', BACK_SQUAT_CEILING, undefined, CHART),
           lift('bench_heavy', BENCH[m], 'bench', undefined, undefined, CHART),
-          rotating('acc_hinge', HINGE[m], w, 3, 8, 'RPE 7. Hips back, flat back, feel the hamstrings.'),
-          rotating('acc_ham', HAM[m], w, 3, 10),
-          rotating('acc_lateral', LATERAL[m], w, 3, 12),
+          rotating('acc_hinge', HINGE[m], w, 3, 8, 'Hips back, flat back, feel the hamstrings.', r),
+          rotating('acc_ham', HAM[m], w, 3, 10, undefined, r),
+          rotating('acc_lateral', LATERAL[m], w, 3, 12, undefined, r),
         ]),
       }
     case 3:
       return {
         dayNumber, dayName: 'Push Press + Upper', dayType: 'gym',
-        sessionIntent: pos.isDeload ? 'Deload — light presses, out quick.' : 'Push press, then a full upper day: pull, incline, row, shoulders, arms.',
+        sessionIntent: pos.isDeload ? 'Deload — light presses, out quick.' : 'Push press and a heavy barbell row, then pull-ups, a press, shoulders and arms.',
         items: deload([
           lift('push_press', PP[m], 'clean_jerk', undefined, undefined, PUSH_PRESS_CHART),
-          rotating('acc_wpu', PULLUP[m], w, 4, 6, 'Add load when every rep is crisp. Log added lbs as the weight.'),
-          rangeSlot('db_incline', 'Incline DB Press', 3, INCLINE_WINDOW[m], opts?.loadTargets ?? {}, 'Every set to the top of the range with 2 in the tank: add 5 lb a hand next week.'),
-          rotating('acc_row', ROW, w, 3, 10, 'Strict, no bounce.'),
-          rotating('acc_shoulder', SHOULDER_W, w, 3, 15),
-          rotating('acc_arms', ARMS, w, 3, 10),
+          lift('bb_row', ROW[m], 'barbell_row', undefined, undefined, CHART),
+          rotating('acc_wpu', PULLUP[m], w, 4, 6, 'Add load when every rep is crisp. Log added lbs as the weight.', r),
+          rotating('db_incline', PRESS_W[m], w, 3, 10, undefined, r),
+          rotating('acc_shoulder', SHOULDER_W[m], w, 3, 15, undefined, r),
+          rotating('acc_arms', ARMS[m], w, 3, 10, undefined, r),
         ]),
       }
     case 4:
@@ -583,9 +585,9 @@ function buildDay(weekNumber: number, dayNumber: number, maxes: Record<string, n
         items: deload([
           lift('cl_top', CL[m], 'clean_jerk'),
           lift('front_squat', FS[m], 'front_squat', SQUAT_CEILING, undefined, CHART),
-          rotating('acc_hip', HIP, w, 3, 8),
-          rotating('acc_lowback', LOW_BACK, w, 3, 12),
-          rotating('acc_trunk', TRUNK, w, 3, 10, 'Slow out, as far as you can hold a flat back.'),
+          rotating('acc_hip', HIP[m], w, 3, 8, undefined, r),
+          rotating('acc_lowback', LOW_BACK[m], w, 3, 12, undefined, r),
+          rotating('acc_trunk', TRUNK[m], w, 3, 10, undefined, r),
         ]),
       }
     case 6:
@@ -593,13 +595,13 @@ function buildDay(weekNumber: number, dayNumber: number, maxes: Record<string, n
         dayNumber, dayName: 'Strict Press + Close-Grip + Hinge', dayType: 'gym',
         sessionIntent: pos.isDeload ? 'Deload — move, don\'t grind.' : 'Throws to wake up, strict press, close-grip bench, a moderate deadlift, back and rear delts.',
         items: deload([
-          rotating('acc_medball', MEDBALL, w, 4, 3, 'Explosive, no landing. Full reset between throws.'),
+          { ...rotating('acc_medball', MEDBALL[m], w, 4, 3, 'Explosive, no landing. Full reset between throws.'), rpe: undefined },
           // A short Saturday keeps the press and the pull, not the warm-up throws.
           lift('ohp_press', OHP[m], 'ohp', undefined, { shortDay: true }, PRESS_CHART),
           lift('cg_bench', CG[m], 'bench', undefined, undefined, CHART),
           lift('sat_dl', DL[m], 'deadlift', undefined, { shortDay: true }, CHART),
-          rotating('acc_db_row', DB_ROW, w, 3, 10),
-          rotating('acc_rear_delt', REAR_DELT, w, 3, 15),
+          rotating('acc_db_row', DB_ROW[m], w, 3, 10, undefined, r),
+          rotating('acc_rear_delt', REAR_DELT[m], w, 3, 15, undefined, r),
         ]),
       }
     case 2:
@@ -616,7 +618,7 @@ export const hybridPower: ProgramConfig = {
   name: 'Power Dad',
   tagline: 'Athletic power · sprint return · knees first',
   description:
-    'Built to make you a faster, leaner, more powerful athlete without wrecking your knees. Four gym days: snatch, moderate back squat and heavy bench on Monday; push press and upper on Wednesday; cleans and a moderate front squat on Friday; strict press, close-grip bench and a moderate deadlift on Saturday. Thursday brings sprinting and jumping back on a slow, level-by-level ramp, then 15 minutes of low-impact engine. Each main lift runs one variation per block (pauses, tempos, Spoto, 1¼ reps, Z-press), then the lift itself in the peak block; The Friday cleans run as complexes. Five days a week, 6 blocks max per gym day. 13-week macro: build, strength, peak, deload week 12, test week 13.',
+    'Built to make you a faster, leaner, more powerful athlete without wrecking your knees. Four gym days: snatch, moderate back squat and heavy bench on Monday; push press, a heavy barbell row and upper on Wednesday; cleans and a moderate front squat on Friday; strict press, close-grip bench and a moderate deadlift on Saturday. Thursday brings sprinting and jumping back on a slow, level-by-level ramp, then 15 minutes of low-impact engine. Each main lift runs one variation per block (pauses, tempos, Spoto, 1¼ reps, Z-press), then the lift itself in the peak block; The Friday cleans run as complexes. Five days a week, 6 blocks max per gym day. 13-week macro: build, strength, peak, deload week 12, test week 13.',
   daysPerWeek: 5,
   gymDayNumbers: [1, 3, 5, 6],
   macroWeeks: 13,
@@ -628,6 +630,7 @@ export const hybridPower: ProgramConfig = {
     { key: 'bench', label: 'Bench Press', hint: 'Best recent single (lbs)' },
     { key: 'deadlift', label: 'Deadlift', hint: 'Best recent single — the Saturday deadlift keys off this' },
     { key: 'ohp', label: 'Overhead Press', hint: 'Strict press single — estimate: best 5×5 × 1.15' },
+    { key: 'barbell_row', label: 'Barbell Row', hint: 'Best strict bent-over row single — the Wednesday row keys off this' },
   ],
   rampLabel: (weekNumber, from) => `Thursday sprint return: ${LEVEL_COPY[sprintLevel(weekNumber, from)]}`,
   buildDay,

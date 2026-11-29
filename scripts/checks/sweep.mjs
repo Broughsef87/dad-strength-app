@@ -13,7 +13,7 @@ import { blockCount, scheduledDayNumbers } from '../../src/lib/programs/schedule
 import { MAX_ADJ } from '../../src/lib/programs/autoreg.ts'
 import { targetRpeFor } from '../../src/lib/programs/rpeChart.ts'
 
-const MAXES = { snatch: 220, clean_jerk: 275, back_squat: 435, front_squat: 355, bench: 255, deadlift: 435, ohp: 185 }
+const MAXES = { snatch: 220, clean_jerk: 275, back_squat: 435, front_squat: 355, bench: 255, deadlift: 435, ohp: 185, barbell_row: 255 }
 const app = PROGRAMS['hybrid-power']
 const GYM = [1, 3, 5, 6]
 
@@ -125,8 +125,7 @@ for (let wk = 1; wk <= 11; wk++) {
 // ── 7. One variation per block (Andrew 2026-11-29) ────────────────────
 // "Maintain the same variation per micro." Inside every block each slot runs
 // one movement. The main lifts and Monday's accessories change between
-// blocks; every other accessory is one exercise all macro.
-const PER_BLOCK_ACC = new Set(['acc_hinge', 'acc_ham', 'acc_lateral', 'acc_wpu'])
+// blocks. Andrew 2026-11-29: every accessory changes between blocks too.
 const whole = new Map()
 for (const meso of [1, 2, 3]) {
   const weeks = meso === 3 ? [9, 10, 11] : [1, 2, 3, 4].map((w) => (meso - 1) * 4 + w)
@@ -144,10 +143,32 @@ for (const meso of [1, 2, 3]) {
   }
 }
 for (const [slot, names] of whole) {
-  const d = GYM.find((g) => lifts(app.buildDay(1, g, MAXES, {}, {})).some((i) => i.slot === slot))
-  const isMain = lifts(app.buildDay(1, d, MAXES, {}, {})).find((i) => i.slot === slot).percent != null
-  if (isMain || PER_BLOCK_ACC.has(slot)) assert(names.size >= 2, `${slot}: changes between blocks — only ${[...names].join(' / ')}`)
-  else assert(names.size === 1, `${slot}: one exercise all macro — got ${[...names].join(' / ')}`)
+  assert(names.size >= 2, `${slot}: changes between blocks — only ${[...names].join(' / ')}`)
+}
+// Accessory RPE (Andrew 2026-11-29): 7, 8, 9, 10 across a block; the
+// three-week peak runs 8, 9, 10; the deload sits at 7. Throws carry no RPE.
+const WANT_RPE = { 1: 7, 2: 8, 3: 9, 4: 10, 5: 7, 6: 8, 7: 9, 8: 10, 9: 8, 10: 9, 11: 10, 12: 7 }
+for (const [wk, want] of Object.entries(WANT_RPE)) {
+  for (const d of GYM) {
+    for (const it of lifts(app.buildDay(Number(wk), d, MAXES, {}, {}))) {
+      if (it.percent != null || it.setPlan || it.slot === 'acc_medball') continue
+      assert(it.rpe === want, `W${wk} D${d} ${it.slot} ${it.name}: accessory RPE ${want} — got ${it.rpe}`)
+    }
+  }
+}
+// Wednesday's barbell row is a percent main lift off the barbell_row max.
+{
+  const ROWS = { 1: 'Pause Barbell Row (1s at chest)', 5: 'Pendlay Row', 9: 'Barbell Row' }
+  for (let wk = 1; wk <= 11; wk++) {
+    const row = lifts(app.buildDay(wk, 3, MAXES, {}, {})).find((i) => i.slot === 'bb_row')
+    assert(row && row.percent != null && row.targetWeightLbs > 0, `W${wk} bb_row: percent main lift with a weight — got ${JSON.stringify(row && { p: row.percent, w: row.targetWeightLbs })}`)
+    const blockStart = wk <= 4 ? 1 : wk <= 8 ? 5 : 9
+    assert(row?.name === ROWS[blockStart], `W${wk} bb_row: ${ROWS[blockStart]} — got ${row?.name}`)
+  }
+  const wts = [1, 2, 3, 4].map((wk) => lifts(app.buildDay(wk, 3, MAXES, {}, {})).find((i) => i.slot === 'bb_row').targetWeightLbs)
+  assert(wts.every((w, i) => i === 0 || w > wts[i - 1]), `bb_row climbs week to week — got ${wts.join(', ')}`)
+  const req = app.requiredMaxes?.some?.((m) => m.key === 'barbell_row')
+  assert(req, 'barbell_row is a required max')
 }
 // The classic lifts as Andrew wrote them.
 const OLY = { sn_top: [1, 'Hang Snatch', 3, 'Power Snatch', 2], cl_top: [5, 'Clean Pull + Hang Power Clean + Power Clean', 1, 'Clean Pull + 2 Power Cleans', 1] }
@@ -212,7 +233,7 @@ assert(/level 1 of 4/.test(app.rampLabel(30, 30)), 'and a restart reads as level
 // lights lifts keep the block number. Computed from the chart, not pinned, so
 // a table edit cannot leave a flat 7 behind.
 {
-  const CHART = { back_squat_heavy: [1], bench_heavy: [1], front_squat: [1], cg_bench: [1], sat_dl: [1], ohp_press: [1, 0.85], push_press: [0.9] }
+  const CHART = { back_squat_heavy: [1], bench_heavy: [1], front_squat: [1], cg_bench: [1], sat_dl: [1], ohp_press: [1, 0.85], push_press: [0.9], bb_row: [1] }
   for (let wk = 1; wk <= 11; wk++) {
     for (const d of GYM) {
       for (const i of lifts(app.buildDay(wk, d, MAXES, {}, {}))) {
