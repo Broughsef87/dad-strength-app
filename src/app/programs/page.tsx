@@ -41,7 +41,7 @@ const COPY: Record<string, { forWho: string; body: string[] }> = {
   'hybrid-power': {
     forWho: 'snatches, cleans and moderate squats, for the dad who wants to be fast again without wrecking his knees.',
     body: [
-      'power dad is built to make you a faster, more powerful athlete. four gym days: snatch, a moderate back squat and heavy bench on monday; push press and upper on wednesday; power cleans and a moderate front squat on friday; strict press, close-grip bench and a moderate deadlift on saturday. squats stay moderate on purpose, and every lift rotates through pauses, tempos, 1¼ reps, deficits and hang positions week to week.',
+      'power dad is built to make you a faster, more powerful athlete. four gym days: snatch, a moderate back squat and heavy bench on monday; push press and upper on wednesday; power cleans and a moderate front squat on friday; strict press, close-grip bench and a moderate deadlift on saturday. squats stay moderate on purpose. each main lift runs one variation per block (pauses, tempos, floor press, z-press), then the lift itself in the peak block, and monday opens with snatch complexes.',
       'thursday brings sprinting and jumping back slowly: four levels over about nine months, from sled work and tendon holds up to flying sprints, then fifteen minutes of low-impact engine. five days a week, and every gym day caps at six blocks.',
     ],
   },

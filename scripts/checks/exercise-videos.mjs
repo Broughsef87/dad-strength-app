@@ -24,6 +24,8 @@ eq(videoFor('hang snatch above knee', fixture).kind, 'embed', 'lookup ignores ca
 eq(videoFor('Deadlift', fixture).embedUrl, 'https://www.youtube-nocookie.com/embed/ABCDEFGHIJK?rel=0&modestbranding=1&playsinline=1', 'no start, no start param')
 eq(videoFor('Hang Snatch, Above Knee', fixture).id, 'abcdefghijk', 'own pick wins')
 eq(videoFor('Deadlift, Pause at Knee', fixture).id, 'ABCDEFGHIJK', 'a variation falls back to its base lift')
+eq(videoFor('Hang Snatch, Above Knee + Deadlift', fixture).id, 'abcdefghijk', 'a complex plays its first movement')
+eq(videoFor('Deadlift, Pause at Knee + Hang Snatch, Above Knee', fixture).id, 'ABCDEFGHIJK', 'a complex whose first movement is a variation falls back to its base lift')
 eq(videoFor('Bad Row', fixture).kind, 'search', 'a malformed id falls back to search')
 eq(videoFor('Pause Deadlift, Below Knee', fixture), { kind: 'search', searchUrl: 'https://www.youtube.com/results?search_query=Pause%20Deadlift%2C%20Below%20Knee%20technique' }, 'an uncurated name searches for itself')
 eq(youtubeSearchUrl('Clean & Jerk'), 'https://www.youtube.com/results?search_query=Clean%20%26%20Jerk%20technique', 'search url is encoded')
