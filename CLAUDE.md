@@ -94,6 +94,7 @@ was reverted anyway. Reach for them when the size calls for them.
 * **One source of truth per fact.** The recurring defect in this codebase is a second copy that
   drifts — staple lines, meal slugs, list versions, `sets` against `setPlan`. If you are writing
   a fact down twice, stop.
+* **Andrew's banned exercises: floor press** (2026-11-29). Never in any program or the library. The list is `scripts/checks/banned-exercises.mjs`.
 * **Meal slugs are foreign keys** in `fuel_rotation_meals`, `fuel_plans`, and stored lists.
   Renaming one is a migration. Treat it as one.
 

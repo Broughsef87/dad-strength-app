@@ -42,7 +42,7 @@ import { withoutSetPlan } from './setPlan'
 //   · ONE VARIATION PER BLOCK (Andrew 2026-11-29, replacing the weekly
 //     rotation): each main lift runs one variation through Build, another
 //     through Strength, and the lift itself in Peak (tempo, pause, Spoto,
-//     floor press, Z-press...). Monday's accessories change once a block; the
+//     1¼ reps, Z-press...). Monday's accessories change once a block; the
 //     other accessories stay put all macro. A variation's weight discount is its
 //     `offsets` entry (only the Z-press keeps one), so the percent on the card
 //     is honest for the movement on the card.
@@ -326,7 +326,8 @@ const OHP: SlotMeso[] = [
 
 // Saturday — Close-grip bench, the second bench day.
 const CG: SlotMeso[] = [
-  { names: same('Close-Grip Floor Press'), sets: 3, reps: 8, pctStart: 63, pctStep: 2 },
+  // Andrew 2026-11-29: no floor press, ever. 1¼ reps in its place.
+  { names: same('Close-Grip 1¼ Bench Press'), sets: 3, reps: 8, pctStart: 63, pctStep: 2, note: 'All the way down, a quarter of the way up, back to the chest, then press out. That is one rep.' },
   { names: same('Close-Grip Pause Bench (2s)'), sets: 3, reps: 6, pctStart: 70, pctStep: 1.5 },
   { names: same('Close-Grip Bench Press'), sets: 3, reps: 5, pctStart: 75, pctStep: 1 },
 ]
@@ -615,7 +616,7 @@ export const hybridPower: ProgramConfig = {
   name: 'Power Dad',
   tagline: 'Athletic power · sprint return · knees first',
   description:
-    'Built to make you a faster, leaner, more powerful athlete without wrecking your knees. Four gym days: snatch, moderate back squat and heavy bench on Monday; push press and upper on Wednesday; cleans and a moderate front squat on Friday; strict press, close-grip bench and a moderate deadlift on Saturday. Thursday brings sprinting and jumping back on a slow, level-by-level ramp, then 15 minutes of low-impact engine. Each main lift runs one variation per block (pauses, tempos, Spoto, floor press, Z-press), then the lift itself in the peak block; The Friday cleans run as complexes. Five days a week, 6 blocks max per gym day. 13-week macro: build, strength, peak, deload week 12, test week 13.',
+    'Built to make you a faster, leaner, more powerful athlete without wrecking your knees. Four gym days: snatch, moderate back squat and heavy bench on Monday; push press and upper on Wednesday; cleans and a moderate front squat on Friday; strict press, close-grip bench and a moderate deadlift on Saturday. Thursday brings sprinting and jumping back on a slow, level-by-level ramp, then 15 minutes of low-impact engine. Each main lift runs one variation per block (pauses, tempos, Spoto, 1¼ reps, Z-press), then the lift itself in the peak block; The Friday cleans run as complexes. Five days a week, 6 blocks max per gym day. 13-week macro: build, strength, peak, deload week 12, test week 13.',
   daysPerWeek: 5,
   gymDayNumbers: [1, 3, 5, 6],
   macroWeeks: 13,
