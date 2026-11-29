@@ -329,8 +329,8 @@ const CG: SlotMeso[] = [
 // conventional pull takes the knees deeper than the trap bar did, so
 // tempo takes its week.
 const DL: SlotMeso[] = [
-  { names: same('Tempo Deadlift (3s Lower)'), sets: 4, reps: 5, pctStart: 65, pctStep: 2.5, note: 'Fast off the floor, three seconds down. Nothing grinds.' },
-  { names: same('Pause Deadlift, Below Knee'), sets: 4, reps: 4, pctStart: 70, pctStep: 2.5, note: 'Pause a second just below the knee, then finish. Nothing grinds.' },
+  { names: same('Tempo Deadlift (3s Lower)'), sets: 3, reps: 5, pctStart: 65, pctStep: 2.5, note: 'Fast off the floor, three seconds down. Nothing grinds.' },
+  { names: same('Pause Deadlift, Below Knee'), sets: 3, reps: 4, pctStart: 70, pctStep: 2.5, note: 'Pause a second just below the knee, then finish. Nothing grinds.' },
   { names: same('Deadlift'), sets: 3, reps: 3, pctStart: 75, pctStep: 2.5, note: 'Moderate: fast off the floor, nothing grinds.' },
 ]
 
