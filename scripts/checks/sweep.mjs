@@ -60,10 +60,9 @@ for (let wk = 1; wk <= 26; wk++) {
 }
 
 // ── 4. Movements that are out ─────────────────────────────────────────────
-// No jerks, no clean pulls, no split squats or lunges, no speed squats.
-// Power snatches and snatch pulls came back inside Monday's complexes
-// (Andrew 2026-11-29).
-const OUT = /jerk|clean[- ](grip )?pull|split squat|bulgarian|lunge|speed box|depth jump|trap.?bar jump/i
+// No jerks, no split squats or lunges, no speed squats. Power snatches and
+// clean pulls came back on 2026-11-29 (Andrew).
+const OUT = /jerk|split squat|bulgarian|lunge|speed box|depth jump|trap.?bar jump/i
 for (let wk = 1; wk <= 13; wk++) {
   for (const d of GYM) {
     for (const it of lifts(app.buildDay(wk, d, MAXES, {}, {}))) {
@@ -101,7 +100,7 @@ for (let wk = 1; wk <= 11; wk++) {
   for (const it of [sn, cl]) {
     const n = it.name.trim().toLowerCase()
     const full = n === 'snatch' || n === 'clean'
-    const want = it.reps <= 2 ? (full ? 80 : 75) : 65
+    const want = n.includes(' + ') ? 65 : it.reps <= 2 ? (full ? 80 : 75) : 65
     assert(Math.min(...pctsOf(it)) >= want, `W${wk} ${it.name} ${it.sets}×${it.reps} at −${MAX_ADJ}: ${Math.min(...pctsOf(it))}% under its ${want}% floor`)
   }
 }
@@ -125,10 +124,8 @@ for (let wk = 1; wk <= 11; wk++) {
 
 // ── 7. One variation per block (Andrew 2026-11-29) ────────────────────
 // "Maintain the same variation per micro." Inside every block each slot runs
-// one movement, except Monday's snatch complexes and Friday's cleans, which
-// still change week to week. Monday's accessories change once a block; every
-// other accessory is one exercise all macro.
-const WEEKLY = new Set(['sn_top', 'cl_top'])
+// one movement. The main lifts and Monday's accessories change between
+// blocks; every other accessory is one exercise all macro.
 const PER_BLOCK_ACC = new Set(['acc_hinge', 'acc_ham', 'acc_lateral', 'acc_wpu'])
 const whole = new Map()
 for (const meso of [1, 2, 3]) {
@@ -143,22 +140,24 @@ for (const meso of [1, 2, 3]) {
         whole.get(it.slot).add(it.name)
       }
     }
-    for (const [slot, names] of bySlot) {
-      if (WEEKLY.has(slot) && meso < 3) assert(names.size >= 3, `M${meso} D${d} ${slot}: changes week to week — only ${[...names].join(' / ')}`)
-      else if (!WEEKLY.has(slot)) assert(names.size === 1, `M${meso} D${d} ${slot}: one movement per block — got ${[...names].join(' / ')}`)
-    }
+    for (const [slot, names] of bySlot) assert(names.size === 1, `M${meso} D${d} ${slot}: one movement per block — got ${[...names].join(' / ')}`)
   }
 }
 for (const [slot, names] of whole) {
-  if (WEEKLY.has(slot)) continue
-  const isMain = app.buildDay(1, GYM.find((d) => lifts(app.buildDay(1, d, MAXES, {}, {})).some((i) => i.slot === slot)), MAXES, {}, {}).items.find((i) => i.slot === slot).percent != null
+  const d = GYM.find((g) => lifts(app.buildDay(1, g, MAXES, {}, {})).some((i) => i.slot === slot))
+  const isMain = lifts(app.buildDay(1, d, MAXES, {}, {})).find((i) => i.slot === slot).percent != null
   if (isMain || PER_BLOCK_ACC.has(slot)) assert(names.size >= 2, `${slot}: changes between blocks — only ${[...names].join(' / ')}`)
   else assert(names.size === 1, `${slot}: one exercise all macro — got ${[...names].join(' / ')}`)
 }
-// Monday's snatch is a complex in Build and Strength; Peak climbs to singles.
-for (let wk = 1; wk <= 8; wk++) {
-  const sn = lifts(app.buildDay(wk, 1, MAXES, {}, {})).find((i) => i.slot === 'sn_top')
-  assert(/ \+ /.test(sn.name) && sn.reps === 1, `W${wk}: Monday's snatch is a complex, one per set — got ${sn.name} ${sn.sets}×${sn.reps}`)
+// The classic lifts as Andrew wrote them.
+const OLY = { sn_top: [1, 'Hang Snatch', 3, 'Power Snatch', 2], cl_top: [5, 'Clean Pull + Hang Power Clean + Power Clean', 1, 'Clean Pull + Power Clean', 1] }
+for (const [slot, [d, b1, r1, b2, r2]] of Object.entries(OLY)) {
+  for (let wk = 1; wk <= 11; wk++) {
+    const it = lifts(app.buildDay(wk, d, MAXES, {}, {})).find((i) => i.slot === slot)
+    if (wk <= 4) assert(it.name === b1 && it.reps === r1, `W${wk} ${slot}: ${b1} ×${r1} — got ${it.name} ×${it.reps}`)
+    else if (wk <= 8) assert(it.name === b2 && it.reps === r2, `W${wk} ${slot}: ${b2} ×${r2} — got ${it.name} ×${it.reps}`)
+    else assert(it.setPlan?.every((x) => x.reps === 1), `W${wk} ${slot}: heavy singles — got ${it.name}`)
+  }
 }
 
 // ── 8. A variation is the same lift to autoreg; a block is a new one ──

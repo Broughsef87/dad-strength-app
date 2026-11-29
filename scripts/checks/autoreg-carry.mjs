@@ -155,36 +155,27 @@ const [A, B] = [9, 10]
   check('100 lb OHP obeyed for weeks → no drift', worst === 0, { worst })
 }
 
-// 10. A WEEKLY VARIATION IS THE SAME LIFT (FOR-358). Since 2026-11-29 only
-//     Monday's snatch complexes (and Friday's cleans) still change week to
-//     week. Feedback has to follow the family across that change, or every
-//     week resets to the bare table.
+// 10. A BLOCK IS ONE LIFT (FOR-358; one variation per block since
+//     2026-11-29). Feedback follows the lift through its block, never across
+//     a swap, and starts over when the block changes.
 {
-  const SN = 'sn_top'
-  const snCard = (wk, adj) => hybridPower.buildDay(wk, 1, MAXES, adj).items.find(i => i.slot === SN)
-  const w5 = snCard(5, { [SN]: 3 }), w6 = snCard(6, {})
-  check('week 5 and week 6 snatch complexes are different movements', w5.name !== w6.name, { w5: w5.name, w6: w6.name })
-  const snLogs = Array.from({ length: w5.sets }, (_, i) => ({ slot: SN, set_number: i + 1, weight_lbs: w5.targetWeightLbs, rpe: w5.targetRpe }))
-  const adj = await computeAdjustments(db(snLogs, { [SN]: 3 }), 'u', hybridPower, 6, 1, RUN_EPOCH, MAXES)
-  check('obeyed +3 on the week 5 complex carries into the week 6 complex', adj[SN] === 3, adj)
-  // A block-long variation carries the same way: week 5 and 6 bench are
-  // both the Spoto press.
   const b5 = cardOf(5, { [SLOT]: 3 })
   const logs = loads(5, { [SLOT]: 3 }).map((lbs, i) => ({ slot: SLOT, set_number: i + 1, weight_lbs: lbs, rpe: b5.targetRpe }))
-  const badj = await computeAdjustments(db(logs, { [SLOT]: 3 }), 'u', hybridPower, 6, 1, RUN_EPOCH, MAXES)
+  const adj = await computeAdjustments(db(logs, { [SLOT]: 3 }), 'u', hybridPower, 6, 1, RUN_EPOCH, MAXES)
   check('the bench holds one movement through the block', b5.name === cardOf(6, {}).name, { w5: b5.name, w6: cardOf(6, {}).name })
-  check('obeyed +3 bench carries through the block', badj[SLOT] === 3, badj)
-  // A family match never bridges a swap (Codex r1, PR #95). Swapped to another
-  // exercise in week 5, or in week 6: either way the feedback is about
-  // another exercise.
-  const plan5 = hybridPower.buildDay(5, 1, MAXES, { [SN]: 3 }).items
-  const swapped5 = { items: plan5.map(i => (i.slot === SN ? { ...i, name: 'Muscle Snatch', subbedFrom: i.name } : i)) }
-  const sw5 = await computeAdjustments(db(snLogs, { [SN]: 3 }, swapped5), 'u', hybridPower, 6, 1, RUN_EPOCH, MAXES,
-    { [`${SN}::${w5.name}`]: 'Muscle Snatch' })
-  check('a swap on the week 5 complex does not carry into week 6', sw5[SN] === undefined, sw5)
-  const sw6 = await computeAdjustments(db(snLogs, { [SN]: 3 }), 'u', hybridPower, 6, 1, RUN_EPOCH, MAXES,
-    { [`${SN}::${w6.name}`]: 'Muscle Snatch' })
-  check('a swap on the week 6 complex takes no carry from week 5', sw6[SN] === undefined, sw6)
+  check('obeyed +3 bench carries through the block', adj[SLOT] === 3, adj)
+  // The family is what carries it, not the name: the block id is on the card.
+  check('the bench card names its block as its family', b5.family === `${SLOT}:m2`, { family: b5.family })
+  // A swap (FOR-352): a one-off swap to dips in week 5 says nothing about
+  // week 6's bench, so it carries nothing; a standing swap means he lifts the
+  // dips both weeks, so the feedback is about the same movement and carries.
+  const plan5 = hybridPower.buildDay(5, 1, MAXES, { [SLOT]: 3 }).items
+  const swapped5 = { items: plan5.map(i => (i.slot === SLOT ? { ...i, name: 'Weighted Dips', subbedFrom: i.name } : i)) }
+  const once = await computeAdjustments(db(logs, { [SLOT]: 3 }, swapped5), 'u', hybridPower, 6, 1, RUN_EPOCH, MAXES)
+  check('a one-off swap in week 5 does not carry into week 6', once[SLOT] === undefined, once)
+  const standing = await computeAdjustments(db(logs, { [SLOT]: 3 }, swapped5), 'u', hybridPower, 6, 1, RUN_EPOCH, MAXES,
+    { [`${SLOT}::${b5.name}`]: 'Weighted Dips' })
+  check('a standing swap carries through the block', standing[SLOT] === 3, standing)
   // A new block is a new table: the carry resets at the meso boundary.
   const w4 = cardOf(4, { [SLOT]: 3 })
   const l4 = loads(4, { [SLOT]: 3 }).map((lbs, i) => ({ slot: SLOT, set_number: i + 1, weight_lbs: lbs, rpe: w4.targetRpe }))

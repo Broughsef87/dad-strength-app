@@ -27,11 +27,12 @@ import { withoutSetPlan } from './setPlan'
 //     squat runs 73-81% (Andrew 2026-11-29: +5 points) under an 81% ceiling,
 //     the front squat 66-76% under 76%. Both ceilings hold after autoreg, so no
 //     run of easy weeks can walk a squat back into the range that hurt him.
-//   · Monday's snatch is a COMPLEX in weeks 1-8 (Andrew 2026-11-29): power
-//     snatch and hang snatches in Build, snatch pull + hang snatch + snatch in
-//     Strength, a small change each week and a simpler week 4. Peak climbs to
-//     heavy singles. Cleans are hang power and power cleans. Both key off the
-//     FULL-lift maxes and keep the classic floors. No separate jerks.
+//   · The classic lifts, one movement per block (Andrew 2026-11-29): snatch
+//     is hang snatch triples, then power snatch doubles, then heavy singles;
+//     clean is a clean pull + hang power + power clean complex, then clean
+//     pull + power clean, then heavy power clean singles. Both key off the
+//     FULL-lift maxes and keep the classic floors (a complex floors at 65%).
+//     No jerks.
 //   · Bench twice (heavy Mon, close-grip Sat). Overhead stays a priority:
 //     push press Wed, strict press Sat.
 //   · No box, depth, broad or trap-bar jumps on the gym days, no speed box
@@ -42,8 +43,7 @@ import { withoutSetPlan } from './setPlan'
 //     rotation): each main lift runs one variation through Build, another
 //     through Strength, and the lift itself in Peak (tempo, pause, Spoto,
 //     floor press, Z-press...). Monday's accessories change once a block; the
-//     other accessories stay put all macro. The snatch complexes and the
-//     cleans still change week to week. A variation's weight discount is its
+//     other accessories stay put all macro. A variation's weight discount is its
 //     `offsets` entry (only the Z-press keeps one), so the percent on the card
 //     is honest for the movement on the card.
 //   · A block is a FAMILY (slot id + block), so autoreg follows the lift
@@ -133,6 +133,9 @@ const MESO_TARGET_RPE: Record<number, number> = { 1: 7, 2: 8, 3: 8 }
 // dropping a classic set below its floor.
 function classicFloor(name: string, reps: number): number {
   const n = name.trim().toLowerCase()
+  // A complex is only as heavy as its hardest movement allows (Andrew's
+  // clean pull + hang power + power, 2026-11-29): the power-and-hang floor.
+  if (n.includes(' + ')) return 65
   const isFullLift = n === 'snatch' || n === 'clean' || n === 'clean & jerk' || /block/.test(n)
   // Andrew's rule (FOR-335): no single on a full classic lift below 85%.
   // Power singles off the full max (Friday's Power Clean) are exempt, as on
@@ -248,12 +251,11 @@ const OLY_NOTE = 'Lights, not RPE: rate every set. Fast and crisp. If it slows d
 //   Build 4×2 hang positions → full snatch on week 4 (floor 80)
 //   Strength 5×2 · Peak: climb to a heavy single
 const COMPLEX_NOTE = 'One complex per set: one rep of each movement, no rest between. Lights rate the whole complex.'
+// Andrew 2026-11-29: hang snatch triples, then power snatch doubles, then the
+// heavy singles. One movement per block, like the rest of the week.
 const SN: SlotMeso[] = [
-  // Andrew 2026-11-29: complexes, a small change each week, simpler on week 4.
-  { names: ['Power Snatch + Hang Snatch, Below Knee + Hang Snatch, Above Knee', 'Power Snatch + Hang Snatch, At Knee + Hang Snatch, High Hang', 'Power Snatch + Hang Snatch, Mid-Thigh + Hang Snatch, Below Knee', 'Power Snatch + Snatch'], sets: 4, reps: 1, pctStart: 75, pctStep: 1.5, targetRpe: 7, note: `${COMPLEX_NOTE} Power it if it goes, ride it down if it doesn't.` },
-  // Week 5 at 80: the full-snatch double floor put it there before the
-  // complexes, and Andrew kept the percentages.
-  { names: ['Snatch Pull + Hang Snatch + Snatch', 'Snatch Pull + Hang Snatch, Below Knee + Snatch', 'Snatch High Pull + Hang Snatch + Snatch', 'Hang Snatch + Snatch'], offsets: [2, 0, 0, 0], sets: 4, reps: 1, pctStart: 78, pctStep: 1.5, targetRpe: 8, note: `${COMPLEX_NOTE} Same weight across.` },
+  { names: same('Hang Snatch'), sets: 4, reps: 3, pctStart: 70, pctStep: 1.5, targetRpe: 7, note: `Pick a hang position and keep it. Power it if it goes, ride it down if it doesn't. ${OLY_NOTE}` },
+  { names: same('Power Snatch'), sets: 4, reps: 2, pctStart: 75, pctStep: 1, targetRpe: 8, note: `Catch it above parallel. Doubles, same weight across. ${OLY_NOTE}` },
   {
     names: ['Snatch', 'Snatch', 'Snatch', 'Snatch'], sets: 3, reps: 1, pctStart: 85, pctStep: 1.5, targetRpe: 8,
     sequence: [
@@ -292,8 +294,9 @@ const PP: SlotMeso[] = [
 // Friday — Clean. Hang power and power cleans off the FULL clean max (Andrew's
 // ruling: a % of the power max under-loads him).
 const CL: SlotMeso[] = [
-  { names: ['Hang Power Clean, Above Knee', 'Hang Power Clean, Below Knee', 'Hang Power Clean, High Hang', 'Power Clean'], sets: 4, reps: 3, pctStart: 68, pctStep: 1.5, targetRpe: 7, note: `Catch it above parallel and stand it up. ${OLY_NOTE}` },
-  { names: ['Power Clean', 'Hang Power Clean, Below Knee', 'Hang Power Clean, Mid-Thigh', 'Power Clean'], sets: 4, reps: 2, pctStart: 75, pctStep: 1, targetRpe: 8, note: `Doubles, same weight across. ${OLY_NOTE}` },
+  // Andrew 2026-11-29: complexes in Build and Strength, the same each week.
+  { names: same('Clean Pull + Hang Power Clean + Power Clean'), sets: 4, reps: 1, pctStart: 70, pctStep: 1.5, targetRpe: 7, note: `${COMPLEX_NOTE} Catch the cleans above parallel.` },
+  { names: same('Clean Pull + Power Clean'), sets: 4, reps: 1, pctStart: 75, pctStep: 1.5, targetRpe: 8, note: `${COMPLEX_NOTE} Same weight across.` },
   {
     names: ['Power Clean', 'Power Clean', 'Power Clean', 'Power Clean'], sets: 3, reps: 1, pctStart: 82, pctStep: 0.5, targetRpe: 8,
     sequence: [
@@ -547,7 +550,7 @@ function buildDay(weekNumber: number, dayNumber: number, maxes: Record<string, n
     case 1:
       return {
         dayNumber, dayName: 'Snatch + Back Squat + Bench', dayType: 'gym',
-        sessionIntent: pos.isDeload ? 'Deload — light, fast, out feeling fresh.' : 'Snatch complexes first while fresh, then the back squat, bench and hamstrings.',
+        sessionIntent: pos.isDeload ? 'Deload — light, fast, out feeling fresh.' : 'Snatch first while fresh, then the back squat, bench and hamstrings.',
         items: deload([
           lift('sn_top', SN[m], 'snatch'),
           lift('back_squat_heavy', BS[m], 'back_squat', BACK_SQUAT_CEILING, undefined, CHART),
@@ -612,7 +615,7 @@ export const hybridPower: ProgramConfig = {
   name: 'Power Dad',
   tagline: 'Athletic power · sprint return · knees first',
   description:
-    'Built to make you a faster, leaner, more powerful athlete without wrecking your knees. Four gym days: snatch, moderate back squat and heavy bench on Monday; push press and upper on Wednesday; cleans and a moderate front squat on Friday; strict press, close-grip bench and a moderate deadlift on Saturday. Thursday brings sprinting and jumping back on a slow, level-by-level ramp, then 15 minutes of low-impact engine. Each main lift runs one variation per block (pauses, tempos, Spoto, floor press, Z-press), then the lift itself in the peak block; Monday opens with snatch complexes. Five days a week, 6 blocks max per gym day. 13-week macro: build, strength, peak, deload week 12, test week 13.',
+    'Built to make you a faster, leaner, more powerful athlete without wrecking your knees. Four gym days: snatch, moderate back squat and heavy bench on Monday; push press and upper on Wednesday; cleans and a moderate front squat on Friday; strict press, close-grip bench and a moderate deadlift on Saturday. Thursday brings sprinting and jumping back on a slow, level-by-level ramp, then 15 minutes of low-impact engine. Each main lift runs one variation per block (pauses, tempos, Spoto, floor press, Z-press), then the lift itself in the peak block; The Friday cleans run as complexes. Five days a week, 6 blocks max per gym day. 13-week macro: build, strength, peak, deload week 12, test week 13.',
   daysPerWeek: 5,
   gymDayNumbers: [1, 3, 5, 6],
   macroWeeks: 13,
