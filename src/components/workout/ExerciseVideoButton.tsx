@@ -2,9 +2,9 @@
 // "How to" on an exercise card. A curated video plays in a bottom sheet with
 // YouTube's embed player; an exercise with no curated video opens a YouTube
 // search for its name in a new tab.
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { PlayCircle } from 'lucide-react'
+import { PlayCircle, X } from 'lucide-react'
 import BottomSheet from '../ui/BottomSheet'
 import { videoFor } from '../../lib/exerciseVideos'
 
@@ -15,6 +15,9 @@ export default function ExerciseVideoButton({ name }: { name: string }) {
   // card's overflow-hidden would clip the player (Codex r1).
   const [mounted, setMounted] = useState(false)
   useEffect(() => setMounted(true), [])
+  // Focus goes back to the play button when the sheet closes.
+  const trigger = useRef<HTMLButtonElement>(null)
+  const close = () => { setOpen(false); trigger.current?.focus() }
   const video = videoFor(name)
   const cls = 'p-2 text-muted-foreground hover:text-brand transition-colors'
 
@@ -28,11 +31,11 @@ export default function ExerciseVideoButton({ name }: { name: string }) {
   }
   return (
     <>
-      <button onClick={() => setOpen(true)} title={`Watch how: ${name}`}
+      <button ref={trigger} onClick={() => setOpen(true)} title={`Watch how: ${name}`}
         aria-label={`Watch how to do ${name}`} className={cls}>
         <PlayCircle size={12} />
       </button>
-      {mounted && createPortal(<BottomSheet open={open} onClose={() => setOpen(false)} title={name.toLowerCase()}>
+      {mounted && createPortal(<BottomSheet open={open} onClose={close} title={name.toLowerCase()}>
         <div className="relative w-full aspect-video bg-background overflow-hidden rounded-[12px]">
           {open && (
             <iframe src={video.embedUrl} title={`${name} demo`} className="absolute inset-0 w-full h-full"
@@ -40,10 +43,16 @@ export default function ExerciseVideoButton({ name }: { name: string }) {
               referrerPolicy="strict-origin-when-cross-origin" />
           )}
         </div>
-        <p className="eyebrow-mono mt-3">
-          {video.source ? `${video.source.toUpperCase()} · ` : ''}
-          <a href={video.watchUrl} target="_blank" rel="noopener noreferrer" className="underline">OPEN IN YOUTUBE</a>
-        </p>
+        <div className="flex items-center justify-between gap-3 mt-3">
+          <p className="eyebrow-mono">
+            {video.source ? `${video.source.toUpperCase()} · ` : ''}
+            <a href={video.watchUrl} target="_blank" rel="noopener noreferrer" className="underline">OPEN IN YOUTUBE</a>
+          </p>
+          <button onClick={close} autoFocus aria-label="Close video"
+            className="p-2 text-muted-foreground hover:text-brand transition-colors">
+            <X size={16} />
+          </button>
+        </div>
       </BottomSheet>, document.body)}
     </>
   )

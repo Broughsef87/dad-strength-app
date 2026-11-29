@@ -43,7 +43,8 @@ const missing = new Set()
 for (const key of ['hybrid-power', 'platform-dad']) {
   const p = PROGRAMS[key]
   if (!p) { fails.push(`program ${key} not found`); continue }
-  for (let w = 1; w <= (p.totalWeeks ?? 13); w++) for (let d = 1; d <= 7; d++) {
+  // 52 weeks: Power Dad's sprint ladder keeps climbing past one macro.
+  for (let w = 1; w <= 52; w++) for (let d = 1; d <= 7; d++) {
     let day
     try { day = p.buildDay(w, d, MAXES, {}) } catch { continue }
     for (const i of day?.items ?? []) {
