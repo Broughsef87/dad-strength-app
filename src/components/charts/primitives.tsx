@@ -133,12 +133,14 @@ export function Sparkline({
 export interface Column { label: string; value: number; sub?: string }
 
 export function ColumnChart({
-  data, height = 104, format = (v: number) => String(v), ariaLabel,
+  data, height = 104, format = (v: number) => String(v), ariaLabel, highlight,
 }: {
   data: Column[]
   height?: number
   format?: (v: number) => string
   ariaLabel: string
+  /** When set, only this column wears volt; the rest recede to muted ink. */
+  highlight?: number
 }) {
   const [ref, w] = useWidth<HTMLDivElement>()
   const [hover, setHover] = useState<number | null>(null)
@@ -184,8 +186,8 @@ export function ColumnChart({
                       ' Q' + (x + bw) + ',' + y + ' ' + (x + bw) + ',' + (y + r) +
                       ' L' + (x + bw) + ',' + plot + ' Z'
                     }
-                    fill="hsl(var(--brand))"
-                    fillOpacity={on ? 1 : 0.82}
+                    fill={highlight == null || highlight === i ? 'hsl(var(--brand))' : 'hsl(var(--muted-foreground))'}
+                    fillOpacity={highlight != null && highlight !== i ? (on ? 0.6 : 0.35) : on ? 1 : 0.82}
                   />
                 )}
                 <text
