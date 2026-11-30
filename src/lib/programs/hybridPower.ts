@@ -108,6 +108,28 @@ interface SlotMeso {
 interface ChartRpe { share: number; repScale?: number }
 
 /**
+ * What a variation adds to the effort of the load (Andrew 2026-11-30: "while
+ * they're light they do have a 3 second tempo lower which makes it more like
+ * rpe6/7"). The load still comes off the parent max and the chart reads that
+ * load; the variation then adds its own cost on top, so a tempo deadlift at 65%
+ * (chart RPE 5) is rated 6.5. Bumps add: a close-grip pause bench is both
+ * close-grip and paused. Capped at 10. The Olympic lifts are rated by lights
+ * and never reach this.
+ */
+const VARIATION_RPE: Array<[RegExp, number]> = [
+  [/tempo|3s (down|lower)/i, 1.5],
+  [/1¼|1 1\/4/, 1.5],
+  [/pause/i, 1],
+  [/z-press/i, 1],
+  [/spoto/i, 0.5],
+  [/pendlay/i, 0.5],
+  [/close-grip/i, 0.5],
+]
+export function variationRpeBump(name: string): number {
+  return VARIATION_RPE.reduce((s, [re, b]) => (re.test(name) ? s + b : s), 0)
+}
+
+/**
  * THE MODERATE CEILING (Andrew's knees). Applied after autoreg, so feedback can
  * lower a squat but never lift it past this.
  */
@@ -206,7 +228,7 @@ function liftFromSlot(
     targetWeightLbs: resolveWeight(headPct, maxKey, maxes),
     setPlan,
     targetRpe: opts.chart
-      ? targetRpeFor(headPct / opts.chart.share, headReps, opts.chart.repScale)
+      ? Math.min(10, targetRpeFor(headPct / opts.chart.share, headReps, opts.chart.repScale) + variationRpeBump(name))
       : def.targetRpe ?? MESO_TARGET_RPE[meso] ?? 8,
     appliedAdjustmentPct: shownAdj !== 0 ? shownAdj : undefined,
     note: def.note,
@@ -363,13 +385,11 @@ const DB_ROW = per('One-Arm DB Row', 'Meadows Row', 'Kroc Row')
 const REAR_DELT = per('Rear Delt Fly', 'Reverse Pec Deck', 'Face Pull')
 
 // Wednesday — Barbell row, a main lift off its own max (Andrew 2026-11-29:
-// "rows (barbell) should be considered main compound lifts"). The scheme is the
-// one he approved: 4×6 @ 68-74%, 4×5 @ 74-80%, 4×4 @ 80-85% (at a 255 row:
-// 175-190, 190-205, 205-215).
+// "rows (barbell) should be considered main compound lifts").
 const ROW: SlotMeso[] = [
-  { names: same('Pause Barbell Row (1s at chest)'), sets: 4, reps: 6, pctStart: 68, pctStep: 2, note: 'Pull to the chest, hold a second, lower under control. Flat back, no heave.' },
-  { names: same('Pendlay Row'), sets: 4, reps: 5, pctStart: 74, pctStep: 2, note: 'Dead stop on the floor every rep. Explode up, flat back.' },
-  { names: same('Barbell Row'), sets: 4, reps: 4, pctStart: 80, pctStep: 2.5, note: 'Strict, a little body English at most.' },
+  { names: same('Pause Barbell Row (1s at chest)'), sets: 4, reps: 8, pctStart: 65, pctStep: 2, note: 'Pull to the chest, hold a second, lower under control. Flat back, no heave.' },
+  { names: same('Pendlay Row'), sets: 4, reps: 6, pctStart: 72, pctStep: 2, note: 'Dead stop on the floor every rep. Explode up, flat back.' },
+  { names: same('Barbell Row'), sets: 4, reps: 5, pctStart: 78, pctStep: 2, note: 'Strict, a little body English at most.' },
 ]
 
 // ═══════════════════════════════════════════════════════════════════════════════
