@@ -274,10 +274,11 @@ const SN: SlotMeso[] = [
 ]
 
 // Monday — Back squat, MODERATE (ceiling 76).
-// Andrew 2026-11-29: one variation per block (tempo, pause, then the back
+// Andrew 2026-11-30: tempo squats are the hardest variation, so they run 5
+// points lighter. Andrew 2026-11-29: one variation per block (tempo, pause, then the back
 // squat itself) and +5 points across the macro.
 const BS: SlotMeso[] = [
-  { names: same('Tempo Back Squat (3s down)'), sets: 4, reps: 5, pctStart: 73, pctStep: 2, note: 'Three seconds down, smooth up, nothing grinds. Knee above 3/10 today: take 10% off.' },
+  { names: same('Tempo Back Squat (3s down)'), sets: 4, reps: 5, pctStart: 68, pctStep: 2, note: 'Three seconds down, smooth up, nothing grinds. Knee above 3/10 today: take 10% off.' },
   { names: same('Pause Back Squat (2s)'), sets: 4, reps: 4, pctStart: 75, pctStep: 2, note: 'Two seconds in the hole, stay tight, stand. Knee above 3/10 today: take 10% off.' },
   { names: same('Back Squat'), sets: 4, reps: 3, pctStart: 77, pctStep: 2, note: 'Capped at 81%. Crisp triples, nothing grinds.' },
 ]
@@ -317,7 +318,7 @@ const CL: SlotMeso[] = [
 // Friday — Front squat, MODERATE (ceiling 76). Front squats help his knee.
 const FS: SlotMeso[] = [
   { names: same('Pause Front Squat (2s)'), sets: 4, reps: 4, pctStart: 66, pctStep: 2, note: 'Two seconds in the hole, elbows high. Knee above 3/10 today: take 10% off.' },
-  { names: same('Tempo Front Squat (3s down)'), sets: 4, reps: 3, pctStart: 70, pctStep: 2, note: 'Three seconds down, elbows high, smooth up. Knee above 3/10 today: take 10% off.' },
+  { names: same('Tempo Front Squat (3s down)'), sets: 4, reps: 3, pctStart: 65, pctStep: 2, note: 'Three seconds down, elbows high, smooth up. Knee above 3/10 today: take 10% off.' },
   { names: same('Front Squat'), sets: 3, reps: 3, pctStart: 72, pctStep: 2, note: 'Capped at 76%. Crisp triples.' },
 ]
 
