@@ -73,6 +73,27 @@ for (const p of walk(SRC)) {
   }
 }
 
+// The weekly load card buckets sets by week_number. Week numbers restart at 1
+// on every run, so an unscoped read mixed every program ever done and showed
+// Andrew "week 8" from October while he was in week 2 of Power Dad
+// (2026-11-30). Any read of ares_session_logs that pulls week_number for a
+// weekly or progress view carries the run bound. TrainingData is the one
+// remaining exception, tracked in FOR-368.
+const WEEK_EXEMPT = ['components/TrainingData.tsx']
+for (const p of walk(SRC)) {
+  const rel = p.slice(p.indexOf('src') + 4).replace(/\\/g, '/')
+  if (WEEK_EXEMPT.includes(rel)) continue
+  const lines = readFileSync(p, 'utf8').split('\n')
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i].includes("from('ares_session_logs')")) continue
+    const window = lines.slice(i, i + 8).join('\n')
+    if (!/\.select\([^)]*week_number/.test(window)) continue
+    if (/\.(insert|update|delete|upsert)\(/.test(window)) continue
+    reads++
+    if (!/gte\('created_at'/.test(window)) unscoped.push(rel + ':' + (i + 1) + ' (weekly read by week_number)')
+  }
+}
+
 console.log('')
 console.log('  ── run scope ' + '─'.repeat(48))
 console.log('    per-program reads of generated_workouts   ' + reads)

@@ -19,6 +19,7 @@ import {
   type SetRow, type WeekLoad,
 } from '../lib/analytics/training'
 import { Sparkline } from './charts/primitives'
+import { RUN_EPOCH } from '../lib/programs/run'
 
 const kilo = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(Math.round(n)))
 
@@ -42,17 +43,25 @@ export default function WeekPulse({ compact = false }: { compact?: boolean }) {
   const { user } = useUser()
   const [loaded, setLoaded] = useState(false)
   const [weeks, setWeeks] = useState<WeekLoad[]>([])
+  const [currentWeek, setCurrentWeek] = useState<number | undefined>()
 
   const load = useCallback(async () => {
     if (!user) { setLoaded(true); return }
-    const [{ data: rows }, { data: maxRows }, { data: prog }] = await Promise.all([
+    // Only THIS run of the active program. Logs outlive a program switch, and
+    // week numbers restart at 1 on every run, so an unscoped read grouped
+    // weeks from every program ever done: Andrew in Power Dad week 2 was shown
+    // "week 8" from a program he left in October (2026-11-30). Same rule as
+    // every other "how far along am I" read — src/lib/programs/run.ts.
+    const { data: prog } = await supabase.from('user_programs').select('preferences, started_at, current_week')
+      .eq('user_id', user.id).eq('status', 'active').maybeSingle()
+    const runStart = (prog?.started_at as string | undefined) ?? RUN_EPOCH
+    const [{ data: rows }, { data: maxRows }] = await Promise.all([
       supabase.from('ares_session_logs')
         .select('block_name, slot, weight_lbs, reps, completed, week_number, log_type')
         .eq('user_id', user.id).eq('log_type', 'strength_set').eq('completed', true)
+        .gte('created_at', runStart)
         .limit(5000),
       supabase.from('user_maxes').select('lift_key, value_lbs').eq('user_id', user.id),
-      supabase.from('user_programs').select('preferences')
-        .eq('user_id', user.id).eq('status', 'active').maybeSingle(),
     ])
     const prefs = (prog?.preferences ?? {}) as { deload_weeks?: unknown }
     const deloadWeeks = Array.isArray(prefs.deload_weeks)
@@ -65,18 +74,19 @@ export default function WeekPulse({ compact = false }: { compact?: boolean }) {
       velocitySlots: [...DEFAULT_VELOCITY_SLOTS],
       velocityNames: [...DEFAULT_VELOCITY_LIFT_NAMES],
     }))
+    setCurrentWeek(typeof prog?.current_week === 'number' ? prog.current_week : undefined)
     setLoaded(true)
   }, [user, supabase])
 
   useEffect(() => { load() }, [load])
 
-  return <WeekPulseView loaded={loaded} weeks={weeks} compact={compact} />
+  return <WeekPulseView loaded={loaded} weeks={weeks} compact={compact} currentWeek={currentWeek} />
 }
 
 /** Pure render, so the proof harness can drive it outside the auth wall. */
 export function WeekPulseView({
-  loaded, weeks, compact = false,
-}: { loaded: boolean; weeks: WeekLoad[]; compact?: boolean }) {
+  loaded, weeks, compact = false, currentWeek,
+}: { loaded: boolean; weeks: WeekLoad[]; compact?: boolean; currentWeek?: number }) {
   if (!loaded) return <div className={`tile ${compact ? 'p-4' : 'p-5'}`}><div className="skeleton h-20" /></div>
   if (!weeks.length) return null
 
@@ -90,7 +100,9 @@ export function WeekPulseView({
   return (
     <div className={`tile ${compact ? 'p-4' : 'p-5'}`}>
       <div className="flex items-center justify-between mb-3">
-        <p className="eyebrow-mono">week {cur.week} · load</p>
+        <p className="eyebrow-mono">
+          {currentWeek != null && cur.week === currentWeek - 1 ? `last week · week ${cur.week}` : `week ${cur.week}`} · load
+        </p>
         {cur.isDeload && <span className="pill-quiet px-2.5 py-0.5 text-[10px] lowercase">deload</span>}
       </div>
 
