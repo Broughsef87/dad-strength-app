@@ -1,148 +1,152 @@
 'use client'
 
-// ── Week pulse ────────────────────────────────────────────────────────────────
-// The compact read, for the dashboard and the top of the training week. Two
-// numbers and a shape — glanceable in about two seconds.
+// ── The load ──────────────────────────────────────────────────────────────────
+// Andrew 2026-11-30: "total weight lifted all time, total for current program,
+// this week (current program week), and last session with a graph."
 //
-// WHY TONNAGE NEVER APPEARS ALONE. A periodised block trades volume for
-// intensity on purpose: 5x5 at 70% in meso 1 becomes 4x3 at 85%+ in meso 3, so
-// tonnage FALLS across a macro that is working perfectly. On its own that reads
-// as "you are slacking". Paired with average intensity it reads as what it is —
-// the block doing its job. The one-line verdict underneath states which of the
-// two is happening so the pair can't be misread.
+// All time is the one number that spans every program. Everything else is the
+// active RUN only (created_at >= started_at): week numbers restart at 1 on
+// every run, so an unscoped week read once showed him "week 8" from a program
+// he left in October while he was in Power Dad week 2.
+//
+// The sums live in src/lib/analytics/tonnage.ts; this file only reads and draws.
 
 import { useCallback, useEffect, useState } from 'react'
 import { createClient } from '../utils/supabase/client'
 import { useUser } from '../contexts/UserContext'
-import {
-  weeklyLoad, DEFAULT_VELOCITY_SLOTS, DEFAULT_VELOCITY_LIFT_NAMES,
-  type SetRow, type WeekLoad,
-} from '../lib/analytics/training'
-import { Sparkline } from './charts/primitives'
+import { tonnageBoard, type TonnageBoard, type TonnageRow } from '../lib/analytics/tonnage'
+import { getProgram } from '../lib/programs'
 import { RUN_EPOCH } from '../lib/programs/run'
+import { ColumnChart } from './charts/primitives'
 
 const kilo = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(Math.round(n)))
+const full = (n: number) => Math.round(n).toLocaleString('en-US')
+const DAY = ['', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']
 
-/** Deterministic reading of the volume/intensity pair — no AI, no vibes. */
-function verdict(cur: WeekLoad, prev: WeekLoad | undefined): string {
-  if (cur.isDeload) return 'deload week — light by design'
-  if (!prev) return 'first week logged — this becomes your baseline'
-  const dT = prev.tonnage > 0 ? ((cur.tonnage - prev.tonnage) / prev.tonnage) * 100 : 0
-  const dI = cur.avgIntensityPct != null && prev.avgIntensityPct != null
-    ? cur.avgIntensityPct - prev.avgIntensityPct : null
-  if (prev.isDeload) return 'back on after a deload'
-  if (dI != null && dT < -5 && dI > 1) return 'volume down, intensity up — the block is doing its job'
-  if (dI != null && dT > 5 && dI < -1) return 'building volume at lighter loads'
-  if (dT < -20) return 'a lighter week than last'
-  if (dT > 20) return 'a heavier week than last'
-  return 'holding steady on last week'
-}
+// PostgREST caps a response (1,000 rows on this project), so a lifetime of sets
+// is read in pages. Without this the all-time number silently stops growing.
+const PAGE = 1000
+const MAX_PAGES = 50
 
 export default function WeekPulse({ compact = false }: { compact?: boolean }) {
   const [supabase] = useState(() => createClient())
   const { user } = useUser()
   const [loaded, setLoaded] = useState(false)
-  const [weeks, setWeeks] = useState<WeekLoad[]>([])
+  const [board, setBoard] = useState<TonnageBoard | null>(null)
+  const [programName, setProgramName] = useState<string | undefined>()
   const [currentWeek, setCurrentWeek] = useState<number | undefined>()
 
   const load = useCallback(async () => {
     if (!user) { setLoaded(true); return }
-    // Only THIS run of the active program. Logs outlive a program switch, and
-    // week numbers restart at 1 on every run, so an unscoped read grouped
-    // weeks from every program ever done: Andrew in Power Dad week 2 was shown
-    // "week 8" from a program he left in October (2026-11-30). Same rule as
-    // every other "how far along am I" read — src/lib/programs/run.ts.
-    const { data: prog } = await supabase.from('user_programs').select('preferences, started_at, current_week')
+    const { data: prog } = await supabase.from('user_programs')
+      .select('program_slug, started_at, current_week')
       .eq('user_id', user.id).eq('status', 'active').maybeSingle()
     const runStart = (prog?.started_at as string | undefined) ?? RUN_EPOCH
-    const [{ data: rows }, { data: maxRows }] = await Promise.all([
-      supabase.from('ares_session_logs')
-        .select('block_name, slot, weight_lbs, reps, completed, week_number, log_type')
+    const week = typeof prog?.current_week === 'number' ? prog.current_week : undefined
+
+    // Every program, every run: weight, reps and time only.
+    const allRows: TonnageRow[] = []
+    for (let p = 0; p < MAX_PAGES; p++) {
+      const { data } = await supabase.from('ares_session_logs')
+        .select('weight_lbs, reps, completed, log_type, created_at')
+        .eq('user_id', user.id).eq('log_type', 'strength_set').eq('completed', true)
+        .order('created_at', { ascending: true })
+        .range(p * PAGE, p * PAGE + PAGE - 1)
+      if (!data?.length) break
+      allRows.push(...(data as TonnageRow[]))
+      if (data.length < PAGE) break
+    }
+
+    // This run only, with its own week and day numbers.
+    const runRows: TonnageRow[] = []
+    for (let p = 0; p < MAX_PAGES; p++) {
+      const { data } = await supabase.from('ares_session_logs')
+        .select('weight_lbs, reps, completed, log_type, week_number, day_number, created_at')
         .eq('user_id', user.id).eq('log_type', 'strength_set').eq('completed', true)
         .gte('created_at', runStart)
-        .limit(5000),
-      supabase.from('user_maxes').select('lift_key, value_lbs').eq('user_id', user.id),
-    ])
-    const prefs = (prog?.preferences ?? {}) as { deload_weeks?: unknown }
-    const deloadWeeks = Array.isArray(prefs.deload_weeks)
-      ? prefs.deload_weeks.filter((n): n is number => typeof n === 'number') : []
-    const maxes: Record<string, number> = {}
-    for (const m of maxRows ?? []) maxes[m.lift_key] = Number(m.value_lbs)
+        .order('created_at', { ascending: true })
+        .range(p * PAGE, p * PAGE + PAGE - 1)
+      if (!data?.length) break
+      runRows.push(...(data as TonnageRow[]))
+      if (data.length < PAGE) break
+    }
 
-    setWeeks(weeklyLoad((rows ?? []) as SetRow[], maxes, {
-      deloadWeeks,
-      velocitySlots: [...DEFAULT_VELOCITY_SLOTS],
-      velocityNames: [...DEFAULT_VELOCITY_LIFT_NAMES],
-    }))
-    setCurrentWeek(typeof prog?.current_week === 'number' ? prog.current_week : undefined)
+    setBoard(tonnageBoard(allRows, runRows, week))
+    setProgramName(prog?.program_slug ? getProgram(prog.program_slug)?.name : undefined)
+    setCurrentWeek(week)
     setLoaded(true)
   }, [user, supabase])
 
   useEffect(() => { load() }, [load])
 
-  return <WeekPulseView loaded={loaded} weeks={weeks} compact={compact} currentWeek={currentWeek} />
+  return (
+    <WeekPulseView
+      loaded={loaded} board={board} compact={compact}
+      programName={programName} currentWeek={currentWeek}
+    />
+  )
 }
 
 /** Pure render, so the proof harness can drive it outside the auth wall. */
 export function WeekPulseView({
-  loaded, weeks, compact = false, currentWeek,
-}: { loaded: boolean; weeks: WeekLoad[]; compact?: boolean; currentWeek?: number }) {
-  if (!loaded) return <div className={`tile ${compact ? 'p-4' : 'p-5'}`}><div className="skeleton h-20" /></div>
-  if (!weeks.length) return null
+  loaded, board, compact = false, programName, currentWeek,
+}: {
+  loaded: boolean
+  board: TonnageBoard | null
+  compact?: boolean
+  programName?: string
+  currentWeek?: number
+}) {
+  if (!loaded) return <div className={`tile ${compact ? 'p-4' : 'p-5'}`}><div className="skeleton h-28" /></div>
+  if (!board || board.allTimeSets === 0) return null
 
-  const cur = weeks[weeks.length - 1]
-  const prev = weeks.length > 1 ? weeks[weeks.length - 2] : undefined
-  const dT = prev && prev.tonnage > 0 ? ((cur.tonnage - prev.tonnage) / prev.tonnage) * 100 : null
-  const dI = cur.avgIntensityPct != null && prev?.avgIntensityPct != null
-    ? cur.avgIntensityPct - prev.avgIntensityPct : null
-  const recent = weeks.slice(-8)
+  const sessions = board.runSessions.slice(-10)
+  const last = board.lastSession
+  const lastInRun = last != null && sessions.length > 0 && sessions[sessions.length - 1].key === last.key
+
+  const cells: { label: string; value: number; sets: number }[] = [
+    { label: (programName ?? 'this program').toLowerCase(), value: board.program, sets: board.programSets },
+    { label: currentWeek != null ? `week ${currentWeek}` : 'this week', value: board.thisWeek, sets: board.thisWeekSets },
+    { label: 'last session', value: last?.tonnage ?? 0, sets: last?.sets ?? 0 },
+  ]
 
   return (
     <div className={`tile ${compact ? 'p-4' : 'p-5'}`}>
-      <div className="flex items-center justify-between mb-3">
-        <p className="eyebrow-mono">
-          {currentWeek != null && cur.week === currentWeek - 1 ? `last week · week ${cur.week}` : `week ${cur.week}`} · load
-        </p>
-        {cur.isDeload && <span className="pill-quiet px-2.5 py-0.5 text-[10px] lowercase">deload</span>}
+      <p className="eyebrow-mono mb-3">the load · lb lifted</p>
+
+      <div className="flex items-baseline gap-2">
+        <span className={`stat-num ${compact ? 'text-[44px]' : 'text-[72px]'}`}>{full(board.allTime)}</span>
+      </div>
+      <p className="eyebrow-mono mt-2">all time · {board.allTimeSets.toLocaleString('en-US')} sets</p>
+
+      <div className="grid grid-cols-3 gap-3 mt-5">
+        {cells.map(c => (
+          <div key={c.label} className="min-w-0">
+            <p className="eyebrow-mono eyebrow-mono-sm truncate">{c.label}</p>
+            <p className="stat-num text-[30px] mt-1">{kilo(c.value)}</p>
+            <p className="eyebrow-mono eyebrow-mono-sm mt-1">{c.sets} {c.sets === 1 ? 'set' : 'sets'}</p>
+          </div>
+        ))}
       </div>
 
-      <div className="flex items-start gap-5">
-        <div>
-          <div className="flex items-baseline gap-1">
-            <span className="font-sans font-bold text-3xl leading-none tracking-tight">{kilo(cur.tonnage)}</span>
-            <span className="text-[11px] text-muted-foreground">lb moved</span>
-          </div>
-          <p className="eyebrow-mono mt-1">
-            {cur.sets} {cur.sets === 1 ? 'set' : 'sets'}{dT != null ? ` · ${dT >= 0 ? '+' : ''}${dT.toFixed(0)}% vs last` : ''}
+      {sessions.length > 0 && (
+        <div className="mt-5">
+          <p className="eyebrow-mono eyebrow-mono-sm mb-2">
+            {programName ? programName.toLowerCase() : 'this program'} · by session
           </p>
-        </div>
-
-        {cur.avgIntensityPct != null && (
-          <div>
-            <div className="flex items-baseline gap-1">
-              <span className="font-sans font-bold text-3xl leading-none tracking-tight">
-                {Math.round(cur.avgIntensityPct)}
-              </span>
-              <span className="text-[11px] text-muted-foreground">% of max</span>
-            </div>
-            <p className="eyebrow-mono mt-1">
-              avg intensity{dI != null ? ` · ${dI >= 0 ? '+' : ''}${dI.toFixed(0)} pts` : ''}
-            </p>
-          </div>
-        )}
-      </div>
-
-      {recent.length > 1 && (
-        <div className="mt-3">
-          <Sparkline
-            height={32}
-            ariaLabel={`Weekly tonnage over the last ${recent.length} weeks, currently ${Math.round(cur.tonnage)} pounds`}
-            points={recent.map(w => ({ y: w.tonnage, label: `wk ${w.week}${w.isDeload ? ' · deload' : ''}` }))}
+          <ColumnChart
+            height={compact ? 96 : 120}
+            data={sessions.map(s => ({
+              label: s.day != null ? DAY[s.day] ?? `d${s.day}` : '',
+              value: s.tonnage,
+              sub: `wk ${s.week ?? '-'} · day ${s.day ?? '-'} · ${full(s.tonnage)} lb · ${s.sets} sets`,
+            }))}
+            format={kilo}
+            highlight={lastInRun ? sessions.length - 1 : undefined}
+            ariaLabel={`Pounds lifted per session over the last ${sessions.length} sessions of this program`}
           />
         </div>
       )}
-
-      <p className="text-[11px] text-muted-foreground mt-2 lowercase">{verdict(cur, prev)}</p>
     </div>
   )
 }

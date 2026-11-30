@@ -36,6 +36,7 @@ const SUITES = [
   ['ink contrast', 'contrast.mjs'],
   ['raw palette', 'palette.mjs'],
   ['run scope', 'run-scope.mjs'],
+  ['tonnage board (load card)', 'tonnage-board.mjs'],
   // The auth middleware is read off the BUILD, not the source: at the repo
   // root it was never compiled while every source-reading check passed.
   ['middleware wired', 'middleware-wired.mjs'],

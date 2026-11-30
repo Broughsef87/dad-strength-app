@@ -18,6 +18,7 @@ import { useTheme } from '../../contexts/ThemeContext'
 import { TrainingDataView } from '../../components/TrainingData'
 import { WeekPulseView } from '../../components/WeekPulse'
 import { weeklyLoad } from '../../lib/analytics/training'
+import { tonnageBoard, type TonnageRow } from '../../lib/analytics/tonnage'
 import {
   liftTrends, projections, adherence,
   DEFAULT_VELOCITY_SLOTS, DEFAULT_VELOCITY_LIFT_NAMES,
@@ -65,6 +66,18 @@ const PROOF_PROJS = Object.values(projections(
 ))
 const PROOF_ADH = adherence(PROOF_ROWS, { daysPerWeek: 4 })
 const PROOF_MAXES = { back_squat: 365, snatch: 205, clean_jerk: 260, bench: 250, deadlift: 465, ohp: 155, front_squat: 315 }
+// The load card: rows before week 6 stand in for an earlier run, weeks 6-10 for
+// this one, so all time and this program differ the way they do for a real user.
+const PROOF_TON_ROWS: TonnageRow[] = PROOF_ROWS.map((r) => ({
+  ...r,
+  created_at: new Date(Date.UTC(2026, 8, 1) + ((Number(r.week_number) - 1) * 7 + Number(r.day_number)) * 864e5).toISOString(),
+}))
+const PROOF_RUN_START = new Date(Date.UTC(2026, 8, 1) + 5 * 7 * 864e5).toISOString()
+const PROOF_BOARD = tonnageBoard(
+  PROOF_TON_ROWS,
+  PROOF_TON_ROWS.filter((r) => r.created_at >= PROOF_RUN_START),
+  10,
+)
 const PROOF_LOAD = weeklyLoad(PROOF_ROWS, PROOF_MAXES, {
   deloadWeeks: [9],
   velocitySlots: [...DEFAULT_VELOCITY_SLOTS],
@@ -353,9 +366,9 @@ function Proof() {
         </section>)}
 
         {show('analytics') && (<section className="space-y-3">
-          <p className="eyebrow-mono">week pulse — volume vs intensity, both grounds</p>
-          <WeekPulseView loaded weeks={PROOF_LOAD} />
-          <WeekPulseView loaded weeks={PROOF_LOAD.slice(0, 9)} compact />
+          <p className="eyebrow-mono">the load — all time, this program, this week, last session</p>
+          <WeekPulseView loaded board={PROOF_BOARD} programName="Power Dad" currentWeek={10} />
+          <WeekPulseView loaded board={PROOF_BOARD} programName="Power Dad" currentWeek={10} compact />
           <div className="data-mono text-[10px] space-y-0.5 mb-4">
             {PROOF_LOAD.map(w => (
               <p key={w.week}>
