@@ -17,6 +17,8 @@ import { useSearchParams } from 'next/navigation'
 import { useTheme } from '../../contexts/ThemeContext'
 import { TrainingDataView } from '../../components/TrainingData'
 import { WeekPulseView } from '../../components/WeekPulse'
+import { MaxTrendView } from '../../components/MaxTrend'
+import type { MaxSetRow, MaxHistoryRow } from '../../lib/analytics/maxTrend'
 import { weeklyLoad } from '../../lib/analytics/training'
 import { tonnageBoard, type TonnageRow } from '../../lib/analytics/tonnage'
 import {
@@ -73,6 +75,19 @@ const PROOF_TON_ROWS: TonnageRow[] = PROOF_ROWS.map((r) => ({
   created_at: new Date(Date.UTC(2026, 8, 1) + ((Number(r.week_number) - 1) * 7 + Number(r.day_number)) * 864e5).toISOString(),
 }))
 const PROOF_RUN_START = new Date(Date.UTC(2026, 8, 1) + 5 * 7 * 864e5).toISOString()
+// Max trend: a synthetic squat block — one heavy set a week, a recorded max
+// that moves twice. Pins the draw, not his numbers.
+const PROOF_MAX_ROWS: MaxSetRow[] = Array.from({ length: 16 }, (_, i) => ({
+  block_name: 'Back Squat', weight_lbs: 335 + i * 5 - (i % 4 === 3 ? 20 : 0), reps: 3,
+  completed: true, log_type: 'strength_set',
+  created_at: new Date(Date.UTC(2026, 7, 3 + i * 7, 13)).toISOString(),
+}))
+const PROOF_MAX_HIST: MaxHistoryRow[] = [
+  { lift_key: 'back_squat', value_lbs: 405, recorded_at: '2026-08-01T12:00:00Z' },
+  { lift_key: 'back_squat', value_lbs: 425, recorded_at: '2026-09-28T12:00:00Z' },
+  { lift_key: 'back_squat', value_lbs: 445, recorded_at: '2026-11-23T12:00:00Z' },
+]
+
 const PROOF_BOARD = tonnageBoard(
   PROOF_TON_ROWS,
   PROOF_TON_ROWS.filter((r) => r.created_at >= PROOF_RUN_START),
@@ -369,6 +384,8 @@ function Proof() {
           <p className="eyebrow-mono">the load — all time, this program, this week, last session</p>
           <WeekPulseView loaded board={PROOF_BOARD} programName="Power Dad" currentWeek={10} />
           <WeekPulseView loaded board={PROOF_BOARD} programName="Power Dad" currentWeek={10} compact />
+          <p className="eyebrow-mono">maxes over time — pick a lift</p>
+          <div id="max-trend"><MaxTrendView loaded rows={PROOF_MAX_ROWS} history={PROOF_MAX_HIST} compact /></div>
           <div className="data-mono text-[10px] space-y-0.5 mb-4">
             {PROOF_LOAD.map(w => (
               <p key={w.week}>

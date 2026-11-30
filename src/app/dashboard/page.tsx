@@ -20,6 +20,7 @@ import UpgradeModal from '../../components/UpgradeModal'
 import FirstWeekChecklist from '../../components/FirstWeekChecklist'
 import MorningProtocol from '../../components/MorningProtocol'
 import WeekPulse from '../../components/WeekPulse'
+import MaxTrend from '../../components/MaxTrend'
 import ForgeLoader from '../../components/ForgeLoader'
 import DailyObjectivesCard from '../../components/DailyObjectivesCard'
 import EveningReview from '../../components/EveningReview'
@@ -553,6 +554,11 @@ export default function Dashboard() {
           {/* Load, right under the plan: what the week has actually cost. */}
           <motion.div variants={fadeUp} custom={0.5}>
             <WeekPulse compact />
+          </motion.div>
+
+          {/* Maxes over time, one lift at a time. */}
+          <motion.div variants={fadeUp} custom={0.6}>
+            <MaxTrend compact />
           </motion.div>
 
           {/* II. DAILY OBJECTIVES */}
