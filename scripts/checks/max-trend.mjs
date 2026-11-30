@@ -56,6 +56,12 @@ eq('one point per day, the day\'s best e1RM, oldest first',
   [['2026-08-01', 352], ['2026-09-01', 363]])
 eq('the point names the set behind it', estimatedSeries(rows, 'back_squat')[0].detail, '320 × 3')
 eq('estimates are whole pounds', estimatedSeries([s('Bench Press', 205, 4, '2026-08-02T13:00:00Z')], 'bench').map((p) => p.value), [232])
+// One evening session that crosses UTC midnight is one day, on his calendar.
+process.env.TZ = 'America/Denver'
+eq('a Denver evening session is one day, dated his day',
+  estimatedSeries([s('Deadlift', 400, 3, '2026-10-06T23:40:00Z'), s('Deadlift', 410, 3, '2026-10-07T00:20:00Z')], 'deadlift').map((p) => [p.at, p.value]),
+  [['2026-10-06', 451]])
+process.env.TZ = 'UTC'
 eq('a missed snatch is not a max', estimatedSeries(rows, 'snatch').map((p) => p.value), [200])
 
 const hist = [

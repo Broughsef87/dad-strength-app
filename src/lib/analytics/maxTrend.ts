@@ -51,7 +51,12 @@ export function trendLiftFor(blockName: string | null | undefined): TrendLift | 
   return null
 }
 
-/** Best e1RM per calendar day (UTC date of the set), oldest first. */
+const localDay = (iso: string) => {
+  const d = new Date(iso)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+/** Best e1RM per calendar day (the device's local date of the set), oldest first. */
 export function estimatedSeries(rows: MaxSetRow[], lift: TrendLift): TrendPt[] {
   const byDay = new Map<string, TrendPt>()
   for (const r of rows) {
@@ -62,7 +67,9 @@ export function estimatedSeries(rows: MaxSetRow[], lift: TrendLift): TrendPt[] {
     const raw = e1rm(r.weight_lbs, r.reps)
     if (raw == null) continue
     const est = Math.round(raw)                      // whole pounds on a chart
-    const day = r.created_at.slice(0, 10)
+    // The lifter's own calendar day, not UTC: a Denver evening session would
+    // otherwise split across two dates.
+    const day = localDay(r.created_at)
     const cur = byDay.get(day)
     if (!cur || est > cur.value) {
       byDay.set(day, { at: day, value: est, detail: `${Number(r.weight_lbs)} × ${Number(r.reps)}` })
@@ -77,6 +84,6 @@ export function recordedSeries(history: MaxHistoryRow[], lift: TrendLift): Trend
   if (!key) return []
   return history
     .filter(h => h.lift_key === key && Number(h.value_lbs) > 0)
-    .map(h => ({ at: h.recorded_at.slice(0, 10), value: Number(h.value_lbs) }))
+    .map(h => ({ at: localDay(h.recorded_at), value: Number(h.value_lbs) }))
     .sort((a, b) => a.at.localeCompare(b.at))
 }

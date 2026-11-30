@@ -28,23 +28,35 @@ export default function MaxTrend({ compact = false }: { compact?: boolean }) {
 
   const load = useCallback(async () => {
     if (!user) { setLoaded(true); return }
+    // A failed page must not render as a complete history: show nothing
+    // rather than a best, latest and change worked out from half the sets.
+    const fail = () => { setRows([]); setHistory([]); setLoaded(true) }
     const sets: MaxSetRow[] = []
     for (let p = 0; p < MAX_PAGES; p++) {
-      const { data } = await supabase.from('ares_session_logs')
+      const { data, error } = await supabase.from('ares_session_logs')
         .select('block_name, weight_lbs, reps, completed, log_type, lights, created_at')
         .eq('user_id', user.id).eq('log_type', 'strength_set').eq('completed', true)
         .order('created_at', { ascending: true })
         .range(p * PAGE, p * PAGE + PAGE - 1)
+      if (error) return fail()
       if (!data?.length) break
       sets.push(...(data as MaxSetRow[]))
       if (data.length < PAGE) break
     }
-    const { data: hist } = await supabase.from('user_max_history')
-      .select('lift_key, value_lbs, recorded_at')
-      .eq('user_id', user.id)
-      .order('recorded_at', { ascending: true })
+    const hist: MaxHistoryRow[] = []
+    for (let p = 0; p < MAX_PAGES; p++) {
+      const { data, error } = await supabase.from('user_max_history')
+        .select('lift_key, value_lbs, recorded_at')
+        .eq('user_id', user.id)
+        .order('recorded_at', { ascending: true })
+        .range(p * PAGE, p * PAGE + PAGE - 1)
+      if (error) return fail()
+      if (!data?.length) break
+      hist.push(...(data as MaxHistoryRow[]))
+      if (data.length < PAGE) break
+    }
     setRows(sets)
-    setHistory((hist ?? []) as MaxHistoryRow[])
+    setHistory(hist)
     setLoaded(true)
   }, [user, supabase])
 
