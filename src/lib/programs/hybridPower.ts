@@ -206,7 +206,7 @@ function liftFromSlot(
     targetWeightLbs: resolveWeight(headPct, maxKey, maxes),
     setPlan,
     targetRpe: opts.chart
-      ? targetRpeFor(headPct / opts.chart.share, headReps, opts.chart.repScale)
+      ? Math.min(10, targetRpeFor(headPct / opts.chart.share, headReps, opts.chart.repScale) + variationRpeBump(name))
       : def.targetRpe ?? MESO_TARGET_RPE[meso] ?? 8,
     appliedAdjustmentPct: shownAdj !== 0 ? shownAdj : undefined,
     note: def.note,
@@ -214,16 +214,23 @@ function liftFromSlot(
   }
 }
 
-/**
- * Accessories that load the spine or the hamstrings eccentrically never go to
- * failure: their RPE stops at 9 while the rest of the block climbs to 10.
- */
-const RPE9_CAP = /romanian deadlift|good morning|nordic/i
-
 /** RPE accessory. Rotating ones take the week's name from a four-name rotation. */
 function accessory(slot: string, name: string, sets: number, reps: number, note?: string, rpe = 7): LiftPrescription {
-  const capped = RPE9_CAP.test(name) ? Math.min(rpe, 9) : rpe
-  return { kind: 'lift', slot, name, sets, reps, rpe: capped, note }
+  return { kind: 'lift', slot, name, sets, reps, rpe, note }
+}
+
+/**
+ * Variation RPE (Andrew 2026-11-29): "the rpe in the program doesn't reflect
+ * variation ... light [tempo deadlifts] do have a 3 second tempo lower which
+ * makes it more like rpe 6/7." The %-by-reps chart is for the plain lift, so a
+ * harder variation at the same percent sits higher. Main lifts only; the
+ * Olympic lifts rate by lights.
+ */
+export function variationRpeBump(name: string): number {
+  const n = name.toLowerCase()
+  if (/tempo|3s (down|lower)/.test(n) || n.includes('1¼') || /z-press/.test(n)) return 2
+  if (/pause|spoto|pendlay/.test(n)) return 1
+  return 0
 }
 
 function rotating(slot: string, names: Four<string>, weekInMeso: number, sets: number, reps: number, note?: string, rpe?: number): LiftPrescription {
@@ -318,7 +325,7 @@ const FS: SlotMeso[] = [
 // A Z-press runs well short of a strict press, so its block keeps the
 // variation's 10-point discount; the other blocks are the percent as written.
 const OHP: SlotMeso[] = [
-  { names: same('Pause Overhead Press (at the chin)'), sets: 4, reps: 6, pctStart: 67, pctStep: 2, note: 'Pause a second at the chin, then press. Strict, no leg drive, glutes tight.' },
+  { names: same('Overhead Press'), sets: 4, reps: 6, pctStart: 67, pctStep: 2, note: 'Strict, no leg drive, glutes tight.' },
   { names: same('Z-Press'), offsets: [-10, -10, -10, -10], sets: 4, reps: 4, pctStart: 75, pctStep: 2, note: 'Seated on the floor, legs straight. Strict.' },
   { names: same('Overhead Press'), sets: 4, reps: 2, pctStart: 83, pctStep: 1.5, note: 'Strict, no leg drive, glutes tight.' },
 ]
@@ -363,13 +370,11 @@ const DB_ROW = per('One-Arm DB Row', 'Meadows Row', 'Kroc Row')
 const REAR_DELT = per('Rear Delt Fly', 'Reverse Pec Deck', 'Face Pull')
 
 // Wednesday — Barbell row, a main lift off its own max (Andrew 2026-11-29:
-// "rows (barbell) should be considered main compound lifts"). The scheme is the
-// one he approved: 4×6 @ 68-74%, 4×5 @ 74-80%, 4×4 @ 80-85% (at a 255 row:
-// 175-190, 190-205, 205-215).
+// "rows (barbell) should be considered main compound lifts").
 const ROW: SlotMeso[] = [
-  { names: same('Pause Barbell Row (1s at chest)'), sets: 4, reps: 6, pctStart: 68, pctStep: 2, note: 'Pull to the chest, hold a second, lower under control. Flat back, no heave.' },
-  { names: same('Pendlay Row'), sets: 4, reps: 5, pctStart: 74, pctStep: 2, note: 'Dead stop on the floor every rep. Explode up, flat back.' },
-  { names: same('Barbell Row'), sets: 4, reps: 4, pctStart: 80, pctStep: 2.5, note: 'Strict, a little body English at most.' },
+  { names: same('Pause Barbell Row (1s at chest)'), sets: 4, reps: 8, pctStart: 65, pctStep: 2, note: 'Pull to the chest, hold a second, lower under control. Flat back, no heave.' },
+  { names: same('Pendlay Row'), sets: 4, reps: 6, pctStart: 72, pctStep: 2, note: 'Dead stop on the floor every rep. Explode up, flat back.' },
+  { names: same('Barbell Row'), sets: 4, reps: 5, pctStart: 78, pctStep: 2, note: 'Strict, a little body English at most.' },
 ]
 
 // ═══════════════════════════════════════════════════════════════════════════════

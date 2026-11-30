@@ -9,7 +9,7 @@ import { BANNED_EXERCISES } from '../../src/lib/programs/banned.ts'
 
 // The list itself is src/lib/programs/banned.ts (one source of truth). The
 // floor of bans below is pinned here, so dropping one from the list fails.
-const PINNED = ['floor press', 'Y-raise', 'band pull-apart', 'band exercises']
+const PINNED = ['floor press', 'Y-raise', 'band pull-apart', 'paused overhead press', 'band exercises']
 const BANNED = BANNED_EXERCISES
 
 const MAXES = {
