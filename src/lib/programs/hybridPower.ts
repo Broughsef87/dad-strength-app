@@ -206,7 +206,7 @@ function liftFromSlot(
     targetWeightLbs: resolveWeight(headPct, maxKey, maxes),
     setPlan,
     targetRpe: opts.chart
-      ? targetRpeFor(headPct / opts.chart.share, headReps, opts.chart.repScale)
+      ? Math.min(10, targetRpeFor(headPct / opts.chart.share, headReps, opts.chart.repScale) + variationRpeBump(name))
       : def.targetRpe ?? MESO_TARGET_RPE[meso] ?? 8,
     appliedAdjustmentPct: shownAdj !== 0 ? shownAdj : undefined,
     note: def.note,
@@ -217,6 +217,20 @@ function liftFromSlot(
 /** RPE accessory. Rotating ones take the week's name from a four-name rotation. */
 function accessory(slot: string, name: string, sets: number, reps: number, note?: string, rpe = 7): LiftPrescription {
   return { kind: 'lift', slot, name, sets, reps, rpe, note }
+}
+
+/**
+ * Variation RPE (Andrew 2026-11-29): "the rpe in the program doesn't reflect
+ * variation ... light [tempo deadlifts] do have a 3 second tempo lower which
+ * makes it more like rpe 6/7." The %-by-reps chart is for the plain lift, so a
+ * harder variation at the same percent sits higher. Main lifts only; the
+ * Olympic lifts rate by lights.
+ */
+export function variationRpeBump(name: string): number {
+  const n = name.toLowerCase()
+  if (/tempo|3s (down|lower)/.test(n) || n.includes('1¼') || /z-press/.test(n)) return 2
+  if (/pause|spoto|pendlay/.test(n)) return 1
+  return 0
 }
 
 function rotating(slot: string, names: Four<string>, weekInMeso: number, sets: number, reps: number, note?: string, rpe?: number): LiftPrescription {
@@ -311,7 +325,7 @@ const FS: SlotMeso[] = [
 // A Z-press runs well short of a strict press, so its block keeps the
 // variation's 10-point discount; the other blocks are the percent as written.
 const OHP: SlotMeso[] = [
-  { names: same('Pause Overhead Press (at the chin)'), sets: 4, reps: 6, pctStart: 67, pctStep: 2, note: 'Pause a second at the chin, then press. Strict, no leg drive, glutes tight.' },
+  { names: same('Overhead Press'), sets: 4, reps: 6, pctStart: 67, pctStep: 2, note: 'Strict, no leg drive, glutes tight.' },
   { names: same('Z-Press'), offsets: [-10, -10, -10, -10], sets: 4, reps: 4, pctStart: 75, pctStep: 2, note: 'Seated on the floor, legs straight. Strict.' },
   { names: same('Overhead Press'), sets: 4, reps: 2, pctStart: 83, pctStep: 1.5, note: 'Strict, no leg drive, glutes tight.' },
 ]

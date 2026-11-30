@@ -181,6 +181,12 @@ for (const [slot, [d, b1, r1, b2, r2]] of Object.entries(OLY)) {
   }
 }
 
+// Andrew's example: week 1 tempo deadlift is light but sits at RPE 6-7.
+{
+  const dl = lifts(app.buildDay(1, 6, MAXES, {}, {})).find((i) => i.slot === 'sat_dl')
+  assert(dl.name.startsWith('Tempo Deadlift') && dl.targetRpe >= 6 && dl.targetRpe <= 7, `W1 tempo deadlift reads RPE 6-7 — got ${dl.targetRpe}`)
+}
+
 // ── 8. A variation is the same lift to autoreg; a block is a new one ──
 for (const d of GYM) {
   for (let wk = 1; wk <= 11; wk++) {
@@ -240,7 +246,11 @@ assert(/level 1 of 4/.test(app.rampLabel(30, 30)), 'and a restart reads as level
         if (i.percent == null) continue
         const c = CHART[i.slot]
         if (c) {
-          const want = targetRpeFor(i.percent / c[0], i.reps, c[1])
+          // Andrew 2026-11-29: a harder variation sits above the chart —
+          // tempo, 1¼ and Z-press +2; pauses, Spoto and Pendlay +1.
+          const n = i.name.toLowerCase()
+          const bump = /tempo|3s (down|lower)/.test(n) || n.includes('1¼') || n.includes('z-press') ? 2 : /pause|spoto|pendlay/.test(n) ? 1 : 0
+          const want = Math.min(10, targetRpeFor(i.percent / c[0], i.reps, c[1]) + bump)
           assert(i.targetRpe === want, `W${wk} ${i.slot} ${i.sets}x${i.reps} @${i.percent}%: target RPE ${want} off the chart, got ${i.targetRpe}`)
         } else {
           assert(i.slot === 'sn_top' || i.slot === 'cl_top', `W${wk} ${i.slot}: a percent slot with no chart rule`)
@@ -249,7 +259,8 @@ assert(/level 1 of 4/.test(app.rampLabel(30, 30)), 'and a restart reads as level
     }
   }
   const bs = lifts(app.buildDay(1, 1, MAXES, {}, {})).find((i) => i.slot === 'back_squat_heavy')
-  assert(bs?.targetRpe === 5, `W1 back squat 4x5 @68% asks for an honest 5, got ${bs?.targetRpe}`)
+  // Chart 5 for the load, +2 for the 3s tempo (Andrew 2026-11-29).
+  assert(bs?.targetRpe === 7, `W1 tempo back squat asks for 7 (chart 5 + tempo), got ${bs?.targetRpe}`)
   // Andrew 2026-11-23: no RPE-10 push press triple in week 8.
   const pp8 = lifts(app.buildDay(8, 3, MAXES, {}, {})).find((i) => i.slot === 'push_press')
   assert(pp8?.percent === 81 && pp8.targetRpe <= 9, `W8 push press 4x3 @81%, RPE 9 or less, got ${pp8?.percent}% RPE ${pp8?.targetRpe}`)
