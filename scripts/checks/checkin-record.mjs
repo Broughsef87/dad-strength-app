@@ -466,6 +466,8 @@ assert(/if \(addOp\.current\?\.text !== text\) addOp\.current = \{ text, op: cry
   'a retried add sends the op of the attempt it retries, and a landed add clears it')
 {
   const keep = readLF('supabase/migrations/20261202_objectives_keep_and_add_once.sql')
+  assert(/'completedObjectives', \(v_pair -> 'completedObjectives'\) \|\| 'false'::jsonb/.test(keep),
+    'the add the card calls (three arguments) appends its line unticked')
   assert(/IF \(v_mind ->> 'lastObjectiveAdd'\) = p_op::text THEN\n    RETURN v_pair \|\| jsonb_build_object\('applied', true\);/.test(keep)
     && /jsonb_build_object\('lastObjectiveAdd', p_op::text\)/.test(keep),
     'an add whose op the row already holds appends nothing')
