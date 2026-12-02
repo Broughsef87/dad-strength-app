@@ -5,7 +5,7 @@ import { createClient } from '../utils/supabase/client'
 import { CheckCircle2, Circle, Plus, Target } from 'lucide-react'
 import { motion } from 'framer-motion'
 import { localDay } from '../utils/day'
-import { patchCheckin, usePaintGate } from '../lib/checkins'
+import { addObjective, patchCheckin, tickObjective, usePaintGate } from '../lib/checkins'
 import { carryOver, lastNightDay, type CarryOver } from '../lib/evening'
 import { OBJECTIVES_SAVED } from '../lib/useClock'
 
@@ -213,50 +213,38 @@ export default function DailyObjectivesCard() {
     next[i] = !next[i]
     setUnsaved((u) => u.filter((t) => t !== 'tick'))
     setSaving(true)
-    // THE PAIR, because the pair is ONE FACT. objectives and
-    // completedObjectives are paired by index: the render path filters blanks
-    // and hands toggle() the filtered index, and normalise() pairs objective i
-    // with flag i. A tick that wrote the flags ALONE could land them on a
-    // different list — the Goals step above writes both together, so between
-    // this tick being read and landing the list can have changed under it, and
-    // the result is a tick on the wrong objective. FOR-243 is the standing
-    // evidence for which direction is dangerous: unticked costs one tap, and
-    // wrongly ticked is a lie. So both halves go, and the row is self
-    // consistent whichever write lands last.
-    //
-    // `lockedIn` and `date` are the Goals step's and are NOT in this call.
+    // ONE FLAG, AND ONLY ON THE LINE THAT WAS TAPPED (PR #118 r1). The row
+    // checks that line i is still this objective before it flips anything, so
+    // a tab holding an older list can neither tick the wrong line nor write
+    // its old list back over a line another tab added. Whatever the answer,
+    // the screen then shows the row as the database has it.
     gate.claim()
-    const landed = await patchCheckin('mind_state', listDay, [
-      { path: ['objectives'], value: objectives },
-      { path: ['completedObjectives'], value: next },
-    ]) === 'landed'
+    const row = await tickObjective(listDay, i, objectives[i], next[i])
     setSaving(false)
-    if (!landed) { setUnsaved((u) => (u.includes('tick') ? u : [...u, 'tick'])); return }
-    setCompleted(next)
+    if (!row) { setUnsaved((u) => (u.includes('tick') ? u : [...u, 'tick'])); return }
+    setObjectives(row.objectives)
+    setCompleted(row.completed)
+    if (!row.applied) setUnsaved((u) => (u.includes('tick') ? u : [...u, 'tick']))
   }
 
   /**
-   * ONE MORE LINE ON A LOCKED LIST. The same pair write as a tick, for the
-   * same reason: objectives and completedObjectives are one fact, so both go
-   * in one call and the new line arrives unticked. Row first, then screen; a
-   * failed add keeps the text in the field so a second tap is the retry.
+   * ONE MORE LINE ON A LOCKED LIST. The database appends it under the row
+   * lock (checkin_objective_add), so a second tab cannot write an older list
+   * back over it, and the new line arrives unticked. Row first, then the screen
+   * shows the row as returned; a failed add keeps the text in the field so a
+   * second tap is the retry.
    */
   const addLine = async () => {
     const text = (adding ?? '').trim()
     if (!text || !locked || saving || !listDay) return
     setUnsaved((u) => u.filter((t) => t !== 'add'))
     setSaving(true)
-    const nextObjs = [...objectives, text]
-    const nextDone = [...completed, false]
     gate.claim()
-    const landed = await patchCheckin('mind_state', listDay, [
-      { path: ['objectives'], value: nextObjs },
-      { path: ['completedObjectives'], value: nextDone },
-    ]) === 'landed'
+    const row = await addObjective(listDay, text)
     setSaving(false)
-    if (!landed) { setUnsaved((u) => (u.includes('add') ? u : [...u, 'add'])); return }
-    setObjectives(nextObjs)
-    setCompleted(nextDone)
+    if (!row) { setUnsaved((u) => (u.includes('add') ? u : [...u, 'add'])); return }
+    setObjectives(row.objectives)
+    setCompleted(row.completed)
     setAdding(null)
   }
 
@@ -420,7 +408,11 @@ export default function DailyObjectivesCard() {
                 autoFocus
                 value={adding}
                 onChange={(e) => setAdding(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Escape' && !saving) setAdding(null) }}
+                onKeyDown={(e) => {
+                  // Closing the field drops its text, so its failure goes too:
+                  // there is nothing left for "tap add again" to retry.
+                  if (e.key === 'Escape' && !saving) { setAdding(null); setUnsaved((u) => u.filter((t) => t !== 'add')) }
+                }}
                 readOnly={saving}
                 placeholder={`Objective ${filledObjectives.length + 1}`}
                 className="flex-1 min-w-0 bg-muted border border-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-brand/50 placeholder:text-muted-foreground"

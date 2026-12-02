@@ -233,9 +233,17 @@ const WRITERS = [
   // paired by index, so a writer of either writes both, or a flag can land on
   // a list it was not read against. `lockedIn` and `date` stay the Goals
   // step's — a tick naming either would be reaching outside what it owns.
-  ["the card's objective tick", card, '  const toggle = async (i: number) => {',
-    [['objectives'], ['completedObjectives']]],
 ]
+// THE TICK NO LONGER SENDS EITHER ARRAY (PR #118 r1, 2026-12-02). Once lines
+// can be added, a tick that wrote the tab's copy of the pair could put an
+// older list back over a line another tab added. It now names ONE line —
+// index and text — and checkin_objective_tick flips that flag in the row only
+// if the line is still there.
+{
+  const t = body(card, '  const toggle = async (i: number) => {')
+  assert(/await tickObjective\(listDay, i, objectives\[i\], next\[i\]\)/.test(t) && !/patchCheckin\(/.test(t),
+    "the card's objective tick sends one line (index and its text) and no array")
+}
 for (const [label, src, decl, want] of WRITERS) {
   const fn = body(src, decl)
   assert(fn.length > 0, `${label} is found by name`)
@@ -423,7 +431,7 @@ assert(/if \(as !== 'gratitude'\) setUnsaved\(\(u\) => u\.filter\(\(t\) => t !==
 // ── A FAILED TICK STOPS BEFORE IT PAINTS (v3 r2, P3) ───────────────────────
 // Source order alone (write before paint) is also satisfied by a handler that
 // paints after a FAILED write. The failure branch has to leave.
-assert(/if \(!landed\) \{ setUnsaved\(\(u\) => \(u\.includes\('tick'\) \? u : \[\.\.\.u, 'tick'\]\)\); return \}\n    setCompleted\(next\)/.test(card),
+assert(/if \(!row\) \{ setUnsaved\(\(u\) => \(u\.includes\('tick'\) \? u : \[\.\.\.u, 'tick'\]\)\); return \}\n    setObjectives\(row\.objectives\)\n    setCompleted\(row\.completed\)/.test(card),
   "the card's tick returns on a failed write, immediately before the only place it paints")
 assert(/\], 'tick'\)\) return\n    setCompleted\(next\)/.test(mp) && /if \(!await patchSpirit\(entryDay, \[\n/.test(body(mp, '  const toggleStep = async (i: number) => {')),
   "the protocol's tick returns on a failed write, immediately before the only place it paints")
@@ -435,11 +443,22 @@ const cardWriters = [...card.matchAll(/patchCheckin\('mind_state', (\w+),/g)].ma
 // Three since 2026-12-02: the draft, the tick, and adding a line to a locked
 // list (Andrew: "a little + sign ... as many lines as someone wants"). The add
 // goes to the list's own day, like the tick.
-assert(cardWriters.join(',') === 'today,listDay,listDay', `the card has exactly three writes of mind_state, the draft, the tick and the add — got ${cardWriters.join(',')}`)
-// The add writes the PAIR, row first, and a failed add leaves before it paints.
-assert(/const addLine = async \(\) => \{[\s\S]{0,700}\{ path: \['objectives'\], value: nextObjs \},\n      \{ path: \['completedObjectives'\], value: nextDone \},[\s\S]{0,120}if \(!landed\) \{ setUnsaved\(\(u\) => \(u\.includes\('add'\) \? u : \[\.\.\.u, 'add'\]\)\); return \}\n    setObjectives\(nextObjs\)/.test(card),
-  "the card's add writes objectives and ticks together and returns on a failed write before it paints")
-assert(/const nextDone = \[\.\.\.completed, false\]/.test(card), 'an added line arrives unticked and keeps every tick already made')
+assert(cardWriters.join(',') === 'today' && (card.match(/await tickObjective\(listDay,/g) ?? []).length === 1
+  && (card.match(/await addObjective\(listDay,/g) ?? []).length === 1,
+  `the card has exactly three writes of mind_state: the draft (patch), the tick and the add (one-line row functions) — got patch ${cardWriters.join(',')}`)
+// The add appends IN THE ROW, row first, and a failed add leaves before it paints.
+assert(/const addLine = async \(\) => \{[\s\S]{0,400}const row = await addObjective\(listDay, text\)\n    setSaving\(false\)\n    if \(!row\) \{ setUnsaved\(\(u\) => \(u\.includes\('add'\) \? u : \[\.\.\.u, 'add'\]\)\); return \}\n    setObjectives\(row\.objectives\)/.test(card),
+  "the card's add goes to the row and returns on a failed write before it paints")
+// What the row functions promise, read from the migration that defines them.
+{
+  const ops = readLF('supabase/migrations/20261202_checkin_objective_ops.sql')
+  assert(/'completedObjectives', \(v_pair -> 'completedObjectives'\) \|\| 'false'::jsonb/.test(ops),
+    'an added line arrives unticked, appended to the flags the row already holds')
+  assert(/IS DISTINCT FROM btrim\(COALESCE\(p_text, ''\)\) THEN\n    RETURN v_pair \|\| jsonb_build_object\('applied', false\)/.test(ops),
+    'a tick whose line is no longer that objective changes nothing')
+  assert((ops.match(/^SECURITY INVOKER$/gm) ?? []).length === 2 && !/SECURITY DEFINER/.test(ops) && (ops.match(/user_id = v_uid/g) ?? []).length === 4,
+    'both row functions run as the caller and address the row by auth.uid() only')
+}
 
 // ── A TICK GOES TO THE DAY OF THE LIST ON SCREEN (v3 r1) ───────────────────
 // Recomputed at tick time, a list loaded before midnight and ticked after it
@@ -496,7 +515,7 @@ assert(/if \(!error\) return 'landed'\n    return error\.code === NO_ENTRY \? 'n
 const toggleFn = body(card, '  const toggle = async (i: number) => {')
 const stepFn = body(mp, '  const toggleStep = async (i: number) => {')
 assert(toggleFn.length > 0 && stepFn.length > 0, 'both tick handlers are found by name')
-assert(before(toggleFn, 'await patchCheckin(', 'setCompleted('),
+assert(before(toggleFn, 'await tickObjective(', 'setCompleted('),
   'the objectives card writes the row BEFORE the tick reaches the screen')
 assert(before(stepFn, 'await patchSpirit(', 'setCompleted('),
   'the protocol writes the row BEFORE the step is ticked on the screen')
@@ -533,7 +552,7 @@ assert(/useState<readonly SpiritTag\[\]>\(\[\]\)/.test(mp),
 // `clears` is one more than `writers` for the protocol: the one writer clears
 // the tag it was called as, and a landed write that CARRIED the gratitude
 // retires the gratitude failure (asserted on its own below).
-for (const [name, src, writers, clears] of [['MorningProtocol', mp, 1, 2], ['the objectives card', card, 3, 4]]) {
+for (const [name, src, writers, clears] of [['MorningProtocol', mp, 1, 2], ['the objectives card', card, 4, 5]]) {
   assert(!/setUnsaved\(null\)/.test(src), `${name} never clears every failure at once`)
   if (name !== 'MorningProtocol') assert(!/setUnsaved\(\[\]\)/.test(src), `${name} does not clear them all by assigning an empty list either`)
   assert((src.match(/setUnsaved\(\(u\) => u\.filter\(/g) ?? []).length === clears,
@@ -663,7 +682,7 @@ assert(/if \(data\?\.mind_state && gate\.mayPaint\(claim\)\) \{\n[\s\S]{0,260}se
 // typed in between was neither sent nor kept.
 // Two fields since 2026-12-02: the draft inputs, and the add-a-line field.
 assert(/setDraft\(next\)\n\s*\}\}\n[\s\S]{0,420}readOnly=\{saving\}/.test(card) && (card.match(/readOnly=\{saving\}/g) ?? []).length === 2
-  && /onChange=\{\(e\) => setAdding\(e\.target\.value\)\}[\s\S]{0,200}readOnly=\{saving\}/.test(card),
+  && /onChange=\{\(e\) => setAdding\(e\.target\.value\)\}[\s\S]{0,600}readOnly=\{saving\}/.test(card),
   'the draft inputs and the add field are read-only while a save is in flight')
 // A FAILED COUNT READ IS NOT A COUNT OF ZERO (v3 r3).
 assert(/const \{ data: checkins, error \} = await supabase/.test(dash) && /if \(error\) return null/.test(dash)
