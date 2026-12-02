@@ -1,11 +1,11 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createClient } from '../utils/supabase/client'
-import { CheckCircle2, Circle, Target } from 'lucide-react'
+import { CheckCircle2, Circle, Plus, Target } from 'lucide-react'
 import { motion } from 'framer-motion'
 import { localDay } from '../utils/day'
-import { patchCheckin, usePaintGate } from '../lib/checkins'
+import { addObjective, patchCheckin, tickObjective, usePaintGate } from '../lib/checkins'
 import { carryOver, lastNightDay, type CarryOver } from '../lib/evening'
 import { OBJECTIVES_SAVED } from '../lib/useClock'
 
@@ -61,7 +61,13 @@ export default function DailyObjectivesCard() {
   // so a successful tick cleared a FAILED draft and took its Retry with it,
   // leaving objectives on screen that the row does not have. Each writer sets
   // and clears only its own.
-  const [unsaved, setUnsaved] = useState<readonly ('draft' | 'tick')[]>([])
+  const [unsaved, setUnsaved] = useState<readonly ('draft' | 'tick' | 'add')[]>([])
+  // Andrew 2026-12-02: "a little + sign below that can add as many lines as
+  // someone wants." null = the add field is closed.
+  const [adding, setAdding] = useState<string | null>(null)
+  // The add in flight or last failed: a retry of the same words reuses its op,
+  // so an add that landed but lost its answer is not appended twice.
+  const addOp = useRef<{ text: string; op: string } | null>(null)
   const supabase = createClient()
   // Only the newest operation paints. A refresh that started before a tick
   // must not paint the row as it was before it (FOR-231 v2, r3).
@@ -210,26 +216,41 @@ export default function DailyObjectivesCard() {
     next[i] = !next[i]
     setUnsaved((u) => u.filter((t) => t !== 'tick'))
     setSaving(true)
-    // THE PAIR, because the pair is ONE FACT. objectives and
-    // completedObjectives are paired by index: the render path filters blanks
-    // and hands toggle() the filtered index, and normalise() pairs objective i
-    // with flag i. A tick that wrote the flags ALONE could land them on a
-    // different list — the Goals step above writes both together, so between
-    // this tick being read and landing the list can have changed under it, and
-    // the result is a tick on the wrong objective. FOR-243 is the standing
-    // evidence for which direction is dangerous: unticked costs one tap, and
-    // wrongly ticked is a lie. So both halves go, and the row is self
-    // consistent whichever write lands last.
-    //
-    // `lockedIn` and `date` are the Goals step's and are NOT in this call.
+    // ONE FLAG, AND ONLY ON THE LINE THAT WAS TAPPED (PR #118 r1). The row
+    // checks that line i is still this objective before it flips anything, so
+    // a tab holding an older list can neither tick the wrong line nor write
+    // its old list back over a line another tab added. Whatever the answer,
+    // the screen then shows the row as the database has it.
     gate.claim()
-    const landed = await patchCheckin('mind_state', listDay, [
-      { path: ['objectives'], value: objectives },
-      { path: ['completedObjectives'], value: next },
-    ]) === 'landed'
+    const row = await tickObjective(listDay, i, objectives[i], next[i])
     setSaving(false)
-    if (!landed) { setUnsaved((u) => (u.includes('tick') ? u : [...u, 'tick'])); return }
-    setCompleted(next)
+    if (!row) { setUnsaved((u) => (u.includes('tick') ? u : [...u, 'tick'])); return }
+    setObjectives(row.objectives)
+    setCompleted(row.completed)
+    if (!row.applied) setUnsaved((u) => (u.includes('tick') ? u : [...u, 'tick']))
+  }
+
+  /**
+   * ONE MORE LINE ON A LOCKED LIST. The database appends it under the row
+   * lock (checkin_objective_add), so a second tab cannot write an older list
+   * back over it, and the new line arrives unticked. Row first, then the screen
+   * shows the row as returned; a failed add keeps the text in the field so a
+   * second tap is the retry.
+   */
+  const addLine = async () => {
+    const text = (adding ?? '').trim()
+    if (!text || !locked || saving || !listDay) return
+    setUnsaved((u) => u.filter((t) => t !== 'add'))
+    setSaving(true)
+    gate.claim()
+    if (addOp.current?.text !== text) addOp.current = { text, op: crypto.randomUUID() }
+    const row = await addObjective(listDay, text, addOp.current.op)
+    setSaving(false)
+    if (!row) { setUnsaved((u) => (u.includes('add') ? u : [...u, 'add'])); return }
+    addOp.current = null
+    setObjectives(row.objectives)
+    setCompleted(row.completed)
+    setAdding(null)
   }
 
   const doneCount = completed.filter(Boolean).length
@@ -265,12 +286,14 @@ export default function DailyObjectivesCard() {
   // Retry — a failed draft and a failed tick are different losses.
   const unsavedBanner = unsaved.length > 0 ? (
     <div className="mt-3 space-y-2">
-      {(['draft', 'tick'] as const).filter((t) => unsaved.includes(t)).map((tag) => (
+      {(['draft', 'tick', 'add'] as const).filter((t) => unsaved.includes(t)).map((tag) => (
         <div key={tag} className="rounded-kit border border-status-danger-line bg-status-danger-bg p-3 flex items-center justify-between gap-3">
           <p className="text-status-danger-ink text-xs">
             {tag === 'draft'
               ? 'Not saved — the record did not take it. It is lost unless you retry.'
-              : 'That tick did not save — tap it again.'}
+              : tag === 'tick'
+                ? 'That tick did not save — tap it again.'
+                : 'That line did not save — tap add again.'}
           </p>
           {tag === 'draft' && (
             <button type="button" onClick={() => { void saveDraft() }} className="btn-ghost text-xs shrink-0">Retry</button>
@@ -313,7 +336,7 @@ export default function DailyObjectivesCard() {
            protocol yet, or out of free AI quota, or who already passed that
            step, hit a dead end on a feature that needs no AI at all. */
         <div className="space-y-2 relative z-10">
-          <p className="text-xs text-muted-foreground">Three things that would make today a win.</p>
+          <p className="text-xs text-muted-foreground">What would make today a win.</p>
           {draft.map((v, i) => (
             <input
               key={i}
@@ -334,6 +357,14 @@ export default function DailyObjectivesCard() {
               className="w-full bg-muted border border-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-brand/50 placeholder:text-muted-foreground/50"
             />
           ))}
+          <button
+            type="button"
+            onClick={() => setDraft([...draft, ''])}
+            disabled={saving}
+            className="inline-flex items-center gap-1.5 eyebrow-mono text-muted-foreground hover:text-foreground transition-colors py-1"
+          >
+            <Plus size={12} strokeWidth={2.5} /> add a line
+          </button>
           <button
             onClick={saveDraft}
             disabled={saving || !draft.some(o => o.trim())}
@@ -361,6 +392,45 @@ export default function DailyObjectivesCard() {
               </span>
             </motion.button>
           ))}
+
+          {adding === null ? (
+            <button
+              type="button"
+              onClick={() => setAdding('')}
+              disabled={saving}
+              aria-label="Add an objective"
+              className="inline-flex items-center gap-1.5 eyebrow-mono text-muted-foreground hover:text-foreground transition-colors pt-1"
+            >
+              <Plus size={12} strokeWidth={2.5} /> add
+            </button>
+          ) : (
+            <form
+              onSubmit={(e) => { e.preventDefault(); void addLine() }}
+              className="flex items-center gap-2 pt-1"
+            >
+              <input
+                type="text"
+                autoFocus
+                value={adding}
+                onChange={(e) => setAdding(e.target.value)}
+                onKeyDown={(e) => {
+                  // Closing the field drops its text, so its failure goes too:
+                  // there is nothing left for "tap add again" to retry.
+                  if (e.key === 'Escape' && !saving) { setAdding(null); setUnsaved((u) => u.filter((t) => t !== 'add')) }
+                }}
+                readOnly={saving}
+                placeholder={`Objective ${filledObjectives.length + 1}`}
+                className="flex-1 min-w-0 bg-muted border border-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-brand/50 placeholder:text-muted-foreground"
+              />
+              <button
+                type="submit"
+                disabled={saving || !adding.trim()}
+                className="pill-volt text-xs font-bold px-4 py-2 disabled:saturate-[.15]"
+              >
+                {saving ? '…' : 'add'}
+              </button>
+            </form>
+          )}
 
           {doneCount === filledObjectives.length && filledObjectives.length > 0 && (
             <p className="text-[10px] text-brand lowercase font-black pt-1 text-center">

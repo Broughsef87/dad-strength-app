@@ -352,7 +352,9 @@ export default function MorningProtocol(
           // caller passed them, so the model always heard "No objectives set".
           // Read, never copied: the card stays the only writer, and a failed
           // read builds without them rather than not at all.
-          objectives: objectives.length ? objectives : await readTodaysObjectives(),
+          // The route takes at most 3, and the card can now hold more
+          // (Andrew 2026-12-02), so the first three go: the order he wrote them.
+          objectives: (objectives.length ? objectives : await readTodaysObjectives()).slice(0, 3),
           dayOfWeek,
         }),
       })

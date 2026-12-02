@@ -79,6 +79,48 @@ export async function patchCheckin(
   } catch { return 'failed' }
 }
 
+/** The day's objectives as the row holds them after an add or a tick. */
+export type ObjectiveRow = { objectives: string[]; completed: boolean[]; applied: boolean }
+
+const asRow = (d: unknown): ObjectiveRow | null => {
+  const r = d as { objectives?: unknown; completedObjectives?: unknown; applied?: unknown } | null
+  if (!r || !Array.isArray(r.objectives) || !Array.isArray(r.completedObjectives)) return null
+  return {
+    objectives: r.objectives.map(String),
+    completed: r.completedObjectives.map(Boolean),
+    applied: r.applied === true,
+  }
+}
+
+/**
+ * ONE MORE LINE, APPENDED IN THE ROW (Andrew 2026-12-02: "a little + sign ...
+ * as many lines as someone wants"). The database reads the list under the row
+ * lock and appends, so a second tab holding an older list cannot write it back
+ * over the new line (Codex, PR #118 r1). `op` names the attempt: a retry of an
+ * add whose answer was lost sends the same op, and the row appends it once
+ * (Codex, PR #118 r2). null = no answer.
+ */
+export async function addObjective(date: string, text: string, op: string): Promise<ObjectiveRow | null> {
+  try {
+    const { data, error } = await createClient().rpc('checkin_objective_add', { p_date: date, p_text: text, p_op: op })
+    return error ? null : asRow(data)
+  } catch { return null }
+}
+
+/**
+ * ONE FLAG, IN THE ROW, only if line `index` is still `text`. A tick from a
+ * tab whose list is out of date comes back applied = false with the real list,
+ * rather than ticking whatever line now sits at that index. null = no answer.
+ */
+export async function tickObjective(date: string, index: number, text: string, done: boolean): Promise<ObjectiveRow | null> {
+  try {
+    const { data, error } = await createClient().rpc('checkin_objective_tick', {
+      p_date: date, p_index: index, p_text: text, p_done: done,
+    })
+    return error ? null : asRow(data)
+  } catch { return null }
+}
+
 /**
  * ONLY THE NEWEST OPERATION MAY PAINT.
  *
