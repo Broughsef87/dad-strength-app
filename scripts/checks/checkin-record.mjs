@@ -432,7 +432,14 @@ assert((body(card, '  const toggle = async (i: number) => {').match(/setComplete
   'and each tick handler paints in exactly one place')
 assert(/<DailyObjectivesCard \/>/.test(dash) && !/refreshKey/.test(dash), 'the dashboard feeds the card nothing')
 const cardWriters = [...card.matchAll(/patchCheckin\('mind_state', (\w+),/g)].map((m) => m[1])
-assert(cardWriters.join(',') === 'today,listDay', `the card has exactly two writes of mind_state, the draft and the tick — got ${cardWriters.join(',')}`)
+// Three since 2026-12-02: the draft, the tick, and adding a line to a locked
+// list (Andrew: "a little + sign ... as many lines as someone wants"). The add
+// goes to the list's own day, like the tick.
+assert(cardWriters.join(',') === 'today,listDay,listDay', `the card has exactly three writes of mind_state, the draft, the tick and the add — got ${cardWriters.join(',')}`)
+// The add writes the PAIR, row first, and a failed add leaves before it paints.
+assert(/const addLine = async \(\) => \{[\s\S]{0,700}\{ path: \['objectives'\], value: nextObjs \},\n      \{ path: \['completedObjectives'\], value: nextDone \},[\s\S]{0,120}if \(!landed\) \{ setUnsaved\(\(u\) => \(u\.includes\('add'\) \? u : \[\.\.\.u, 'add'\]\)\); return \}\n    setObjectives\(nextObjs\)/.test(card),
+  "the card's add writes objectives and ticks together and returns on a failed write before it paints")
+assert(/const nextDone = \[\.\.\.completed, false\]/.test(card), 'an added line arrives unticked and keeps every tick already made')
 
 // ── A TICK GOES TO THE DAY OF THE LIST ON SCREEN (v3 r1) ───────────────────
 // Recomputed at tick time, a list loaded before midnight and ticked after it
@@ -511,7 +518,7 @@ for (const [name, src] of [['the objectives card', card], ['MorningProtocol', mp
 // writer cleared the whole thing, so a successful tick cleared a FAILED draft
 // and took its Retry off the screen. An ARRAY of string literals still cannot
 // hold a function, which is the guard a regex cannot be.
-assert(/useState<readonly \('draft' \| 'tick'\)\[\]>\(\[\]\)/.test(card),
+assert(/useState<readonly \('draft' \| 'tick' \| 'add'\)\[\]>\(\[\]\)/.test(card),
   'the card names which writeS failed and its type cannot hold a closure')
 assert(/type SpiritTag = 'protocol' \| 'tick' \| 'gratitude'/.test(mp),
   'the protocol has one tag per owned path')
@@ -526,7 +533,7 @@ assert(/useState<readonly SpiritTag\[\]>\(\[\]\)/.test(mp),
 // `clears` is one more than `writers` for the protocol: the one writer clears
 // the tag it was called as, and a landed write that CARRIED the gratitude
 // retires the gratitude failure (asserted on its own below).
-for (const [name, src, writers, clears] of [['MorningProtocol', mp, 1, 2], ['the objectives card', card, 2, 3]]) {
+for (const [name, src, writers, clears] of [['MorningProtocol', mp, 1, 2], ['the objectives card', card, 3, 4]]) {
   assert(!/setUnsaved\(null\)/.test(src), `${name} never clears every failure at once`)
   if (name !== 'MorningProtocol') assert(!/setUnsaved\(\[\]\)/.test(src), `${name} does not clear them all by assigning an empty list either`)
   assert((src.match(/setUnsaved\(\(u\) => u\.filter\(/g) ?? []).length === clears,
@@ -654,8 +661,10 @@ assert(/if \(data\?\.mind_state && gate\.mayPaint\(claim\)\) \{\n[\s\S]{0,260}se
 // THE DRAFT CANNOT CHANGE UNDER ITS OWN SAVE (v3 r3). The save sends the
 // draft as it stood when it started and, landing, hides the inputs; an edit
 // typed in between was neither sent nor kept.
-assert(/setDraft\(next\)\n\s*\}\}\n[\s\S]{0,420}readOnly=\{saving\}/.test(card) && (card.match(/readOnly=\{saving\}/g) ?? []).length === 1,
-  'the draft inputs are read-only while the save is in flight')
+// Two fields since 2026-12-02: the draft inputs, and the add-a-line field.
+assert(/setDraft\(next\)\n\s*\}\}\n[\s\S]{0,420}readOnly=\{saving\}/.test(card) && (card.match(/readOnly=\{saving\}/g) ?? []).length === 2
+  && /onChange=\{\(e\) => setAdding\(e\.target\.value\)\}[\s\S]{0,200}readOnly=\{saving\}/.test(card),
+  'the draft inputs and the add field are read-only while a save is in flight')
 // A FAILED COUNT READ IS NOT A COUNT OF ZERO (v3 r3).
 assert(/const \{ data: checkins, error \} = await supabase/.test(dash) && /if \(error\) return null/.test(dash)
   && /if \(firstDays\) setProtocolDays\(firstDays\)/.test(dash) && /if \(!cancelled && days\) setProtocolDays\(days\)/.test(dash)
