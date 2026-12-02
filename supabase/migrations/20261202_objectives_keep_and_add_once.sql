@@ -19,10 +19,10 @@
 -- the row remembers the last one (mind_state.lastObjectiveAdd) and a repeat
 -- returns the list without appending again.
 --
--- ADDITIVE: one new trigger function and trigger, a three-argument
--- checkin_objective_add, and the two-argument version from earlier today is
--- dropped (no released client calls it; it shipped only to the PR preview).
--- No table, column, policy or existing row changes.
+-- ADDITIVE: one new trigger function and trigger, and a three-argument
+-- checkin_objective_add beside the two-argument one from earlier today (which
+-- no client calls any more; left in place, since dropping is not additive).
+-- No table, column, policy or existing row changes, and no DROP.
 
 CREATE OR REPLACE FUNCTION public.checkin_keep_appended_objectives()
 RETURNS trigger
@@ -66,14 +66,11 @@ BEGIN
 END;
 $fn$;
 
-DROP TRIGGER IF EXISTS daily_checkins_keep_appended_objectives ON public.daily_checkins;
 CREATE TRIGGER daily_checkins_keep_appended_objectives
   BEFORE UPDATE OF mind_state ON public.daily_checkins
   FOR EACH ROW
   WHEN (OLD.mind_state IS DISTINCT FROM NEW.mind_state)
   EXECUTE FUNCTION public.checkin_keep_appended_objectives();
-
-DROP FUNCTION IF EXISTS public.checkin_objective_add(date, text);
 
 CREATE OR REPLACE FUNCTION public.checkin_objective_add(p_date date, p_text text, p_op uuid)
 RETURNS jsonb
