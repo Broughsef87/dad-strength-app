@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createClient } from '../utils/supabase/client'
 import { CheckCircle2, Circle, Plus, Target } from 'lucide-react'
 import { motion } from 'framer-motion'
@@ -65,6 +65,9 @@ export default function DailyObjectivesCard() {
   // Andrew 2026-12-02: "a little + sign below that can add as many lines as
   // someone wants." null = the add field is closed.
   const [adding, setAdding] = useState<string | null>(null)
+  // The add in flight or last failed: a retry of the same words reuses its op,
+  // so an add that landed but lost its answer is not appended twice.
+  const addOp = useRef<{ text: string; op: string } | null>(null)
   const supabase = createClient()
   // Only the newest operation paints. A refresh that started before a tick
   // must not paint the row as it was before it (FOR-231 v2, r3).
@@ -240,9 +243,11 @@ export default function DailyObjectivesCard() {
     setUnsaved((u) => u.filter((t) => t !== 'add'))
     setSaving(true)
     gate.claim()
-    const row = await addObjective(listDay, text)
+    if (addOp.current?.text !== text) addOp.current = { text, op: crypto.randomUUID() }
+    const row = await addObjective(listDay, text, addOp.current.op)
     setSaving(false)
     if (!row) { setUnsaved((u) => (u.includes('add') ? u : [...u, 'add'])); return }
+    addOp.current = null
     setObjectives(row.objectives)
     setCompleted(row.completed)
     setAdding(null)

@@ -447,7 +447,7 @@ assert(cardWriters.join(',') === 'today' && (card.match(/await tickObjective\(li
   && (card.match(/await addObjective\(listDay,/g) ?? []).length === 1,
   `the card has exactly three writes of mind_state: the draft (patch), the tick and the add (one-line row functions) — got patch ${cardWriters.join(',')}`)
 // The add appends IN THE ROW, row first, and a failed add leaves before it paints.
-assert(/const addLine = async \(\) => \{[\s\S]{0,400}const row = await addObjective\(listDay, text\)\n    setSaving\(false\)\n    if \(!row\) \{ setUnsaved\(\(u\) => \(u\.includes\('add'\) \? u : \[\.\.\.u, 'add'\]\)\); return \}\n    setObjectives\(row\.objectives\)/.test(card),
+assert(/const addLine = async \(\) => \{[\s\S]{0,500}const row = await addObjective\(listDay, text, addOp\.current\.op\)\n    setSaving\(false\)\n    if \(!row\) \{ setUnsaved\(\(u\) => \(u\.includes\('add'\) \? u : \[\.\.\.u, 'add'\]\)\); return \}\n    addOp\.current = null\n    setObjectives\(row\.objectives\)/.test(card),
   "the card's add goes to the row and returns on a failed write before it paints")
 // What the row functions promise, read from the migration that defines them.
 {
@@ -458,6 +458,24 @@ assert(/const addLine = async \(\) => \{[\s\S]{0,400}const row = await addObject
     'a tick whose line is no longer that objective changes nothing')
   assert((ops.match(/^SECURITY INVOKER$/gm) ?? []).length === 2 && !/SECURITY DEFINER/.test(ops) && (ops.match(/user_id = v_uid/g) ?? []).length === 4,
     'both row functions run as the caller and address the row by auth.uid() only')
+}
+// Codex #118 r2. A retry of the same words reuses the attempt's op, and a new op
+// only when the words change or the last add landed; the row appends an op once.
+assert(/if \(addOp\.current\?\.text !== text\) addOp\.current = \{ text, op: crypto\.randomUUID\(\) \}/.test(card)
+  && /if \(!row\) \{ setUnsaved\(\(u\) => \(u\.includes\('add'\)[^\n]*\n    addOp\.current = null\n/.test(card),
+  'a retried add sends the op of the attempt it retries, and a landed add clears it')
+{
+  const keep = readLF('supabase/migrations/20261202_objectives_keep_and_add_once.sql')
+  assert(/IF \(v_mind ->> 'lastObjectiveAdd'\) = p_op::text THEN\n    RETURN v_pair \|\| jsonb_build_object\('applied', true\);/.test(keep)
+    && /jsonb_build_object\('lastObjectiveAdd', p_op::text\)/.test(keep),
+    'an add whose op the row already holds appends nothing')
+  // An old tab still ticks through checkin_patch with the whole list it
+  // loaded. A shorter copy of a locked list gets its missing tail back.
+  assert(/BEFORE UPDATE OF mind_state ON public\.daily_checkins/.test(keep)
+    && /\(OLD\.mind_state -> 'lockedIn'\) IS DISTINCT FROM 'true'::jsonb THEN\n    RETURN NEW;/.test(keep)
+    && /IF nlen = 0 OR nlen >= olen THEN RETURN NEW; END IF;/.test(keep)
+    && /WHERE k > nlen/.test(keep),
+    'a stale shorter copy of a locked list cannot drop the lines added after it')
 }
 
 // ── A TICK GOES TO THE DAY OF THE LIST ON SCREEN (v3 r1) ───────────────────

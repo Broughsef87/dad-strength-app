@@ -96,11 +96,13 @@ const asRow = (d: unknown): ObjectiveRow | null => {
  * ONE MORE LINE, APPENDED IN THE ROW (Andrew 2026-12-02: "a little + sign ...
  * as many lines as someone wants"). The database reads the list under the row
  * lock and appends, so a second tab holding an older list cannot write it back
- * over the new line (Codex, PR #118 r1). null = it did not land.
+ * over the new line (Codex, PR #118 r1). `op` names the attempt: a retry of an
+ * add whose answer was lost sends the same op, and the row appends it once
+ * (Codex, PR #118 r2). null = no answer.
  */
-export async function addObjective(date: string, text: string): Promise<ObjectiveRow | null> {
+export async function addObjective(date: string, text: string, op: string): Promise<ObjectiveRow | null> {
   try {
-    const { data, error } = await createClient().rpc('checkin_objective_add', { p_date: date, p_text: text })
+    const { data, error } = await createClient().rpc('checkin_objective_add', { p_date: date, p_text: text, p_op: op })
     return error ? null : asRow(data)
   } catch { return null }
 }
