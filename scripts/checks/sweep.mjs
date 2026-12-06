@@ -181,10 +181,16 @@ for (const [slot, [d, b1, r1, b2, r2]] of Object.entries(OLY)) {
   }
 }
 
-// Andrew's example: week 1 tempo deadlift is light but sits at RPE 6-7.
+// Andrew 2026-12-06: no slow lowering anywhere in Power Dad — no tempo lifts,
+// no "3s down/lower", no "slow lower". Week 1's deadlift is the plain lift.
 {
   const dl = lifts(app.buildDay(1, 6, MAXES, {}, {})).find((i) => i.slot === 'sat_dl')
-  assert(dl.name.startsWith('Tempo Deadlift') && dl.targetRpe >= 6 && dl.targetRpe <= 7, `W1 tempo deadlift reads RPE 6-7 — got ${dl.targetRpe}`)
+  assert(dl.name === 'Deadlift', `W1 Saturday deadlift is the plain lift — got ${dl.name}`)
+  for (let wk = 1; wk <= 13; wk++) for (let d = 1; d <= 7; d++) {
+    const text = JSON.stringify(app.buildDay(wk, d, MAXES, {}, {}))
+    const hit = text.match(/tempo (back|front|deadlift|squat)|tempo deadlift|\b\d+s (down|lower)|slow(ly)? lower|seconds down|lower under control/i)
+    assert(!hit, `W${wk} D${d}: slow lowering prescribed — "${hit?.[0]}"`)
+  }
 }
 
 // ── 8. A variation is the same lift to autoreg; a block is a new one ──
@@ -259,8 +265,8 @@ assert(/level 1 of 4/.test(app.rampLabel(30, 30)), 'and a restart reads as level
     }
   }
   const bs = lifts(app.buildDay(1, 1, MAXES, {}, {})).find((i) => i.slot === 'back_squat_heavy')
-  // Chart 5 for the load, +2 for the 3s tempo (Andrew 2026-11-29).
-  assert(bs?.targetRpe === 7, `W1 tempo back squat asks for 7 (chart 5 + tempo), got ${bs?.targetRpe}`)
+  // The plain back squat since 2026-12-06: the chart's 5, no tempo bump.
+  assert(bs?.name === 'Back Squat' && bs?.targetRpe === 5, `W1 back squat is the plain lift at the chart's 5, got ${bs?.name} RPE ${bs?.targetRpe}`)
   // Andrew 2026-11-23: no RPE-10 push press triple in week 8.
   const pp8 = lifts(app.buildDay(8, 3, MAXES, {}, {})).find((i) => i.slot === 'push_press')
   assert(pp8?.percent === 81 && pp8.targetRpe <= 9, `W8 push press 4x3 @81%, RPE 9 or less, got ${pp8?.percent}% RPE ${pp8?.targetRpe}`)
