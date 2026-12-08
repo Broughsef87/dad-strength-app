@@ -181,15 +181,27 @@ for (const [slot, [d, b1, r1, b2, r2]] of Object.entries(OLY)) {
   }
 }
 
-// Andrew 2026-12-06: no slow lowering anywhere in Power Dad — no tempo lifts,
-// no "3s down/lower", no "slow lower". Week 1's deadlift is the plain lift.
+// Andrew 2026-12-06: no timed slow lowering on every rep in Power Dad — no
+// tempo lifts, no "3s down/lower", no "slow lower". Week 1's deadlift is the
+// plain lift. Same night he clarified: "lower under control" is fine, and a
+// 3-5 second lower on the FIRST rep only is fine too. Neither is flagged.
 {
   const dl = lifts(app.buildDay(1, 6, MAXES, {}, {})).find((i) => i.slot === 'sat_dl')
   assert(dl.name === 'Deadlift', `W1 Saturday deadlift is the plain lift — got ${dl.name}`)
+  const SLOW = /tempo (back|front|deadlift|squat)|tempo deadlift|\b\d+(-\d+)?\s?s(ec(ond)?s?)? (down|lower)|slow(ly)? lower|seconds down/gi
+  const slowEveryRep = (text) => {
+    for (const m of text.matchAll(SLOW)) {
+      const before = text.slice(Math.max(0, m.index - 40), m.index)
+      if (!/first rep/i.test(before)) return m[0]
+    }
+    return null
+  }
+  assert(slowEveryRep('first rep: 3s down, then normal') === null, 'a first-rep-only slow lower is allowed')
+  assert(slowEveryRep('lower under control') === null, '"lower under control" is allowed')
+  assert(slowEveryRep('Three sets, 3s down every rep') !== null, 'a slow lower on every rep is still caught')
   for (let wk = 1; wk <= 13; wk++) for (let d = 1; d <= 7; d++) {
-    const text = JSON.stringify(app.buildDay(wk, d, MAXES, {}, {}))
-    const hit = text.match(/tempo (back|front|deadlift|squat)|tempo deadlift|\b\d+s (down|lower)|slow(ly)? lower|seconds down|lower under control/i)
-    assert(!hit, `W${wk} D${d}: slow lowering prescribed — "${hit?.[0]}"`)
+    const hit = slowEveryRep(JSON.stringify(app.buildDay(wk, d, MAXES, {}, {})))
+    assert(!hit, `W${wk} D${d}: slow lowering on every rep — "${hit}"`)
   }
 }
 
