@@ -25,6 +25,7 @@ const SUITES = [
   ['program rules — Dad Built', 'dadbuilt-sweep.mjs'],
   ['Dad Built grouping', 'dadbuilt-grouping.mjs'],
   ['double progression', 'progression-check.mjs'],
+  ['knee gate on the sprint ladder (FOR-359)', 'knee-gate.mjs'],
   ['autoreg behaviour', 'autoreg-behaviour.mjs'],
   ['autoreg ratchet', 'autoreg-ratchet.mjs'],
   ['autoreg carry', 'autoreg-carry.mjs'],

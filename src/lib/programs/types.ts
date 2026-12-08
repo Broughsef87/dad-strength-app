@@ -1,3 +1,4 @@
+import type { KneeScores } from './kneeGate'
 // ── Program engine types ───────────────────────────────────────────────────────
 // A program is a deterministic function: (weekNumber, dayNumber, maxes) → DayPlan.
 // No AI in the prescription path — percentages, sets, reps, and variations are
@@ -189,7 +190,13 @@ export interface ProgramConfig {
    * on it (FOR-358). When present, the week screen shows the ramp tile and
    * its restart button every week, prep or not, with this text.
    */
-  rampLabel?(weekNumber: number, from: number): string
+  rampLabel?(weekNumber: number, from: number, kneeScores?: KneeScores): string
+  /**
+   * The sprint ladder is gated by knee scores (FOR-359): the Thursday and
+   * next-morning day pages ask for a 0-10 score, stored in
+   * user_programs.preferences.knee_scores.
+   */
+  kneeGate?: boolean
   buildDay(
     weekNumber: number,        // absolute, 1..∞ — config maps into macro position
     dayNumber: number,         // 1-7
@@ -220,6 +227,9 @@ export interface BuildDayOpts {
   // backfill (Andrew's ruling). Absent means the ramp runs from week one.
   // Stored in user_programs.preferences.jump_ramp_from_week.
   jumpRampFromWeek?: number
+  // Knee scores by week (FOR-359), from user_programs.preferences.knee_scores.
+  // A program with a knee-gated ladder holds or drops it on these.
+  kneeScores?: KneeScores
   // What the athlete has to train with (FOR-225 §6, ruled 2026-09-13: it
   // rides in opts, not as a positional parameter). SHAPE ONLY for now — no
   // program reads it yet. It exists so the equipment questionnaire is an

@@ -20,6 +20,7 @@ import MaxesCard from '../../../components/MaxesCard'
 import { RUN_EPOCH } from '../../../lib/programs/run'
 import { blockCount, dayLabel, scheduledDayNumbers } from '../../../lib/programs/schedule'
 import { PREP_MINUTES, exposureWeek, rampOriginFor, rampStage } from '../../../lib/programs/prep'
+import { parseKneeScores, type KneeScores } from '../../../lib/programs/kneeGate'
 import { advanceWeekIfDone, skippedDays } from '../../../lib/programs/advance'
 
 interface DoneMap { [week: number]: Set<number> }
@@ -59,6 +60,8 @@ export default function SchedulePage() {
   // week: the origin in force depends on the week being drawn, so a restart
   // today cannot rewrite what a completed week prescribed.
   const [jumpRampRestarts, setJumpRampRestarts] = useState<number[]>([])
+  // Knee scores that gate the Thursday sprint ladder (FOR-359).
+  const [kneeScores, setKneeScores] = useState<KneeScores>({})
   const [skipping, setSkipping] = useState(false)
 
   const load = useCallback(async () => {
@@ -81,6 +84,7 @@ export default function SchedulePage() {
       setDeloadWeeks(Array.isArray(dw) ? dw.filter((n): n is number => typeof n === 'number') : [])
       const jr = (prefsRef.current as { jump_ramp_restarts?: unknown }).jump_ramp_restarts
       setJumpRampRestarts(Array.isArray(jr) ? jr.filter((n): n is number => typeof n === 'number' && n > 0) : [])
+      setKneeScores(parseKneeScores((prefsRef.current as { knee_scores?: unknown }).knee_scores))
       const dc = (prefsRef.current as { deload_checks_dismissed?: unknown }).deload_checks_dismissed
       setDismissedChecks(Array.isArray(dc) ? dc.filter((n): n is number => typeof n === 'number') : [])
       const m: Record<string, number> = {}
@@ -159,7 +163,7 @@ export default function SchedulePage() {
   const rampOrigin = rampOriginFor(selectedWeek, jumpRampRestarts)
   const weekPlans = scheduledDayNumbers(program, selectedWeek).map(d => ({
     day: d,
-    plan: program.buildDay(selectedWeek, d, maxes, undefined, { forceDeload: isForcedDeload, jumpRampFromWeek: rampOrigin }),
+    plan: program.buildDay(selectedWeek, d, maxes, undefined, { forceDeload: isForcedDeload, jumpRampFromWeek: rampOrigin, kneeScores }),
   }))
   // The prep and the ramp, read off the week that was actually built rather
   // than assumed from the program slug — a program grows a ballistic slot and
@@ -323,7 +327,7 @@ export default function SchedulePage() {
               </div>
               <div className="row-recessed px-3 py-2">
                 <p className="eyebrow-mono-sm mb-0.5">jump ramp</p>
-                <p className="text-xs leading-relaxed">{program.rampLabel ? program.rampLabel(selectedWeek, rampOrigin) : RAMP_COPY[stage]}</p>
+                <p className="text-xs leading-relaxed">{program.rampLabel ? program.rampLabel(selectedWeek, rampOrigin, kneeScores) : RAMP_COPY[stage]}</p>
               </div>
               <button
                 onClick={() => void restartJumpRamp()}
