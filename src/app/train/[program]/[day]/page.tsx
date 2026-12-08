@@ -2289,7 +2289,10 @@ export default function TrainingDayPage() {
           if (!thursday.items.some(i => i.slot !== 'cond_engine')) return null
           const when = dayNumber === 4 ? 'thu' : 'fri'
           return (
-            <KneeScore supabase={supabase} slug={slug} startedAt={loadedRunStart} week={week} when={when}
+            // Keyed on the saved score: when a returning tab re-reads a score
+            // changed elsewhere, the card shows that one (Codex PR #121 r4).
+            <KneeScore key={`${week}-${when}-${kneeScores[week]?.[when] ?? 'none'}`}
+              supabase={supabase} slug={slug} startedAt={loadedRunStart} week={week} when={when}
               initial={kneeScores[week]?.[when] ?? null}
               onSaved={(n) => setKneeScores(k => ({ ...(k ?? {}), [week]: { ...(k?.[week] ?? {}), [when]: n } }))} />
           )
