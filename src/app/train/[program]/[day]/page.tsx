@@ -1278,7 +1278,7 @@ export default function TrainingDayPage() {
   const [deloadState, setDeloadState] = useState<{ weeks: number[]; dismissed: number[] } | null>(null)
   // Knee scores for the sprint-ladder gate (FOR-359); null until loaded.
   const [kneeScores, setKneeScores] = useState<KneeScores | null>(null)
-  const [kneeRunStartedAt, setKneeRunStartedAt] = useState<string | null>(null)
+  const [loadedRunStart, setLoadedRunStart] = useState<string | null>(null)
   const [liftHistory, setLiftHistory] = useState<LiftHistory>({})
   const [logWriteError, setLogWriteError] = useState<string | null>(null)
   const [restTrigger, setRestTrigger] = useState(0)
@@ -1639,7 +1639,7 @@ export default function TrainingDayPage() {
       }
       setDeloadState({ weeks: progState.deloadWeeks, dismissed: progState.deloadDismissed })
       setKneeScores(progState.kneeScores)
-      setKneeRunStartedAt(progState.startedAt)
+      setLoadedRunStart(progState.startedAt)
       setPriorMisses(await fetchPriorMisses(supabase, userId, slug, runStart, workoutId, weekNumber, dayNumber))
       halt()
       const history = await fetchLiftHistory(supabase, userId, slug, weekNumber, program.macroWeeks)
@@ -2239,7 +2239,7 @@ export default function TrainingDayPage() {
           const sessions = rated.length ? [rated.filter(l => l === 0).length, ...priorMisses] : priorMisses
           if (!shouldAskDeload(sessions)) return null
           return (
-            <DeloadAsk supabase={supabase} userId={userId} slug={slug} week={target}
+            <DeloadAsk supabase={supabase} slug={slug} startedAt={loadedRunStart} week={target}
               onAnswered={(key, weeks) => setDeloadState(d => d && (key === 'deload_weeks' ? { ...d, weeks } : { ...d, dismissed: weeks }))} />
           )
         })()}
@@ -2248,7 +2248,7 @@ export default function TrainingDayPage() {
           // The knee score that gates Thursday's sprint ladder (FOR-359): asked
           // on Thursday and the next morning, only in a week whose Thursday ran
           // the ladder (a deload or test week runs an easy spin instead).
-          if (!userId || !program?.kneeGate || !kneeScores || !kneeRunStartedAt || !deloadState) return null
+          if (!userId || !program?.kneeGate || !kneeScores || !loadedRunStart || !deloadState) return null
           if (dayNumber !== 4 && dayNumber !== 5) return null
           const week = weekRef.current
           // forceDeload as the real Thursday was built: a flagged deload week
@@ -2257,7 +2257,7 @@ export default function TrainingDayPage() {
           if (!thursday.items.some(i => i.slot !== 'cond_engine')) return null
           const when = dayNumber === 4 ? 'thu' : 'fri'
           return (
-            <KneeScore supabase={supabase} slug={slug} startedAt={kneeRunStartedAt} week={week} when={when}
+            <KneeScore supabase={supabase} slug={slug} startedAt={loadedRunStart} week={week} when={when}
               initial={kneeScores[week]?.[when] ?? null}
               onSaved={(n) => setKneeScores(k => ({ ...(k ?? {}), [week]: { ...(k?.[week] ?? {}), [when]: n } }))} />
           )
