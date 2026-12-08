@@ -181,15 +181,48 @@ for (const [slot, [d, b1, r1, b2, r2]] of Object.entries(OLY)) {
   }
 }
 
-// Andrew 2026-12-06: no slow lowering anywhere in Power Dad — no tempo lifts,
-// no "3s down/lower", no "slow lower". Week 1's deadlift is the plain lift.
+// Andrew 2026-12-06: no timed slow lowering on every rep in Power Dad — no
+// tempo lifts, no "3s down/lower", no "slow lower". Week 1's deadlift is the
+// plain lift. Same night he clarified: "lower under control" is fine, and a
+// 3-5 second lower on the FIRST rep only is fine too. Neither is flagged.
 {
   const dl = lifts(app.buildDay(1, 6, MAXES, {}, {})).find((i) => i.slot === 'sat_dl')
   assert(dl.name === 'Deadlift', `W1 Saturday deadlift is the plain lift — got ${dl.name}`)
+  const SLOW = /tempo (back|front|deadlift|squat)|tempo deadlift|\b\d+(-\d+)?\s?s(ec(ond)?s?)? (down|lower)|slow(ly)? lower|seconds down/gi
+  // Every string in a plan, checked one by one, so a real newline inside a
+  // string is still a clause boundary (JSON.stringify would escape it).
+  const strings = (v, out = []) => {
+    if (typeof v === 'string') out.push(v)
+    else if (Array.isArray(v)) v.forEach((x) => strings(x, out))
+    else if (v && typeof v === 'object') Object.values(v).forEach((x) => strings(x, out))
+    return out
+  }
+  const CLAUSE = /[;.\n]/
+  const EVERY = /\b(every|each|all|remaining)\b[^;.\n]*\breps?\b|\breps?\b[^;.\n]*\b(every|each|all|remaining)\b/i
+  const slowEveryRep = (text) => {
+    for (const m of text.matchAll(SLOW)) {
+      // The first-rep exception covers only the clause the match sits in: back
+      // to the nearest ; . or newline that clause must name the first rep, and
+      // nowhere in it (before or after the match) may it say every, each, all
+      // or remaining reps.
+      const before = text.slice(0, m.index).split(CLAUSE).pop()
+      const after = text.slice(m.index + m[0].length).split(CLAUSE)[0]
+      const firstRepOnly = /first rep/i.test(before) && !EVERY.test(before) && !EVERY.test(after)
+      if (!firstRepOnly) return m[0]
+    }
+    return null
+  }
+  assert(slowEveryRep('first rep: 3s down, then normal') === null, 'a first-rep-only slow lower is allowed')
+  assert(slowEveryRep('lower under control') === null, '"lower under control" is allowed')
+  assert(slowEveryRep('Three sets, 3s down every rep') !== null, 'a slow lower on every rep is still caught')
+  assert(slowEveryRep('Brace on the first rep; 3s down every rep') !== null, 'a first-rep cue in another clause does not excuse a slow lower')
+  assert(slowEveryRep('First rep: 3s down; remaining reps: 3s down') !== null, 'a second slow lower after the first-rep one is caught')
+  assert(slowEveryRep('first rep 3s down, then every rep after') !== null, 'a first-rep slow lower that carries on to every rep is caught')
+  assert(slowEveryRep('Every rep, including the first rep: 3s down') !== null, 'every rep named before the first-rep cue is caught')
+  assert(slowEveryRep('First rep: 3s down\nRemaining reps: 3s down') !== null, 'a newline ends the first-rep clause')
   for (let wk = 1; wk <= 13; wk++) for (let d = 1; d <= 7; d++) {
-    const text = JSON.stringify(app.buildDay(wk, d, MAXES, {}, {}))
-    const hit = text.match(/tempo (back|front|deadlift|squat)|tempo deadlift|\b\d+s (down|lower)|slow(ly)? lower|seconds down|lower under control/i)
-    assert(!hit, `W${wk} D${d}: slow lowering prescribed — "${hit?.[0]}"`)
+    const hit = strings(app.buildDay(wk, d, MAXES, {}, {})).map(slowEveryRep).find(Boolean) ?? null
+    assert(!hit, `W${wk} D${d}: slow lowering on every rep — "${hit}"`)
   }
 }
 
