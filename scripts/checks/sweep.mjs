@@ -198,11 +198,16 @@ for (const [slot, [d, b1, r1, b2, r2]] of Object.entries(OLY)) {
     return out
   }
   const CLAUSE = /[;.\n]/
-  // A timed lower passes only as the ONE timed lower in a clause that names the
-  // first rep. A second timed lower in the same clause ("first rep 3s down,
-  // then 3s down for the rest") or no first-rep scope at all is caught.
-  // Words about the other reps ("remaining reps at normal speed") do not
-  // matter; only a second timed lower does (FOR-379).
+  // FAIL CLOSED. A timed lower passes only when its clause is plainly scoped to
+  // the first rep, and every other reading is caught (FOR-379, after three
+  // Codex rounds of wording gaps):
+  //   * it is the ONE timed lower in its clause;
+  //   * the words before it name the first rep and no other reps
+  //     (no every / each / all / remaining / rest / other);
+  //   * the words after it name no other reps, except the one plain-lift
+  //     phrase "then all remaining reps at normal speed" and its short forms.
+  const OTHERS = /\b(every|each|all|remaining|rest|other)\b/i
+  const PLAIN_REST = /^\s*,?\s*(then\s+)?(all\s+)?(the\s+)?(remaining|other)\s+reps\s+at\s+(normal|regular)\s+(speed|pace)\s*$/i
   const slowEveryRep = (text) => {
     for (const clause of text.split(CLAUSE)) {
       const hits = [...clause.matchAll(SLOW)]
@@ -210,13 +215,9 @@ for (const [slot, [d, b1, r1, b2, r2]] of Object.entries(OLY)) {
       if (hits.length > 1) return hits[1][0]
       const before = clause.slice(0, hits[0].index)
       const after = clause.slice(hits[0].index + hits[0][0].length)
-      const everyRep = /\b(every|each|all)\s+(the\s+)?reps?\b|\b(every|each)\s+rep\b|\brest of the set\b/i
-      // After the match, other reps named without a normal pace ("then every
-      // rep after") read as carrying the slow lower on; with one ("all
-      // remaining reps at normal speed") they are the plain lift.
-      const othersAfter = /\b(every|each|all|remaining|rest)\b[^;.\n]*\breps?\b|\b(every|each)\s+rep\b/i.test(after)
-      const normalPace = /\b(normal|regular|usual|controlled|under control)\b/i.test(after)
-      if (!/first rep/i.test(before) || everyRep.test(before) || (othersAfter && !normalPace)) return hits[0][0]
+      const scoped = /first rep/i.test(before) && !OTHERS.test(before)
+      const restIsPlain = !OTHERS.test(after) || PLAIN_REST.test(after)
+      if (!scoped || !restIsPlain) return hits[0][0]
     }
     return null
   }
@@ -230,6 +231,8 @@ for (const [slot, [d, b1, r1, b2, r2]] of Object.entries(OLY)) {
   assert(slowEveryRep('First rep: 3s down\nRemaining reps: 3s down') !== null, 'a newline ends the first-rep clause')
   assert(slowEveryRep('First rep: 3s down, then 3s down for the rest of the set') !== null, 'a second timed lower in the first-rep clause is caught')
   assert(slowEveryRep('First rep: 3s down, then all remaining reps at normal speed') === null, 'saying the other reps go at normal speed is allowed')
+  assert(slowEveryRep('First rep and all remaining reps: 3s down') !== null, 'other reps named alongside the first rep are caught')
+  assert(slowEveryRep('First rep: 3s down on every rep, lift at normal speed') !== null, 'a later "normal" does not excuse every rep')
   for (let wk = 1; wk <= 13; wk++) for (let d = 1; d <= 7; d++) {
     const hit = strings(app.buildDay(wk, d, MAXES, {}, {})).map(slowEveryRep).find(Boolean) ?? null
     assert(!hit, `W${wk} D${d}: slow lowering on every rep — "${hit}"`)
