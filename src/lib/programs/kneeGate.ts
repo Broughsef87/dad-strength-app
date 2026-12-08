@@ -9,7 +9,7 @@
 //   * two scores above 3 while on a level hold the ladder at that level, even
 //     after its weeks of exposure are up;
 //   * a hold lifts after two clean weeks in a row (at least one score logged,
-//     every score 3 or under). [Blaine's call: the ticket gave no release rule,
+//     every score 3 or under). A week with no score breaks the run. [Blaine's call: the ticket gave no release rule,
 //     and a hold that never lifts would pin the athlete at a level forever.]
 //
 // A week's scores move the ladder from the FOLLOWING week. Nothing already
@@ -78,8 +78,11 @@ export function gatedSprintState(weekNumber: number, from = 1, scores?: KneeScor
     }
     const over = s.filter((n) => n > HOLD_ABOVE).length
     highs += over
-    if (over > 0) cleanRun = 0
-    else if (s.length > 0) cleanRun++
+    // An unlogged week breaks the clean run: "two clean weeks in a row" means
+    // two logged, consecutive weeks, so a gap never releases a hold (Codex
+    // PR #121 r1, P1). That includes a deload or test week, which logs nothing.
+    if (over > 0 || s.length === 0) cleanRun = 0
+    else cleanRun++
     if (highs >= 2 && cleanRun >= 2) { highs = 0; cleanRun = 0 }
 
     if (level < 4 && weeksAtLevel >= levelWeeks(level as 1 | 2 | 3) && highs < 2) {

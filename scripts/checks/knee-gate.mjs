@@ -55,6 +55,10 @@ const trainWeek = (w) => ((w - 1) % 13) + 1 < 12
   ok('two clean weeks → hold lifts, level 2 at week 11', gatedSprintState(11, 1, knee).level === 2, gatedSprintState(11, 1, knee))
   const unlogged = { 3: { thu: 4 }, 5: { fri: 4 } }
   ok('weeks with no score do not count as clean', gatedSprintState(15, 1, unlogged).level === 1, gatedSprintState(15, 1, unlogged))
+  // Codex PR #121 r1: clean weeks 9 and 11 with week 10 unlogged are not "in a row".
+  const gap = { 3: { thu: 4 }, 5: { thu: 4 }, 9: { thu: 1 }, 11: { thu: 1 } }
+  ok('clean weeks with an unlogged week between them do not lift a hold', gatedSprintState(14, 1, gap).level === 1, gatedSprintState(14, 1, gap))
+  ok('and Thursday of week 14 still prescribes level 1', thursdayLevel(14, gap) === 1, thursdayLevel(14, gap))
 }
 
 // 5. A score above 5 drops one level, from the next week, never below 1.

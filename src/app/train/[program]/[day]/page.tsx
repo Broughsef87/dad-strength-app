@@ -196,10 +196,10 @@ function subInScope(
 async function fetchProgramState(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   supabase: any, userId: string, slug: string,
-): Promise<{ week: number; deloadWeeks: number[]; deloadDismissed: number[]; jumpRampRestarts: number[]; kneeScores: KneeScores }> {
+): Promise<{ week: number; deloadWeeks: number[]; deloadDismissed: number[]; jumpRampRestarts: number[]; kneeScores: KneeScores; startedAt: string | null }> {
   const { data: prog } = await supabase
     .from('user_programs')
-    .select('current_week, preferences')
+    .select('current_week, preferences, started_at')
     .eq('user_id', userId).eq('program_slug', slug).eq('status', 'active')
     .maybeSingle()
   const dw = prog?.preferences?.deload_weeks
@@ -210,6 +210,8 @@ async function fetchProgramState(
     jumpRampRestarts: Array.isArray(jr) ? jr.filter((n: unknown) => typeof n === 'number' && n > 0) : [],
     // Thursday and next-morning knee scores (FOR-359) that gate the sprint ladder.
     kneeScores: parseKneeScores(prog?.preferences?.knee_scores),
+    // The run the knee check saves into: a restart changes it (FOR-359).
+    startedAt: typeof prog?.started_at === 'string' ? prog.started_at : null,
     week: prog?.current_week ?? 1,
     deloadWeeks: Array.isArray(dw) ? dw.filter((n: unknown) => typeof n === 'number') : [],
     // Weeks the miss-trend deload question was answered "not yet" (FOR-337).
@@ -1276,6 +1278,7 @@ export default function TrainingDayPage() {
   const [deloadState, setDeloadState] = useState<{ weeks: number[]; dismissed: number[] } | null>(null)
   // Knee scores for the sprint-ladder gate (FOR-359); null until loaded.
   const [kneeScores, setKneeScores] = useState<KneeScores | null>(null)
+  const [kneeRunStartedAt, setKneeRunStartedAt] = useState<string | null>(null)
   const [liftHistory, setLiftHistory] = useState<LiftHistory>({})
   const [logWriteError, setLogWriteError] = useState<string | null>(null)
   const [restTrigger, setRestTrigger] = useState(0)
@@ -1636,6 +1639,7 @@ export default function TrainingDayPage() {
       }
       setDeloadState({ weeks: progState.deloadWeeks, dismissed: progState.deloadDismissed })
       setKneeScores(progState.kneeScores)
+      setKneeRunStartedAt(progState.startedAt)
       setPriorMisses(await fetchPriorMisses(supabase, userId, slug, runStart, workoutId, weekNumber, dayNumber))
       halt()
       const history = await fetchLiftHistory(supabase, userId, slug, weekNumber, program.macroWeeks)
@@ -2244,14 +2248,16 @@ export default function TrainingDayPage() {
           // The knee score that gates Thursday's sprint ladder (FOR-359): asked
           // on Thursday and the next morning, only in a week whose Thursday ran
           // the ladder (a deload or test week runs an easy spin instead).
-          if (!userId || !program?.kneeGate || !kneeScores) return null
+          if (!userId || !program?.kneeGate || !kneeScores || !kneeRunStartedAt || !deloadState) return null
           if (dayNumber !== 4 && dayNumber !== 5) return null
           const week = weekRef.current
-          const thursday = program.buildDay(week, 4, {}, undefined, {})
+          // forceDeload as the real Thursday was built: a flagged deload week
+          // runs an easy spin, so it collects no score (Codex PR #121 r1, P2).
+          const thursday = program.buildDay(week, 4, {}, undefined, { forceDeload: deloadState.weeks.includes(week) })
           if (!thursday.items.some(i => i.slot !== 'cond_engine')) return null
           const when = dayNumber === 4 ? 'thu' : 'fri'
           return (
-            <KneeScore supabase={supabase} userId={userId} slug={slug} week={week} when={when}
+            <KneeScore supabase={supabase} slug={slug} startedAt={kneeRunStartedAt} week={week} when={when}
               initial={kneeScores[week]?.[when] ?? null}
               onSaved={(n) => setKneeScores(k => ({ ...(k ?? {}), [week]: { ...(k?.[week] ?? {}), [when]: n } }))} />
           )

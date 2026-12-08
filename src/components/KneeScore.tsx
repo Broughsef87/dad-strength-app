@@ -7,11 +7,13 @@ import { HOLD_ABOVE, DROP_ABOVE } from '../lib/programs/kneeGate'
 // exposure, and these scores are what hold or drop it. The day page asks on
 // Thursday ("thu") and the next morning ("fri"). One tap saves; tapping again
 // replaces it. Stored in user_programs.preferences.knee_scores[week].
-export default function KneeScore({ supabase, userId, slug, week, when, initial, onSaved }: {
+export default function KneeScore({ supabase, slug, startedAt, week, when, initial, onSaved }: {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   supabase: any
-  userId: string
   slug: string
+  /** user_programs.started_at of the run the page loaded. A save from before a
+   *  restart matches no row and is refused, not written into the new run. */
+  startedAt: string
   week: number
   when: 'thu' | 'fri'
   initial: number | null
@@ -25,23 +27,14 @@ export default function KneeScore({ supabase, userId, slug, week, when, initial,
     if (saving) return
     setSaving(true)
     setFailed(false)
-    // Read the preferences fresh and change one key of one week, so nothing
-    // else on the row (deloads, ramp restarts, skipped days) is written from a
-    // stale copy.
-    const { data, error } = await supabase
-      .from('user_programs').select('preferences')
-      .eq('user_id', userId).eq('program_slug', slug).eq('status', 'active')
-      .maybeSingle()
-    if (error || !data) { setSaving(false); setFailed(true); return }
-    const prefs = (data.preferences ?? {}) as Record<string, unknown>
-    const all = (prefs.knee_scores && typeof prefs.knee_scores === 'object' && !Array.isArray(prefs.knee_scores)
-      ? prefs.knee_scores : {}) as Record<string, Record<string, number>>
-    const next = { ...all, [String(week)]: { ...(all[String(week)] ?? {}), [when]: n } }
-    const { error: e2 } = await supabase
-      .from('user_programs').update({ preferences: { ...prefs, knee_scores: next } })
-      .eq('user_id', userId).eq('program_slug', slug).eq('status', 'active')
+    // set_knee_score merges this one score inside the UPDATE, under the row
+    // lock: a save from another tab is re-read, not overwritten, and nothing
+    // else on the row (deloads, ramp restarts) is written at all.
+    const { data, error } = await supabase.rpc('set_knee_score', {
+      p_slug: slug, p_started_at: startedAt, p_week: week, p_when: when, p_score: n,
+    })
     setSaving(false)
-    if (e2) { setFailed(true); return }
+    if (error || data !== true) { setFailed(true); return }
     setScore(n)
     onSaved?.(n)
   }
@@ -70,7 +63,7 @@ export default function KneeScore({ supabase, userId, slug, week, when, initial,
         ))}
       </div>
       {verdict && <p className="text-xs text-muted-foreground">{verdict}</p>}
-      {failed && <p className="text-status-danger-ink text-xs">Not saved. Tap again to retry.</p>}
+      {failed && <p className="text-status-danger-ink text-xs">Not saved. Tap again to retry, or reload if you restarted the program.</p>}
     </div>
   )
 }
