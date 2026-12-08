@@ -191,14 +191,22 @@ for (const [slot, [d, b1, r1, b2, r2]] of Object.entries(OLY)) {
   const SLOW = /tempo (back|front|deadlift|squat)|tempo deadlift|\b\d+(-\d+)?\s?s(ec(ond)?s?)? (down|lower)|slow(ly)? lower|seconds down/gi
   const slowEveryRep = (text) => {
     for (const m of text.matchAll(SLOW)) {
-      const before = text.slice(Math.max(0, m.index - 40), m.index)
-      if (!/first rep/i.test(before)) return m[0]
+      // The first-rep exception covers only the clause the match sits in: the
+      // text back to the nearest ; . " or newline must name the first rep, and
+      // the same clause must not go on to say every/each/all reps.
+      const before = text.slice(Math.max(0, m.index - 40), m.index).split(/[;."\n]/).pop()
+      const after = text.slice(m.index + m[0].length).split(/[;."\n]/)[0]
+      const firstRepOnly = /first rep/i.test(before) && !/\b(every|each|all)\b[^;."\n]*reps?/i.test(after)
+      if (!firstRepOnly) return m[0]
     }
     return null
   }
   assert(slowEveryRep('first rep: 3s down, then normal') === null, 'a first-rep-only slow lower is allowed')
   assert(slowEveryRep('lower under control') === null, '"lower under control" is allowed')
   assert(slowEveryRep('Three sets, 3s down every rep') !== null, 'a slow lower on every rep is still caught')
+  assert(slowEveryRep('Brace on the first rep; 3s down every rep') !== null, 'a first-rep cue in another clause does not excuse a slow lower')
+  assert(slowEveryRep('First rep: 3s down; remaining reps: 3s down') !== null, 'a second slow lower after the first-rep one is caught')
+  assert(slowEveryRep('first rep 3s down, then every rep after') !== null, 'a first-rep slow lower that carries on to every rep is caught')
   for (let wk = 1; wk <= 13; wk++) for (let d = 1; d <= 7; d++) {
     const hit = slowEveryRep(JSON.stringify(app.buildDay(wk, d, MAXES, {}, {})))
     assert(!hit, `W${wk} D${d}: slow lowering on every rep — "${hit}"`)
