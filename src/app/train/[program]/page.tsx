@@ -7,6 +7,7 @@
 // (the day page takes a ?week= override). Completed days are lit from
 // session_complete sentinel rows.
 
+import { editPrefList, numbers } from '../../../lib/programs/prefs'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { ArrowLeft, AlertTriangle, Dumbbell, Wind, FlaskConical, ChevronRight } from 'lucide-react'
@@ -20,6 +21,7 @@ import MaxesCard from '../../../components/MaxesCard'
 import { RUN_EPOCH } from '../../../lib/programs/run'
 import { blockCount, dayLabel, scheduledDayNumbers } from '../../../lib/programs/schedule'
 import { PREP_MINUTES, exposureWeek, rampOriginFor, rampStage } from '../../../lib/programs/prep'
+import { parseKneeScores, type KneeScores } from '../../../lib/programs/kneeGate'
 import { advanceWeekIfDone, skippedDays } from '../../../lib/programs/advance'
 
 interface DoneMap { [week: number]: Set<number> }
@@ -55,10 +57,14 @@ export default function SchedulePage() {
   const [deloadWeeks, setDeloadWeeks] = useState<number[]>([])
   const [dismissedChecks, setDismissedChecks] = useState<number[]>([])
   const prefsRef = useRef<Record<string, unknown>>({})
+  // The run this screen loaded. Preference edits apply only to it (FOR-378).
+  const runStartedAtRef = useRef<string | null>(null)
   // EVERY week the jump ramp was restarted (FOR-244). A LIST, not a single
   // week: the origin in force depends on the week being drawn, so a restart
   // today cannot rewrite what a completed week prescribed.
   const [jumpRampRestarts, setJumpRampRestarts] = useState<number[]>([])
+  // Knee scores that gate the Thursday sprint ladder (FOR-359).
+  const [kneeScores, setKneeScores] = useState<KneeScores>({})
   const [skipping, setSkipping] = useState(false)
 
   const load = useCallback(async () => {
@@ -73,6 +79,7 @@ export default function SchedulePage() {
       // the same program stay in the table as history, but a fresh start has to
       // look fresh — see src/lib/programs/run.ts.
       const runStart = (prog?.started_at as string | undefined) ?? RUN_EPOCH
+      runStartedAtRef.current = (prog?.started_at as string | null | undefined) ?? null
       const wk = prog?.current_week ?? 1
       setCurrentWeek(wk)
       setSelectedWeek(wk)
@@ -81,6 +88,7 @@ export default function SchedulePage() {
       setDeloadWeeks(Array.isArray(dw) ? dw.filter((n): n is number => typeof n === 'number') : [])
       const jr = (prefsRef.current as { jump_ramp_restarts?: unknown }).jump_ramp_restarts
       setJumpRampRestarts(Array.isArray(jr) ? jr.filter((n): n is number => typeof n === 'number' && n > 0) : [])
+      setKneeScores(parseKneeScores((prefsRef.current as { knee_scores?: unknown }).knee_scores))
       const dc = (prefsRef.current as { deload_checks_dismissed?: unknown }).deload_checks_dismissed
       setDismissedChecks(Array.isArray(dc) ? dc.filter((n): n is number => typeof n === 'number') : [])
       const m: Record<string, number> = {}
@@ -159,7 +167,7 @@ export default function SchedulePage() {
   const rampOrigin = rampOriginFor(selectedWeek, jumpRampRestarts)
   const weekPlans = scheduledDayNumbers(program, selectedWeek).map(d => ({
     day: d,
-    plan: program.buildDay(selectedWeek, d, maxes, undefined, { forceDeload: isForcedDeload, jumpRampFromWeek: rampOrigin }),
+    plan: program.buildDay(selectedWeek, d, maxes, undefined, { forceDeload: isForcedDeload, jumpRampFromWeek: rampOrigin, kneeScores }),
   }))
   // The prep and the ramp, read off the week that was actually built rather
   // than assumed from the program slug — a program grows a ballistic slot and
@@ -186,14 +194,10 @@ export default function SchedulePage() {
   // user_programs.preferences so the day pages render it too.
   const toggleDeload = async () => {
     if (!user) return
-    const next = isForcedDeload
-      ? deloadWeeks.filter(w => w !== selectedWeek)
-      : [...deloadWeeks, selectedWeek]
-    setDeloadWeeks(next)
-    prefsRef.current = { ...prefsRef.current, deload_weeks: next }
-    await supabase.from('user_programs')
-      .update({ preferences: prefsRef.current })
-      .eq('user_id', user.id).eq('program_slug', slug).eq('status', 'active')
+    const list = await editPrefList(supabase, slug, runStartedAtRef.current, 'deload_weeks', selectedWeek, !isForcedDeload)
+    if (list == null) { window.alert('could not save that. reload and try again.'); return }
+    setDeloadWeeks(numbers(list))
+    prefsRef.current = { ...prefsRef.current, deload_weeks: list }
   }
 
   // Restart the jump ramp — a returning athlete, or one coming back from a
@@ -208,12 +212,10 @@ export default function SchedulePage() {
     // NAME (Codex r2). Nothing already done is ever re-prescribed.
     const from = currentWeek + 1
     if (jumpRampRestarts.includes(from)) return
-    const next = [...jumpRampRestarts, from].sort((a, b) => a - b)
-    setJumpRampRestarts(next)
-    prefsRef.current = { ...prefsRef.current, jump_ramp_restarts: next }
-    await supabase.from('user_programs')
-      .update({ preferences: prefsRef.current })
-      .eq('user_id', user.id).eq('program_slug', slug).eq('status', 'active')
+    const list = await editPrefList(supabase, slug, runStartedAtRef.current, 'jump_ramp_restarts', from, true)
+    if (list == null) { window.alert('could not save that. reload and try again.'); return }
+    setJumpRampRestarts(numbers(list).filter(n => n > 0))
+    prefsRef.current = { ...prefsRef.current, jump_ramp_restarts: list }
   }
 
   // Skip a missed day of the active week. Writes no session (a skip is not
@@ -224,27 +226,12 @@ export default function SchedulePage() {
     if (!window.confirm('skip this day? nothing gets logged, and the week moves on once every other day is done or skipped. you can still train it later.')) return
     setSkipping(true)
     try {
-      // Read preferences fresh, not from this tab's copy: another device may
-      // have skipped a day since, or the program may have been restarted
-      // (empty preferences), and writing back an old copy would undo either.
-      const { data: fresh, error: readErr } = await supabase.from('user_programs')
-        .select('preferences, started_at')
-        .eq('user_id', user.id).eq('program_slug', slug).eq('status', 'active').maybeSingle()
-      if (readErr || !fresh) { window.alert('could not skip that day. try again.'); return }
-      const prefs = (fresh.preferences ?? {}) as Record<string, unknown>
-      const prior = prefs.skipped_days
-      const next = { ...prefs, skipped_days: [...(Array.isArray(prior) ? prior : []), { week: currentWeek, day }] }
-      // Compare-and-set on the run: a restart between the read and this write
-      // must not receive the old run's skip.
-      const write = supabase.from('user_programs')
-        .update({ preferences: next })
-        .eq('user_id', user.id).eq('program_slug', slug).eq('status', 'active')
-      const { data: wrote, error } = await (fresh.started_at == null
-        ? write.is('started_at', null)
-        : write.eq('started_at', fresh.started_at)
-      ).select('user_id')
-      if (error || !wrote?.length) { window.alert('could not skip that day. try again.'); await load(); return }
-      prefsRef.current = next
+      // One entry added inside the UPDATE, on the run this screen loaded: a
+      // skip from another device stays, and a restart since refuses the write
+      // rather than handing the new run the old run's skip (FOR-378).
+      const list = await editPrefList(supabase, slug, runStartedAtRef.current, 'skipped_days', { week: currentWeek, day }, true)
+      if (list == null) { window.alert('could not skip that day. try again.'); await load(); return }
+      prefsRef.current = { ...prefsRef.current, skipped_days: list }
       await advanceWeekIfDone(supabase, user.id, slug, program)
       await load()
     } finally {
@@ -254,12 +241,10 @@ export default function SchedulePage() {
 
   const dismissFatigueCheck = async () => {
     if (!user) return
-    const next = [...dismissedChecks, selectedWeek]
-    setDismissedChecks(next)
-    prefsRef.current = { ...prefsRef.current, deload_checks_dismissed: next }
-    await supabase.from('user_programs')
-      .update({ preferences: prefsRef.current })
-      .eq('user_id', user.id).eq('program_slug', slug).eq('status', 'active')
+    const list = await editPrefList(supabase, slug, runStartedAtRef.current, 'deload_checks_dismissed', selectedWeek, true)
+    if (list == null) { window.alert('could not save that. reload and try again.'); return }
+    setDismissedChecks(numbers(list))
+    prefsRef.current = { ...prefsRef.current, deload_checks_dismissed: list }
   }
 
   return (
@@ -323,7 +308,7 @@ export default function SchedulePage() {
               </div>
               <div className="row-recessed px-3 py-2">
                 <p className="eyebrow-mono-sm mb-0.5">jump ramp</p>
-                <p className="text-xs leading-relaxed">{program.rampLabel ? program.rampLabel(selectedWeek, rampOrigin) : RAMP_COPY[stage]}</p>
+                <p className="text-xs leading-relaxed">{program.rampLabel ? program.rampLabel(selectedWeek, rampOrigin, kneeScores) : RAMP_COPY[stage]}</p>
               </div>
               <button
                 onClick={() => void restartJumpRamp()}

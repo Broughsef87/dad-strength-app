@@ -26,6 +26,8 @@ import {
 import { computeAdjustments, RPE_HINTS } from '../../../../lib/programs/autoreg'
 import { LIGHTS_LABEL, LIGHTS_HINT, usesLights, isLights, shouldAskDeload } from '../../../../lib/programs/lights'
 import DeloadAsk from '../../../../components/DeloadAsk'
+import KneeScore from '../../../../components/KneeScore'
+import { parseKneeScores, type KneeScores } from '../../../../lib/programs/kneeGate'
 import ExerciseVideoButton from '../../../../components/workout/ExerciseVideoButton'
 import { findOrCreateSession } from '../../../../lib/sessionLookup'
 import { doubleProgression, loadTargets as toLoadTargets } from '../../../../lib/programs/progression'
@@ -191,21 +193,33 @@ function subInScope(
 
 // ── Progression (server-derived, same pattern as Zeus) ────────────────────────
 
+/** The program-state inputs a prescription is built from, as one comparable string. */
+const prescriptionInputs = (p: { deloadWeeks: number[]; jumpRampRestarts: number[]; kneeScores: KneeScores; startedAt: string | null }): string =>
+  JSON.stringify([p.startedAt, [...p.deloadWeeks].sort((a, b) => a - b), [...p.jumpRampRestarts].sort((a, b) => a - b),
+    Object.entries(p.kneeScores).sort(([a], [b]) => Number(a) - Number(b))])
+
 async function fetchProgramState(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   supabase: any, userId: string, slug: string,
-): Promise<{ week: number; deloadWeeks: number[]; deloadDismissed: number[]; jumpRampRestarts: number[] }> {
-  const { data: prog } = await supabase
+): Promise<{ week: number; deloadWeeks: number[]; deloadDismissed: number[]; jumpRampRestarts: number[]; kneeScores: KneeScores; startedAt: string | null }> {
+  const { data: prog, error } = await supabase
     .from('user_programs')
-    .select('current_week, preferences')
+    .select('current_week, preferences, started_at')
     .eq('user_id', userId).eq('program_slug', slug).eq('status', 'active')
     .maybeSingle()
+  // A failed read is not an empty one: no knee scores would prescribe the
+  // ungated ladder, a level too high after a bad knee (Codex PR #121 r3).
+  if (error) throw new Error(`Could not load your program: ${error.message ?? 'read failed'}`)
   const dw = prog?.preferences?.deload_weeks
   // EVERY week the athlete has restarted their jump ramp (FOR-244), not just
   // the last — a past week keeps the ramp it was actually trained under.
   const jr = prog?.preferences?.jump_ramp_restarts
   return {
     jumpRampRestarts: Array.isArray(jr) ? jr.filter((n: unknown) => typeof n === 'number' && n > 0) : [],
+    // Thursday and next-morning knee scores (FOR-359) that gate the sprint ladder.
+    kneeScores: parseKneeScores(prog?.preferences?.knee_scores),
+    // The run the knee check saves into: a restart changes it (FOR-359).
+    startedAt: typeof prog?.started_at === 'string' ? prog.started_at : null,
     week: prog?.current_week ?? 1,
     deloadWeeks: Array.isArray(dw) ? dw.filter((n: unknown) => typeof n === 'number') : [],
     // Weeks the miss-trend deload question was answered "not yet" (FOR-337).
@@ -1270,6 +1284,14 @@ export default function TrainingDayPage() {
   const [liveLights, setLiveLights] = useState<Record<string, Array<number | null>>>({})
   const [priorMisses, setPriorMisses] = useState<number[] | null>(null)
   const [deloadState, setDeloadState] = useState<{ weeks: number[]; dismissed: number[] } | null>(null)
+  // Knee scores for the sprint-ladder gate (FOR-359); null until loaded.
+  const [kneeScores, setKneeScores] = useState<KneeScores | null>(null)
+  const [loadedRunStart, setLoadedRunStart] = useState<string | null>(null)
+  // What the prescription was built from: knee scores, deloads, ramp restarts.
+  // A tab left open while another screen changes them redraws on return,
+  // until the first set is logged (Codex PR #121 r3).
+  const prescribedFrom = useRef<string | null>(null)
+  const loggedCount = useRef(0)
   const [liftHistory, setLiftHistory] = useState<LiftHistory>({})
   const [logWriteError, setLogWriteError] = useState<string | null>(null)
   const [restTrigger, setRestTrigger] = useState(0)
@@ -1419,7 +1441,7 @@ export default function TrainingDayPage() {
       // Without this the engine still WORKS and every check still passes —
       // buildDay just never receives loadTargets, so every accessory renders
       // with no weight, forever. The whole feature is invisible from here.
-      const probe = program.buildDay(weekNumber, dayNumber, userMaxes, adjustments, { forceDeload, timeConstrained, jumpRampFromWeek: rampOriginFor(weekNumber, progState.jumpRampRestarts) })
+      const probe = program.buildDay(weekNumber, dayNumber, userMaxes, adjustments, { forceDeload, timeConstrained, jumpRampFromWeek: rampOriginFor(weekNumber, progState.jumpRampRestarts), kneeScores: progState.kneeScores })
       const ranges: Record<string, [number, number]> = {}
       const steps: Record<string, number> = {}
       for (const it of probe.items) {
@@ -1469,7 +1491,7 @@ export default function TrainingDayPage() {
 
       // Deterministic build — instant, no AI — then user substitutions on top.
       const built = applySubs(
-        program.buildDay(weekNumber, dayNumber, userMaxes, adjustments, { forceDeload, timeConstrained, loadTargets: progressionLoads, jumpRampFromWeek: rampOriginFor(weekNumber, progState.jumpRampRestarts) }),
+        program.buildDay(weekNumber, dayNumber, userMaxes, adjustments, { forceDeload, timeConstrained, loadTargets: progressionLoads, jumpRampFromWeek: rampOriginFor(weekNumber, progState.jumpRampRestarts), kneeScores: progState.kneeScores }),
         subs,
       )
       // Nothing is shown — no plan, no overrides, no row state — until this
@@ -1629,6 +1651,9 @@ export default function TrainingDayPage() {
         setLiveLights(seed)
       }
       setDeloadState({ weeks: progState.deloadWeeks, dismissed: progState.deloadDismissed })
+      setKneeScores(progState.kneeScores)
+      setLoadedRunStart(progState.startedAt)
+      prescribedFrom.current = prescriptionInputs(progState)
       setPriorMisses(await fetchPriorMisses(supabase, userId, slug, runStart, workoutId, weekNumber, dayNumber))
       halt()
       const history = await fetchLiftHistory(supabase, userId, slug, weekNumber, program.macroWeeks)
@@ -1668,6 +1693,24 @@ export default function TrainingDayPage() {
   }, [userId, program, slug, dayNumber, supabase, queueRow])
 
   useEffect(() => { loadDay() }, [loadDay])
+
+  useEffect(() => { loggedCount.current = sessionLogs.length }, [sessionLogs])
+
+  // Back on this tab: if the knee scores, deloads or ramp restarts changed
+  // elsewhere and nothing is logged here yet, rebuild the day from them. Once a
+  // set is logged the session is what was trained, and stays.
+  useEffect(() => {
+    if (!userId) return
+    const onVisible = async () => {
+      if (document.visibilityState !== 'visible' || loggedCount.current > 0 || prescribedFrom.current == null) return
+      try {
+        const now = prescriptionInputs(await fetchProgramState(supabase, userId, slug))
+        if (now !== prescribedFrom.current && loggedCount.current === 0) loadDay()
+      } catch { /* the next load reports it */ }
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [userId, supabase, slug, loadDay])
 
   // ── Log writers (Zeus engine pattern) ────────────────────────────────────────
 
@@ -2228,8 +2271,30 @@ export default function TrainingDayPage() {
           const sessions = rated.length ? [rated.filter(l => l === 0).length, ...priorMisses] : priorMisses
           if (!shouldAskDeload(sessions)) return null
           return (
-            <DeloadAsk supabase={supabase} userId={userId} slug={slug} week={target}
+            <DeloadAsk supabase={supabase} slug={slug} startedAt={loadedRunStart} week={target}
               onAnswered={(key, weeks) => setDeloadState(d => d && (key === 'deload_weeks' ? { ...d, weeks } : { ...d, dismissed: weeks }))} />
+          )
+        })()}
+
+        {(() => {
+          // The knee score that gates Thursday's sprint ladder (FOR-359): asked
+          // on Thursday and the next morning, only in a week whose Thursday ran
+          // the ladder (a deload or test week runs an easy spin instead).
+          if (!userId || !program?.kneeGate || !kneeScores || !loadedRunStart || !deloadState) return null
+          if (dayNumber !== 4 && dayNumber !== 5) return null
+          const week = weekRef.current
+          // forceDeload as the real Thursday was built: a flagged deload week
+          // runs an easy spin, so it collects no score (Codex PR #121 r1, P2).
+          const thursday = program.buildDay(week, 4, {}, undefined, { forceDeload: deloadState.weeks.includes(week) })
+          if (!thursday.items.some(i => i.slot !== 'cond_engine')) return null
+          const when = dayNumber === 4 ? 'thu' : 'fri'
+          return (
+            // Keyed on the saved score: when a returning tab re-reads a score
+            // changed elsewhere, the card shows that one (Codex PR #121 r4).
+            <KneeScore key={`${week}-${when}-${kneeScores[week]?.[when] ?? 'none'}`}
+              supabase={supabase} slug={slug} startedAt={loadedRunStart} week={week} when={when}
+              initial={kneeScores[week]?.[when] ?? null}
+              onSaved={(n) => setKneeScores(k => ({ ...(k ?? {}), [week]: { ...(k?.[week] ?? {}), [when]: n } }))} />
           )
         })()}
 

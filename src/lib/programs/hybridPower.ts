@@ -10,6 +10,7 @@ import {
   resolveWeight,
 } from './types'
 import { exposureWeek } from './prep'
+import { SPRINT_LEVELS, gatedSprintState, type KneeScores } from './kneeGate'
 import { withoutSetPlan } from './setPlan'
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -395,12 +396,7 @@ const ROW: SlotMeso[] = [
 //   L4  exposure 27+    flying sprints, low depth drops
 // ═══════════════════════════════════════════════════════════════════════════════
 
-export const SPRINT_LEVELS: ReadonlyArray<{ from: number; level: 1 | 2 | 3 | 4 }> = [
-  { from: 1, level: 1 },
-  { from: 9, level: 2 },
-  { from: 18, level: 3 },
-  { from: 27, level: 4 },
-]
+export { SPRINT_LEVELS } from './kneeGate'
 
 export function sprintLevel(weekNumber: number, from = 1): 1 | 2 | 3 | 4 {
   const wk = exposureWeek(weekNumber, from)
@@ -417,7 +413,7 @@ const LEVEL_COPY: Record<1 | 2 | 3 | 4, string> = {
 }
 
 const NECK = 'Neck: hand-resisted isometrics, 2 × 10s each direction (front, back, sides)'
-const KNEE_RULE = 'Knee above 3/10 during this or the next morning: do next Thursday on the bike only, and tap "restart jump ramp" if it keeps happening.'
+const KNEE_RULE = 'Score your knee 0-10 today and again tomorrow morning. Two scores above 3 hold this level; one above 5 drops you a level. Knee above 3 today: do next Thursday on the bike only.'
 
 const ENGINE: Four<string> = [
   '15 min bike intervals: 6 × 1 min hard, 1 min easy, then easy to finish',
@@ -426,7 +422,7 @@ const ENGINE: Four<string> = [
   '15 min mixed tempo: alternate 3 min bike and 3 min row, no rest at the change',
 ]
 
-function thursdaySession(weekNumber: number, pos: MacroPos, from: number): DayPlan {
+function thursdaySession(weekNumber: number, pos: MacroPos, from: number, knee?: KneeScores): DayPlan {
   if (pos.isDeload || pos.isTest) {
     return {
       dayNumber: 4, dayName: 'Easy Spin', dayType: 'outside',
@@ -434,7 +430,7 @@ function thursdaySession(weekNumber: number, pos: MacroPos, from: number): DayPl
       items: [{ kind: 'outside', slot: 'cond_engine', title: 'Easy Spin (recovery)', parts: ['20-25 min very easy bike, conversational pace'] }],
     }
   }
-  const level = sprintLevel(weekNumber, from)
+  const level = gatedSprintState(weekNumber, from, knee).level
   const engine: OutsideSession = { kind: 'outside', slot: 'cond_engine', title: 'Engine', parts: [ENGINE[pos.weekInMeso - 1]], note: 'Low impact only: bike, rower or sled. No running here.' }
   const items: Prescription[] = []
   if (level === 1) {
@@ -595,7 +591,7 @@ function buildDay(weekNumber: number, dayNumber: number, maxes: Record<string, n
         ]),
       }
     case 4:
-      return thursdaySession(weekNumber, pos, opts?.jumpRampFromWeek ?? 1)
+      return thursdaySession(weekNumber, pos, opts?.jumpRampFromWeek ?? 1, opts?.kneeScores)
     case 5:
       return {
         dayNumber, dayName: 'Clean + Front Squat', dayType: 'gym',
@@ -651,6 +647,12 @@ export const hybridPower: ProgramConfig = {
     { key: 'ohp', label: 'Overhead Press', hint: 'Strict press single — estimate: best 5×5 × 1.15' },
     { key: 'barbell_row', label: 'Barbell Row', hint: 'Best strict bent-over row single — the Wednesday row keys off this' },
   ],
-  rampLabel: (weekNumber, from) => `Thursday sprint return: ${LEVEL_COPY[sprintLevel(weekNumber, from)]}`,
+  rampLabel: (weekNumber, from, knee) => {
+    const g = gatedSprintState(weekNumber, from, knee)
+    const why = g.droppedAt === weekNumber ? ' (dropped a level: knee above 5 last week)'
+      : g.held ? ' (held here: two knee scores above 3 on this level)' : ''
+    return `Thursday sprint return: ${LEVEL_COPY[g.level]}${why}`
+  },
+  kneeGate: true,
   buildDay,
 }

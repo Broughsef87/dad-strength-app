@@ -1,17 +1,19 @@
 'use client'
 
 import { useState } from 'react'
+import { editPrefList, numbers } from '../lib/programs/prefs'
 
 // THE MISS-TREND QUESTION (FOR-337). Misses on the snatch and clean & jerk are
 // how Andrew knows he needs a deload, so a run of them asks the question. It
 // never acts on its own: "yes" marks next week as a deload exactly the way the
 // toggle on the program page does (preferences.deload_weeks), and "not yet"
 // puts the question away for that week (preferences.deload_dismissed).
-export default function DeloadAsk({ supabase, userId, slug, week, onAnswered }: {
+export default function DeloadAsk({ supabase, slug, startedAt, week, onAnswered }: {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   supabase: any
-  userId: string
   slug: string
+  /** user_programs.started_at of the run the page loaded (FOR-378). */
+  startedAt: string | null
   /** The week the deload would be: next week. */
   week: number
   onAnswered: (key: 'deload_weeks' | 'deload_dismissed', weeks: number[]) => void
@@ -23,21 +25,13 @@ export default function DeloadAsk({ supabase, userId, slug, week, onAnswered }: 
     if (saving) return
     setSaving(true)
     setFailed(false)
-    // Read the preferences fresh and add one week to one list, so nothing else
-    // on the row (jump ramp restarts, the other list) is written from a stale copy.
-    const { data, error } = await supabase
-      .from('user_programs').select('preferences')
-      .eq('user_id', userId).eq('program_slug', slug).eq('status', 'active')
-      .maybeSingle()
-    if (error || !data) { setSaving(false); setFailed(true); return }
-    const prefs = (data.preferences ?? {}) as Record<string, unknown>
-    const cur = Array.isArray(prefs[key]) ? (prefs[key] as unknown[]).filter((n): n is number => typeof n === 'number') : []
-    const next = cur.includes(week) ? cur : [...cur, week].sort((a, b) => a - b)
-    const { error: e2 } = await supabase
-      .from('user_programs').update({ preferences: { ...prefs, [key]: next } })
-      .eq('user_id', userId).eq('program_slug', slug).eq('status', 'active')
+    // One week added inside the UPDATE, on the run the page loaded, so nothing
+    // else on the row (knee scores, ramp restarts, the other list) is written
+    // from a stale copy (FOR-378).
+    const list = await editPrefList(supabase, slug, startedAt, key, week, true)
     setSaving(false)
-    if (e2) { setFailed(true); return }
+    if (list == null) { setFailed(true); return }
+    const next = numbers(list)
     onAnswered(key, next)
   }
 

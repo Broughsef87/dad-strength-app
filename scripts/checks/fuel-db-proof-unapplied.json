@@ -168,6 +168,14 @@
     {
       "file": "20261202_objectives_keep_and_add_once.sql",
       "reason": "not a Fuel migration — it names no fuel_ table, so the Fuel row comparison has nothing to say about it"
+    },
+    {
+      "file": "20261208_set_knee_score.sql",
+      "reason": "not a Fuel migration — it names no fuel_ table, so the Fuel row comparison has nothing to say about it"
+    },
+    {
+      "file": "20261208_program_pref_list.sql",
+      "reason": "not a Fuel migration — it names no fuel_ table, so the Fuel row comparison has nothing to say about it"
     }
   ]
 }
