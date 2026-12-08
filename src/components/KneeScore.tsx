@@ -42,7 +42,7 @@ export default function KneeScore({ supabase, slug, startedAt, week, when, initi
   const verdict = score == null ? null
     : score > DROP_ABOVE ? 'above 5: the sprint ladder drops a level next week. bike only next thursday.'
     : score > HOLD_ABOVE ? 'above 3: bike only next thursday. two of these on a level hold the ladder there.'
-    : 'good. the ladder keeps climbing on schedule.'
+    : 'good. a clean week. two in a row clear a hold.'
 
   return (
     <div className="tile px-4 py-3 space-y-2.5">

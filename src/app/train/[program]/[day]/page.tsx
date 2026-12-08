@@ -193,15 +193,23 @@ function subInScope(
 
 // ── Progression (server-derived, same pattern as Zeus) ────────────────────────
 
+/** The program-state inputs a prescription is built from, as one comparable string. */
+const prescriptionInputs = (p: { deloadWeeks: number[]; jumpRampRestarts: number[]; kneeScores: KneeScores; startedAt: string | null }): string =>
+  JSON.stringify([p.startedAt, [...p.deloadWeeks].sort((a, b) => a - b), [...p.jumpRampRestarts].sort((a, b) => a - b),
+    Object.entries(p.kneeScores).sort(([a], [b]) => Number(a) - Number(b))])
+
 async function fetchProgramState(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   supabase: any, userId: string, slug: string,
 ): Promise<{ week: number; deloadWeeks: number[]; deloadDismissed: number[]; jumpRampRestarts: number[]; kneeScores: KneeScores; startedAt: string | null }> {
-  const { data: prog } = await supabase
+  const { data: prog, error } = await supabase
     .from('user_programs')
     .select('current_week, preferences, started_at')
     .eq('user_id', userId).eq('program_slug', slug).eq('status', 'active')
     .maybeSingle()
+  // A failed read is not an empty one: no knee scores would prescribe the
+  // ungated ladder, a level too high after a bad knee (Codex PR #121 r3).
+  if (error) throw new Error(`Could not load your program: ${error.message ?? 'read failed'}`)
   const dw = prog?.preferences?.deload_weeks
   // EVERY week the athlete has restarted their jump ramp (FOR-244), not just
   // the last — a past week keeps the ramp it was actually trained under.
@@ -1279,6 +1287,11 @@ export default function TrainingDayPage() {
   // Knee scores for the sprint-ladder gate (FOR-359); null until loaded.
   const [kneeScores, setKneeScores] = useState<KneeScores | null>(null)
   const [loadedRunStart, setLoadedRunStart] = useState<string | null>(null)
+  // What the prescription was built from: knee scores, deloads, ramp restarts.
+  // A tab left open while another screen changes them redraws on return,
+  // until the first set is logged (Codex PR #121 r3).
+  const prescribedFrom = useRef<string | null>(null)
+  const loggedCount = useRef(0)
   const [liftHistory, setLiftHistory] = useState<LiftHistory>({})
   const [logWriteError, setLogWriteError] = useState<string | null>(null)
   const [restTrigger, setRestTrigger] = useState(0)
@@ -1640,6 +1653,7 @@ export default function TrainingDayPage() {
       setDeloadState({ weeks: progState.deloadWeeks, dismissed: progState.deloadDismissed })
       setKneeScores(progState.kneeScores)
       setLoadedRunStart(progState.startedAt)
+      prescribedFrom.current = prescriptionInputs(progState)
       setPriorMisses(await fetchPriorMisses(supabase, userId, slug, runStart, workoutId, weekNumber, dayNumber))
       halt()
       const history = await fetchLiftHistory(supabase, userId, slug, weekNumber, program.macroWeeks)
@@ -1679,6 +1693,24 @@ export default function TrainingDayPage() {
   }, [userId, program, slug, dayNumber, supabase, queueRow])
 
   useEffect(() => { loadDay() }, [loadDay])
+
+  useEffect(() => { loggedCount.current = sessionLogs.length }, [sessionLogs])
+
+  // Back on this tab: if the knee scores, deloads or ramp restarts changed
+  // elsewhere and nothing is logged here yet, rebuild the day from them. Once a
+  // set is logged the session is what was trained, and stays.
+  useEffect(() => {
+    if (!userId) return
+    const onVisible = async () => {
+      if (document.visibilityState !== 'visible' || loggedCount.current > 0 || prescribedFrom.current == null) return
+      try {
+        const now = prescriptionInputs(await fetchProgramState(supabase, userId, slug))
+        if (now !== prescribedFrom.current && loggedCount.current === 0) loadDay()
+      } catch { /* the next load reports it */ }
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [userId, supabase, slug, loadDay])
 
   // ── Log writers (Zeus engine pattern) ────────────────────────────────────────
 
