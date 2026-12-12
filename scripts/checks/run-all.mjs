@@ -29,6 +29,7 @@ const SUITES = [
   // No screen writes program preferences as a whole object — its own suite, so
   // a revert of the RPCs cannot take the check with it (FOR-378).
   ['program preference writes (FOR-378)', 'preferences-writes.mjs'],
+  ['accessory RIR (FOR-408)', 'accessory-rir.mjs'],
   ['autoreg behaviour', 'autoreg-behaviour.mjs'],
   ['autoreg ratchet', 'autoreg-ratchet.mjs'],
   ['autoreg carry', 'autoreg-carry.mjs'],

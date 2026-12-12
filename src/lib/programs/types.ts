@@ -46,6 +46,10 @@ export interface LiftPrescription {
   // consumers that read a single number still render something true.
   repRange?: [number, number]
   targetRir?: number       // reps in reserve — the effort target for range work
+  // Andrew 2026-12-12 (FOR-408): accessory work is rated in reps in reserve.
+  // 'rir' shows the target and asks for the set in RIR; the engine still reads
+  // RPE (RIR = 10 − RPE, src/lib/programs/effort.ts).
+  effort?: 'rir'
   loadStepLbs?: number     // smallest useful jump once the top is cleared
   velocity?: boolean       // speed slot: bar speed is the target, not difficulty.
                            // Carries NO targetRpe (an honest RPE 4 on a 57%

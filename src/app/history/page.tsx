@@ -416,10 +416,10 @@ export default function History() {
                                           <span className="text-sm font-bold">{setLine(s)}</span>
                                           {s.log_type === 'strength_set' && (
                                             <span className="text-[10px] font-bold text-muted-foreground lowercase">
-                                              {s.rpe != null
-                                                ? `RPE ${s.rpe}`
-                                                : s.rir_actual != null
-                                                  ? `RIR ${s.rir_actual}`
+                                              {s.rir_actual != null
+                                                ? `RIR ${s.rir_actual}`
+                                                : s.rpe != null
+                                                  ? `RPE ${s.rpe}`
                                                   : ''}
                                             </span>
                                           )}

@@ -217,7 +217,7 @@ function liftFromSlot(
 
 /** RPE accessory. Rotating ones take the week's name from a four-name rotation. */
 function accessory(slot: string, name: string, sets: number, reps: number, note?: string, rpe = 7): LiftPrescription {
-  return { kind: 'lift', slot, name, sets, reps, rpe, note }
+  return { kind: 'lift', slot, name, sets, reps, rpe, note, effort: 'rir' }
 }
 
 /**
