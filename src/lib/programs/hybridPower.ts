@@ -604,7 +604,7 @@ function buildDay(weekNumber: number, dayNumber: number, maxes: Record<string, n
           rotating('sat_incline_db', SAT_INCLINE[m], w, 3, 10, undefined, r),
           { ...rotating('sat_cable_row', CABLE_ROW[m], w, 3, 10, 'Full stretch forward, pull to the stomach.', r), shortDay: true },
           rotating('sat_lateral', LATERAL[m], w, 3, 15, undefined, r),
-          rotating('sat_rear_delt', REAR_DELT[m], w, 3, 15, undefined, r),
+          rotating('acc_rear_delt', REAR_DELT[m], w, 3, 15, undefined, r),
           { ...rotating('sat_curl', CURL[m], w, 3, 12, undefined, r), superset: 'sat_arms' },
           { ...rotating('sat_pushdown', PUSHDOWN[m], w, 3, 12, undefined, r), superset: 'sat_arms' },
         ]),
