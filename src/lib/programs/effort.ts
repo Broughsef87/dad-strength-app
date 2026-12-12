@@ -31,3 +31,13 @@ export function rirHint(rir: number): string {
   if (rir >= RIR_MAX) return `stop with ${RIR_MAX} or more good reps left`
   return `stop with ${rir} good rep${rir === 1 ? '' : 's'} left`
 }
+
+// A lift the user adds by hand carries no program metadata, so its name
+// decides. Timed holds and carries have no "reps left", and a main barbell
+// lift stays on RPE like it does in the program (Codex P2 on #125).
+const RPE_ONLY_NAMES = /plank|carry|hold|walk|hang|squat|deadlift|bench press|overhead press|clean|snatch|jerk/i
+
+/** The effort scale for an exercise added by hand: RIR unless its name says otherwise. */
+export function addedEffort(name: string): 'rir' | undefined {
+  return RPE_ONLY_NAMES.test(name) ? undefined : 'rir'
+}

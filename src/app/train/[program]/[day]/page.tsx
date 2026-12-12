@@ -24,7 +24,7 @@ import {
   PlyoPrescription, PrepPrescription, getProgram, rampOriginFor,
 } from '../../../../lib/programs'
 import { computeAdjustments, RPE_HINTS } from '../../../../lib/programs/autoreg'
-import { usesRir, targetRirOf, rirToRpe, rpeToRir, rirHint, RIR_MAX } from '../../../../lib/programs/effort'
+import { usesRir, targetRirOf, rirToRpe, rpeToRir, rirHint, RIR_MAX, addedEffort } from '../../../../lib/programs/effort'
 import { LIGHTS_LABEL, LIGHTS_HINT, usesLights, isLights, shouldAskDeload } from '../../../../lib/programs/lights'
 import DeloadAsk from '../../../../components/DeloadAsk'
 import KneeScore from '../../../../components/KneeScore'
@@ -163,7 +163,7 @@ function applyOverrides(plan: DayPlan, o: SessionOverrides): DayPlan {
   }
   for (const a of o.addedExercises ?? []) {
     if (removed.has(a.slot)) continue
-    items = [...items, { kind: 'lift', slot: a.slot, name: a.name, sets: a.sets, reps: a.reps, rpe: 7, effort: 'rir' }]
+    items = [...items, { kind: 'lift', slot: a.slot, name: a.name, sets: a.sets, reps: a.reps, rpe: 7, effort: addedEffort(a.name) }]
   }
   return { ...plan, items }
 }

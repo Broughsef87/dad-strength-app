@@ -7,7 +7,7 @@
 // still reads the RPE it always did. Its own file, so reverting the feature
 // does not take the check with it.
 import { PROGRAMS } from '../../src/lib/programs/index.ts'
-import { usesRir, targetRirOf, rirToRpe, rpeToRir, RIR_MAX } from '../../src/lib/programs/effort.ts'
+import { usesRir, targetRirOf, rirToRpe, rpeToRir, RIR_MAX, addedEffort } from '../../src/lib/programs/effort.ts'
 
 let checks = 0, fails = 0
 const ok = (label, cond) => { checks++; if (!cond) { fails++; console.log(`FAIL  ${label}`) } }
@@ -53,6 +53,12 @@ if (hd) {
     }
   }
 }
+
+// An exercise added by hand: timed holds, carries and main barbell lifts stay on RPE.
+for (const n of ['Plank', 'Farmer Carry', 'Back Squat', 'Romanian Deadlift', 'Bench Press', 'Dead Hang'])
+  ok(`added ${n}: stays on RPE`, addedEffort(n) === undefined)
+for (const n of ['Hammer Curl', 'Cable Lateral Raise', 'Leg Extension', 'Seated Cable Row'])
+  ok(`added ${n}: reads in RIR`, addedEffort(n) === 'rir')
 
 if (fails) { console.error(`accessory-rir: ${fails} of ${checks} checks FAILED`); process.exit(1) }
 console.log(`accessory-rir: ${checks} checks passed — accessories read in RIR, main lifts keep RPE, and RIR = 10 − RPE both ways`)
