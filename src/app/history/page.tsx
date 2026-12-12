@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { ChevronLeft, Dumbbell, Calendar, ChevronDown, ChevronUp } from 'lucide-react'
 import BottomNav from '../../components/BottomNav'
+import { rpeToRir } from '../../lib/programs/effort'
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -416,10 +417,12 @@ export default function History() {
                                           <span className="text-sm font-bold">{setLine(s)}</span>
                                           {s.log_type === 'strength_set' && (
                                             <span className="text-[10px] font-bold text-muted-foreground lowercase">
-                                              {s.rpe != null
-                                                ? `RPE ${s.rpe}`
-                                                : s.rir_actual != null
-                                                  ? `RIR ${s.rir_actual}`
+                                              {s.rir_actual != null
+                                                // RPE is the stored truth; an older tab can move it
+                                                // without touching rir_actual, so derive from it.
+                                                ? `RIR ${s.rpe != null ? rpeToRir(s.rpe) : s.rir_actual}`
+                                                : s.rpe != null
+                                                  ? `RPE ${s.rpe}`
                                                   : ''}
                                             </span>
                                           )}

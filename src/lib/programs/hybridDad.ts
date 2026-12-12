@@ -121,7 +121,7 @@ function liftFromSlot(
 }
 
 function accessory(slot: string, name: string, sets: number, reps: number, note?: string): LiftPrescription {
-  return { kind: 'lift', slot, name, sets, reps, rpe: 7, note }
+  return { kind: 'lift', slot, name, sets, reps, rpe: 7, note, effort: 'rir' }
 }
 
 // Strength waves nudge up across the macro but stay maintenance-sized.
@@ -175,7 +175,8 @@ function easyZ2Core(pos: MacroPos, p: Paces | null): Prescription[] {
       parts: [`${mins} min easy run or bike @ ${easy}`, 'Nasal breathing pace — genuinely easy'],
       note: 'This day builds the base precisely because it stays easy.',
     },
-    accessory('acc_core_1', 'Plank', 3, 45, 'Seconds. Superset with dead bugs'),
+    // A hold and a carry have no reps to keep in reserve: they stay on RPE.
+    { ...accessory('acc_core_1', 'Plank', 3, 45, 'Seconds. Superset with dead bugs'), effort: undefined },
     accessory('acc_core_2', 'Dead Bug', 3, 10, 'Per side, slow and controlled'),
   ]
 }
@@ -331,7 +332,7 @@ function buildDay(weekNumber: number, dayNumber: number, maxes: Record<string, n
         { ...accessory('acc_press', 'Standing DB Press', 3, 8, ''), superset: 'press_pull_b' },
         { ...accessory('acc_pullup', 'Pull-Up', 3, 8, 'Add weight if 8 is easy'), superset: 'press_pull_b' },
         accessory('acc_lunge', 'Walking Lunge', 2, 10, 'Per leg — light, quality steps'),
-        accessory('acc_carry', 'Farmer Carry', 2, 40, 'Yards. Heavy enough to matter'),
+        { ...accessory('acc_carry', 'Farmer Carry', 2, 40, 'Yards. Heavy enough to matter'), effort: undefined },
       ]
       if (pos.isDeload) {
         items = items

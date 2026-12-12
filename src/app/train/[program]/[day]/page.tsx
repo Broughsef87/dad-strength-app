@@ -24,6 +24,7 @@ import {
   PlyoPrescription, PrepPrescription, getProgram, rampOriginFor,
 } from '../../../../lib/programs'
 import { computeAdjustments, RPE_HINTS } from '../../../../lib/programs/autoreg'
+import { usesRir, targetRirOf, rirToRpe, rpeToRir, rirHint, RIR_MAX, addedEffort } from '../../../../lib/programs/effort'
 import { LIGHTS_LABEL, LIGHTS_HINT, usesLights, isLights, shouldAskDeload } from '../../../../lib/programs/lights'
 import DeloadAsk from '../../../../components/DeloadAsk'
 import KneeScore from '../../../../components/KneeScore'
@@ -162,7 +163,7 @@ function applyOverrides(plan: DayPlan, o: SessionOverrides): DayPlan {
   }
   for (const a of o.addedExercises ?? []) {
     if (removed.has(a.slot)) continue
-    items = [...items, { kind: 'lift', slot: a.slot, name: a.name, sets: a.sets, reps: a.reps, rpe: 7 }]
+    items = [...items, { kind: 'lift', slot: a.slot, name: a.name, sets: a.sets, reps: a.reps, rpe: 7, effort: addedEffort(a.name) }]
   }
   return { ...plan, items }
 }
@@ -551,9 +552,12 @@ function LiftCard({ item, index, initialLogs, onLog, onSwap, history, onSetCompl
   // Effort target. RIR is what range work is actually autoregulated by, and it
   // was set on every accessory but never rendered — so the athlete saw a rep
   // count with no indication of how hard to take the set.
+  // Accessories read in reps in reserve (FOR-408); main lifts keep RPE.
+  const rir = usesRir(item)
+  const tgtRir = rir ? targetRirOf(item) : null
   const effortLabel =
-    item.targetRpe != null ? ` · TGT RPE ${item.targetRpe}`
-    : item.targetRir != null ? ` · ${item.targetRir} RIR`
+    rir ? (tgtRir != null ? ` · ${tgtRir} RIR` : '')
+    : item.targetRpe != null ? ` · TGT RPE ${item.targetRpe}`
     : item.rpe != null ? ` · RPE ${item.rpe}`
     : ''
   // `6×3` IS A LIE ABOUT A WAVE (FOR-263). The header is where he decides what
@@ -727,7 +731,7 @@ function LiftCard({ item, index, initialLogs, onLog, onSwap, history, onSetCompl
                   className={`text-[10px] font-semibold lowercase px-2 py-1.5 transition-colors ${s.done ? 'bg-brand text-brand-ink' : 'bg-muted text-muted-foreground hover:text-foreground'}`}>
                   {!s.done ? 'Log'
                     : lit ? (isLights(s.lights) ? LIGHTS_LABEL[s.lights] : 'Hit')
-                    : s.rpe != null ? `RPE ${s.rpe}` : 'Hit'}
+                    : s.rpe != null ? (rir ? `${rpeToRir(s.rpe)} RIR` : `RPE ${s.rpe}`) : 'Hit'}
                 </button>
               </div>
               {/* Lights — the classic lifts, once the set is logged. Three blank
@@ -773,8 +777,40 @@ function LiftCard({ item, index, initialLogs, onLog, onSwap, history, onSetCompl
                   </p>
                 </div>
               )}
+              {/* RIR strip for accessories (FOR-408). Stored as RPE = 10 − RIR so
+                  autoreg and progression read the same number they always did. */}
+              {s.done && !lit && rir && (
+                <div className="px-2 pb-2">
+                  <div className="flex gap-1">
+                    {Array.from({ length: RIR_MAX + 1 }, (_, k) => RIR_MAX - k).map(v => {
+                      const cur = s.rpe != null ? Math.min(RIR_MAX, rpeToRir(s.rpe)) : null
+                      return (
+                        <button
+                          key={v}
+                          onClick={() => update(idx, 'rpe', cur === v ? null : rirToRpe(v))}
+                          className={`stat-num flex-1 py-1 text-[11px] border transition-colors ${
+ cur === v
+ ? 'bg-brand text-brand-ink border-brand'
+ : tgtRir === v
+ ? 'border-brand/50 text-brand'
+ : 'border-border/60 text-muted-foreground hover:text-foreground'
+ }`}
+                          title={rirHint(v)}
+                        >
+                          {v === RIR_MAX ? `${v}+` : v}
+                        </button>
+                      )
+                    })}
+                  </div>
+                  <p className="eyebrow-mono mt-1">
+                    {s.rpe != null
+                      ? `${rpeToRir(s.rpe)} RIR — ${rirHint(rpeToRir(s.rpe))}`
+                      : `REPS LEFT IN THE TANK? ${tgtRir != null ? `TARGET ${tgtRir}` : 'TAP TO RATE'}`}
+                  </p>
+                </div>
+              )}
               {/* RPE strip — appears once the set is logged */}
-              {s.done && !lit && (
+              {s.done && !lit && !rir && (
                 <div className="px-2 pb-2">
                   <div className="flex gap-1">
                     {Array.from({ length: 10 }, (_, r) => r + 1).map(r => (
@@ -1787,6 +1823,8 @@ export default function TrainingDayPage() {
       weight_lbs: s.weight === '' ? null : parseFloat(s.weight) || null,
       reps: s.reps === '' ? null : parseInt(s.reps) || null,
       rpe: s.rpe,
+      // An accessory rated in RIR keeps the RIR it was entered as, for history.
+      rir_actual: usesRir(item) && s.rpe != null ? rpeToRir(s.rpe) : null,
       lights: usesLights(item.slot, item.name, item.maxKey) && isLights(s.lights) ? s.lights : null,
       completed: s.done,
       completed_at: s.done ? now : null,
