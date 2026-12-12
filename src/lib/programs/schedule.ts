@@ -43,7 +43,16 @@ export function isStationFree(item: Prescription): boolean {
  * "7 blocks" on a Saturday the program's own budget calls 6. Both call this now.
  */
 export function blockCount(plan: DayPlan): number {
-  return plan.items.filter(i => !isStationFree(i)).length
+  // A superset is one block: its exercises run together and render linked.
+  const seen = new Set<string>()
+  let n = 0
+  for (const i of plan.items) {
+    if (isStationFree(i)) continue
+    const ss = (i as { superset?: string }).superset
+    if (ss) { if (seen.has(ss)) continue; seen.add(ss) }
+    n++
+  }
+  return n
 }
 
 // ── Which days the week runs ─────────────────────────────────────────────────

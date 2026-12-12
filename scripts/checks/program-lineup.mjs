@@ -119,7 +119,7 @@ for (const [slug, p] of Object.entries(PROGRAMS)) {
   assert(reducedDays > 0, `${slug}: the mode reduced at least one gym day`)
 }
 // Power Dad's short days (FOR-358): Friday keeps the clean and the front
-// squat; Saturday keeps the press and the pull, not the warm-up throws, and
+// squat; Saturday (FOR-407) keeps the press and the cable row, and
 // its intent names only what it keeps.
 {
   const fri = PROGRAMS['hybrid-power'].buildDay(1, 5, MAXES, {}, { timeConstrained: true })
@@ -127,10 +127,10 @@ for (const [slug, p] of Object.entries(PROGRAMS)) {
   assert(fri.items.some((i) => i.kind === 'lift' && /clean/i.test(i.name)), 'Power Dad W1 Friday reduced keeps the clean')
   const sat = PROGRAMS['hybrid-power'].buildDay(1, 6, MAXES, {}, { timeConstrained: true })
   const names = sat.items.map((i) => i.name)
-  assert(names.length === 2 && /overhead press/i.test(names[0]) && /deadlift/i.test(names[1]), `Power Dad W1 Saturday reduced keeps the press and the pull — got ${names.join(', ')}`)
+  assert(names.length === 2 && /overhead press/i.test(names[0]) && /cable row/i.test(names[1]), `Power Dad W1 Saturday reduced keeps the press and the cable row — got ${names.join(', ')}`)
   const intent = sat.sessionIntent.toLowerCase()
   assert(sat.items.every((i) => intent.includes(i.name.toLowerCase())), 'Power Dad W1 D6: the intent names what it keeps')
-  assert(!/throws|close-grip|rear delt/.test(intent), `Power Dad W1 D6: the intent no longer names dropped work — "${sat.sessionIntent}"`)
+  assert(!/incline|laterals|rear delt|arms/.test(intent), `Power Dad W1 D6: the intent no longer names dropped work — "${sat.sessionIntent}"`)
 }
 // The general rule, on a plan no program ships today so it cannot be satisfied
 // by accident: a kept lift with NO pairing link whose note names a dropped
