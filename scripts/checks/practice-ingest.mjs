@@ -78,9 +78,36 @@ ok('guard: localhost, IP literals, odd ports, credentials refused', await reject
   await rejects(assertPublicUrl('http://127.0.0.1/a')) && await rejects(assertPublicUrl('https://example.com:8443/a', dns(['8.8.8.8']))) &&
   await rejects(assertPublicUrl('https://u:p@example.com/a', dns(['8.8.8.8']))) && await rejects(assertPublicUrl('http://[::1]/a')))
 
+// IPv4 inside IPv6, in every spelling the URL parser can hand us (Codex P1, #127).
+for (const h of ['[::ffff:127.0.0.1]', '[::ffff:7f00:1]', '[::ffff:a9fe:a9fe]', '[::127.0.0.1]', '[64:ff9b::a9fe:a9fe]', '[2002:a9fe:a9fe::]', '[::ffff:0:a00:1]'])
+  ok(`guard: http://${h}/ is refused`, await rejects(assertPublicUrl(`http://${h}/`)))
+ok('guard: a public IPv4 inside IPv6 still passes', !(await rejects(assertPublicUrl('http://[::ffff:8.8.8.8]/'))))
+
+// DNS rebinding (Codex P1, #127): the connection resolves through publicLookup,
+// so a name that turns private after the check never reaches the private host.
+{
+  const http = (await import('node:http')).default
+  const { publicLookup } = await import(P + 'read/net.ts')
+  const { getOnce } = await import(P + 'read/fetch.ts')
+  let hits = 0
+  const server = http.createServer((_q, r) => { hits++; r.end('secret') })
+  await new Promise(res => server.listen(0, '127.0.0.1', res))
+  const port = server.address().port
+  let calls = 0
+  const rebinding = async () => [{ address: calls++ === 0 ? '93.184.215.14' : '127.0.0.1', family: 4 }]
+  const checked = await assertPublicUrl('http://rebind.example/', rebinding).then(() => true, () => false)
+  const fetched = await getOnce(new URL(`http://rebind.example:${port}/`), '*/*', publicLookup(rebinding)).then(() => true, () => false)
+  ok('rebinding: the check sees a public address, the connection is refused, the private server is never hit', checked && !fetched && hits === 0)
+  const plain = (_h, o, cb) => (o && o.all ? cb(null, [{ address: '127.0.0.1', family: 4 }]) : cb(null, '127.0.0.1', 4))
+  const control = await getOnce(new URL(`http://rebind.example:${port}/`), '*/*', plain).then(r => r.text, () => null)
+  ok('rebinding control: without the guarded lookup the same request would reach it', control === 'secret' && hits === 1)
+  server.close()
+}
+
 // ── The drop-in pipeline against an in-memory database ─────────────────────
 const UID = 'dad-a'
 let seq = 0
+const fail = { nextItem: false }
 function fakeDb(state) {
   const id = (t) => `${t.slice(9, 13)}-${++seq}`
   const join = (table, row, cols) => {
@@ -101,12 +128,20 @@ function fakeDb(state) {
           for (const r of list) {
             if (table === 'practice_sources' && rows.some(o => o.user_id === r.user_id && ((r.canonical_url && o.canonical_url === r.canonical_url) || (r.content_hash && o.content_hash === r.content_hash))))
               return { data: null, error: { code: '23505', message: 'duplicate' } }
+            if (table === 'practice_items' && fail.nextItem) { fail.nextItem = false; return { data: null, error: { code: '57014', message: 'timeout' } } }
+            if (table === 'practice_items' && rows.some(o => o.source_id === r.source_id))
+              return { data: null, error: { code: '23505', message: 'one item per source' } }
             if (table === 'practice_item_links' && rows.some(o => [o.item_id, o.other_item_id].sort().join() === [r.item_id, r.other_item_id].sort().join()))
               return { data: null, error: { code: '23505', message: 'duplicate pair' } }
           }
           rows.push(...list)
           const d = list.map(r => join(table, r, cols))
           return { data: single ? d[0] : d, error: null }
+        }
+        if (op === 'upsert') {
+          const at = rows.findIndex(o => o.source_id === payload.source_id)
+          if (at >= 0) rows[at] = { ...rows[at], ...payload }; else rows.push({ ...payload })
+          return { data: null, error: null }
         }
         const hit = rows.filter(r => filters.every(f => f(r)))
         if (op === 'update') { hit.forEach(r => Object.assign(r, payload)); return { data: null, error: null } }
@@ -116,6 +151,7 @@ function fakeDb(state) {
       const b = {
         select(c = '*') { cols = c; return b },
         insert(p) { op = 'insert'; payload = p; return b },
+        upsert(p) { op = 'upsert'; payload = p; return b },
         update(p) { op = 'update'; payload = p; return b },
         eq(k, v) { filters.push(r => r[k] === v); return b },
         is(k, v) { filters.push(r => (r[k] ?? null) === v); return b },
@@ -237,5 +273,23 @@ const deps = (state, m, read, extra = {}) => ({ db: fakeDb(state), admin: fakeDb
 ok('reply: partial read says so first', replyLines('partial', 'I read only part of the transcript.', distill(), {})[0] === 'I read only part of the transcript.')
 ok('reply: title-only never shows a model reply', replyLines('title_only', 'Only the title.', distill(), {}).every(l => !l.startsWith('Writing shows')))
 
+{ // A drop that failed before its item was saved is finished on the retry (Codex P2, #127).
+  const s = newState(), m = scripted({ distill: distill() })
+  const url = 'https://youtu.be/retry1'
+  const rd = reader({ 'https://youtube.com/watch?v=retry1': fullRead('Retry me') })
+  fail.nextItem = true
+  const first = await dropIn({ url }, deps(s, m, rd)).then(() => 'ok', e => e.code)
+  ok('retry: the first drop fails on the item write', first === 'db' && s.practice_sources.length === 1 && s.practice_items.length === 0)
+  const second = await dropIn({ url }, deps(s, m, rd))
+  ok('retry: the second drop finishes it on the same source, not "already in your library"', second.status === 'added' && !!second.itemId && s.practice_sources.length === 1 && s.practice_items.length === 1)
+  ok('retry: the stored text is replaced, not doubled', s.practice_source_text.length === 1)
+  const third = await dropIn({ url }, deps(s, m, rd))
+  ok('retry: after that it is a duplicate', third.status === 'duplicate' && third.itemId === second.itemId)
+}
+{ // Reddit links with a query still read the thread's JSON (Codex P2, #127).
+  const { redditJsonUrl } = await import(P + 'read/fetch.ts')
+  ok('reddit: a query on the link goes after .json', redditJsonUrl('https://reddit.com/r/daddit/comments/abc/title?sort=top') === 'https://reddit.com/r/daddit/comments/abc/title.json?sort=top&raw_json=1')
+  ok('reddit: a plain link gets .json?raw_json=1', redditJsonUrl('https://reddit.com/r/daddit/comments/abc/title') === 'https://reddit.com/r/daddit/comments/abc/title.json?raw_json=1')
+}
 if (fails) { console.error(`practice-ingest: ${fails} of ${checks} checks FAILED`); process.exit(1) }
 console.log(`practice-ingest: ${checks} checks passed — parsers, the fetch guard, and the drop-in pipeline (dedupe, unread, fallback, truncation, merge, contradictions)`)

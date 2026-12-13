@@ -85,17 +85,15 @@ ${candidates.map(c => `[${c.id}] ${c.title}\n${c.ideas.map(i => `- ${i}`).join('
 
 // ── Plan wording (step 6) ───────────────────────────────────────────────────
 
-export const PLAN_SYSTEM = `You word a dad's morning plan.
+export const PLAN_SYSTEM = `You word one line of a dad's morning plan: the item from his inbox to try today.
 ${RULES}
-Write the given lines as plain sentences, in the order given, one line each. Keep every habit exactly as given: same activity, same time, same length. Do not add habits, items, advice, a greeting, a heading or a sign-off. The inbox line starts "To try from the inbox,". At most 5 lines in total.`
+Write one plain sentence that starts "To try from the inbox,". Keep the practice exactly as given: same activity, same time, same length. Do not add habits, advice, a greeting or a sign-off. The rest of the plan is written by code; you never see or change it.`
 
-export const PlanSchema = z.object({ lines: z.array(z.string().min(3).max(300)).min(1).max(5) })
+/** The model words only the inbox line; code owns every other line (plan.finalPlan). */
+export const PlanSchema = z.object({ line: z.string().min(3).max(300) })
 
-export function planPrompt(stackLines: string[], inbox: { what: string; when: string | null; how_long: string | null } | null, reviewLine: string | null): string {
-  return `Habit lines (keep their order):
-${stackLines.map((l, i) => `${i + 1}. ${l}`).join('\n') || '(none)'}
-${inbox ? `Inbox pick: ${inbox.what}${inbox.when ? `, ${inbox.when}` : ''}${inbox.how_long ? `, ${inbox.how_long}` : ''}` : 'No inbox pick.'}
-${reviewLine ? `Last line, word for word: ${reviewLine}` : ''}`
+export function planPrompt(inbox: { what: string; when: string | null; how_long: string | null }): string {
+  return `Inbox pick: ${inbox.what}${inbox.when ? `, ${inbox.when}` : ''}${inbox.how_long ? `, ${inbox.how_long}` : ''}`
 }
 
 // ── Review wording (step 6) ─────────────────────────────────────────────────

@@ -6,30 +6,35 @@ import {
   articleResult, extractArticle, parseCaptions, parseReddit, parseWatchPage, parseX,
   pickTrack, unreadable, youtubeResult, type ReadResult,
 } from './parse'
-import { assertPublicUrl } from './net'
+import http from 'node:http'
+import https from 'node:https'
+import zlib from 'node:zlib'
+import { assertPublicUrl, publicLookup } from './net'
 
 const UA = 'Mozilla/5.0 (compatible; DadStrengthReader/1.0; +https://www.dadstrength.tech)'
 const MAX_BYTES = 3_000_000
 const MAX_REDIRECTS = 5
 
-async function get(url: string, accept = 'text/html,application/json;q=0.9,*/*;q=0.8'): Promise<{ ok: boolean; status: number; text: string; type: string }> {
-  const fail = { ok: false, status: 0, text: '', type: '' }
+type Got = { ok: boolean; status: number; text: string; type: string }
+
+/**
+ * GET with the outbound guard. Every hop is checked (assertPublicUrl), and the
+ * connection itself resolves through publicLookup, so the address that was
+ * checked is the address dialled (no DNS rebinding between check and fetch).
+ */
+async function get(url: string, accept = 'text/html,application/json;q=0.9,*/*;q=0.8'): Promise<Got> {
+  const fail: Got = { ok: false, status: 0, text: '', type: '' }
   try {
     let next = url
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
       const target = await assertPublicUrl(next)
-      const r = await fetch(target, {
-        headers: { 'user-agent': UA, accept, 'accept-language': 'en-US,en;q=0.9' },
-        redirect: 'manual',
-        signal: AbortSignal.timeout(12_000),
-      })
+      const r = await getOnce(target, accept)
       if (r.status >= 300 && r.status < 400) {
-        const loc = r.headers.get('location')
-        if (!loc) return fail
-        next = new URL(loc, target).toString()
+        if (!r.location) return fail
+        next = new URL(r.location, target).toString()
         continue
       }
-      return { ok: r.ok, status: r.status, text: await readCapped(r), type: r.headers.get('content-type') ?? '' }
+      return { ok: r.status >= 200 && r.status < 300, status: r.status, text: r.text, type: r.type }
     }
     return fail
   } catch {
@@ -37,28 +42,42 @@ async function get(url: string, accept = 'text/html,application/json;q=0.9,*/*;q
   }
 }
 
-/** Reads at most MAX_BYTES of the body, then stops downloading. */
-async function readCapped(r: Response): Promise<string> {
-  if (!r.body) return ''
-  const reader = r.body.getReader()
-  const chunks: Uint8Array[] = []
-  let n = 0
-  while (n < MAX_BYTES) {
-    const { done, value } = await reader.read()
-    if (done) break
-    chunks.push(value)
-    n += value.byteLength
-  }
-  await reader.cancel().catch(() => {})
-  const all = new Uint8Array(Math.min(n, MAX_BYTES))
-  let off = 0
-  for (const c of chunks) {
-    const take = Math.min(c.byteLength, all.byteLength - off)
-    all.set(c.subarray(0, take), off)
-    off += take
-    if (off >= all.byteLength) break
-  }
-  return new TextDecoder().decode(all)
+const lookupPublic = publicLookup()
+
+/** One request, no redirects followed, body read to at most MAX_BYTES. Exported for the checks. */
+export function getOnce(target: URL, accept: string, lookupFn: ReturnType<typeof publicLookup> = lookupPublic): Promise<{ status: number; location: string | null; text: string; type: string }> {
+  return new Promise((resolve, reject) => {
+    const mod = target.protocol === 'https:' ? https : http
+    const req = mod.get(target, {
+      headers: { 'user-agent': UA, accept, 'accept-language': 'en-US,en;q=0.9', 'accept-encoding': 'gzip, deflate, br' },
+      lookup: lookupFn as never,
+      timeout: 12_000,
+    }, res => {
+      const status = res.statusCode ?? 0
+      const location = typeof res.headers.location === 'string' ? res.headers.location : null
+      const type = String(res.headers['content-type'] ?? '')
+      if (status >= 300 && status < 400) { res.resume(); return resolve({ status, location, text: '', type }) }
+      const enc = String(res.headers['content-encoding'] ?? '').toLowerCase()
+      const body = enc === 'gzip' ? res.pipe(zlib.createGunzip()) : enc === 'deflate' ? res.pipe(zlib.createInflate())
+        : enc === 'br' ? res.pipe(zlib.createBrotliDecompress()) : res
+      const chunks: Buffer[] = []
+      let n = 0, done = false
+      const finish = () => {
+        if (done) return
+        done = true
+        res.destroy()
+        resolve({ status, location, text: Buffer.concat(chunks).subarray(0, MAX_BYTES).toString('utf8'), type })
+      }
+      body.on('data', (c: Buffer) => { chunks.push(c); n += c.length; if (n >= MAX_BYTES) finish() })
+      body.on('end', finish)
+      body.on('error', err => { if (!done) { done = true; reject(err) } })
+    })
+    req.on('timeout', () => req.destroy(new Error('timeout')))
+    // A server that drips bytes slowly still ends at 20 seconds in total.
+    const cap = setTimeout(() => req.destroy(new Error('timeout')), 20_000)
+    req.on('close', () => clearTimeout(cap))
+    req.on('error', reject)
+  })
 }
 
 async function readYouTube(canonical: string): Promise<ReadResult> {
@@ -81,7 +100,8 @@ async function readYouTube(canonical: string): Promise<ReadResult> {
 }
 
 async function readReddit(canonical: string): Promise<ReadResult> {
-  const r = await get(`${canonical}.json?raw_json=1`, 'application/json')
+  // The thread's JSON lives at <path>.json; any query on the link goes after it, not into the path.
+  const r = await get(redditJsonUrl(canonical), 'application/json')
   if (!r.ok) return unreadable('I couldn\'t open this Reddit post. Paste the text instead.')
   try { return parseReddit(JSON.parse(r.text)) } catch { return unreadable('I couldn\'t read this Reddit post.') }
 }
@@ -117,6 +137,15 @@ async function readArticle(canonical: string): Promise<ReadResult> {
 }
 
 /** Read a URL source. PDFs, images and pasted text arrive as uploads, not here. */
+/** The JSON URL for a Reddit thread link. Exported for the checks. */
+export function redditJsonUrl(canonical: string): string {
+  const ju = new URL(canonical)
+  ju.pathname = `${ju.pathname.replace(/\/+$/, '')}.json`
+  ju.searchParams.set('raw_json', '1')
+  ju.hash = ''
+  return ju.toString()
+}
+
 export async function readUrl(canonical: string, type: SourceType): Promise<ReadResult> {
   switch (type) {
     case 'youtube': return readYouTube(canonical)
