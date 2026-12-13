@@ -30,6 +30,8 @@ const SUITES = [
   // a revert of the RPCs cannot take the check with it (FOR-378).
   ['program preference writes (FOR-378)', 'preferences-writes.mjs'],
   ['accessory RIR (FOR-408)', 'accessory-rir.mjs'],
+  // Daily Practice rules against Whetstone's spec cases (FOR-415..421).
+  ['daily practice rules (FOR-415..421)', 'daily-practice.mjs'],
   ['autoreg behaviour', 'autoreg-behaviour.mjs'],
   ['autoreg ratchet', 'autoreg-ratchet.mjs'],
   ['autoreg carry', 'autoreg-carry.mjs'],
