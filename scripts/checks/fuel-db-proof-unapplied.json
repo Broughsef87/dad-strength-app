@@ -180,6 +180,10 @@
     {
       "file": "20261213_daily_practice.sql",
       "reason": "not a Fuel migration — it names no fuel_ table; its own proof is scripts/proofs/daily-practice-db.sql"
+    },
+    {
+      "file": "20261214_practice_model_calls.sql",
+      "reason": "not a Fuel migration — it names no fuel_ table; its own proof is scripts/proofs/daily-practice-db.sql"
     }
   ]
 }

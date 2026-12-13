@@ -32,6 +32,7 @@ const SUITES = [
   ['accessory RIR (FOR-408)', 'accessory-rir.mjs'],
   // Daily Practice rules against Whetstone's spec cases (FOR-415..421).
   ['daily practice rules (FOR-415..421)', 'daily-practice.mjs'],
+  ['daily practice drop-in (FOR-417, FOR-424)', 'practice-ingest.mjs'],
   ['autoreg behaviour', 'autoreg-behaviour.mjs'],
   ['autoreg ratchet', 'autoreg-ratchet.mjs'],
   ['autoreg carry', 'autoreg-carry.mjs'],

@@ -1,0 +1,252 @@
+// Drop-in pipeline (FOR-417; spec 2-4). Code runs every step and applies every
+// change. The model is called twice at most (distill, merge judge) and only
+// proposes: its output is schema-checked, validated, and anything it names
+// that is not in the dad's library is ignored.
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { canonicalUrl, contentHash, sourceTypeOf } from './canonical'
+import { config, type PracticeConfig } from './config'
+import { decide, pairKey, shortlist, type MergeJudgment } from './merge'
+import { pastedResult, truncate, type ReadResult } from './read/parse'
+import { canTransition } from './status'
+import { isRead, type PracticeItem, type ReadState, type SourceType, type Topic } from './types'
+import { ideasProblems, textProblems } from './validate'
+import {
+  DISTILL_SYSTEM, DistillSchema, MERGE_SYSTEM, MergeSchema, distillPrompt, mergePrompt, type Distilled,
+} from './prompts'
+import type { Step } from './model'
+
+// Notes about the item itself. Relations between items (merge, overlap,
+// contradiction) live on practice_item_links only: one home per fact.
+export type Flag =
+  | { kind: 'weak_evidence'; note: string }
+  | { kind: 'hype'; note: string }
+  | { kind: 'distill_failed' }
+  | { kind: 'truncated' }
+
+export type DropIn = { url: string } | { text: string }
+
+export interface DropInResult {
+  status: 'added' | 'duplicate'
+  itemId: string
+  /** Lines for the dad, in order: what was read, then the reply. */
+  lines: string[]
+  merged?: { into: string; reason: string }
+  /** The model distilled it. A failed distill is not charged to the dad's quota. */
+  distilled: boolean
+}
+
+/** What the pipeline needs from the outside world, injectable for checks. */
+export interface Deps {
+  db: SupabaseClient // the dad's own client: RLS scopes every read and write
+  admin: SupabaseClient // service role: only for the stored source text
+  userId: string
+  read: (canonical: string, type: SourceType) => Promise<ReadResult>
+  model: <T>(o: { userId: string; step: Step; schema: import('zod').ZodType<T>; system: string; prompt: string; check?: (out: T) => string[] }) => Promise<T | null>
+  cfg?: Partial<PracticeConfig>
+}
+
+export class DropInError extends Error {
+  constructor(public code: 'not_a_url' | 'empty' | 'db', message: string) { super(message) }
+}
+
+interface ItemRow {
+  id: string; source_id: string; title: string | null; creator: string | null; topic: Topic | null
+  secondary_topics: Topic[]; core_ideas: string[]; practice_what: string | null; status: PracticeItem['status']
+  merged_into: string | null; date_added: string; practice_sources: { read_state: ReadState } | null
+}
+
+const toItem = (r: ItemRow): PracticeItem => ({
+  id: r.id, sourceId: r.source_id, creator: r.creator, topic: r.topic, secondaryTopics: r.secondary_topics ?? [],
+  coreIdeas: r.core_ideas ?? [], practiceWhat: r.practice_what, status: r.status, mergedInto: r.merged_into,
+  readState: r.practice_sources?.read_state ?? 'unreadable', dateAdded: r.date_added,
+})
+
+const ITEM_COLS = 'id, source_id, title, creator, topic, secondary_topics, core_ideas, practice_what, status, merged_into, date_added, practice_sources(read_state)'
+
+/** Code checks on a distill (spec 8.12). An empty list means it may be shown. */
+export function distillProblems(d: Distilled, cfg: PracticeConfig): string[] {
+  const out = ideasProblems(d.core_ideas, cfg.maxIdeas, true)
+  out.push(...textProblems(d.reply))
+  if (d.practice) out.push(...textProblems(`${d.practice.what} ${d.practice.when} ${d.practice.how_long}`))
+  if (d.secondary_topics.includes(d.topic)) out.push('secondary topic repeats the primary')
+  return out
+}
+
+export async function dropIn(input: DropIn, deps: Deps): Promise<DropInResult> {
+  const cfg = config(deps.cfg)
+  const { db, userId } = deps
+
+  // 1. Identify the source and dedupe (spec 1.3).
+  let canonical: string | null = null
+  let hash: string | null = null
+  let type: SourceType
+  if ('url' in input) {
+    canonical = canonicalUrl(input.url)
+    if (!canonical) throw new DropInError('not_a_url', 'That doesn\'t look like a link.')
+    type = sourceTypeOf(canonical)
+  } else {
+    const text = input.text.trim()
+    if (!text) throw new DropInError('empty', 'Nothing to add.')
+    hash = await contentHash(text)
+    type = 'text'
+  }
+
+  const existing = await findSource(db, canonical, hash)
+  if (existing) return duplicate(db, existing)
+
+  const ins = await db.from('practice_sources')
+    .insert({ user_id: userId, canonical_url: canonical, content_hash: hash, source_type: type })
+    .select('id').single()
+  if (ins.error) {
+    // Two drops of the same link at once: the unique index refuses the second.
+    if (ins.error.code === '23505') {
+      const again = await findSource(db, canonical, hash)
+      if (again) return duplicate(db, again)
+    }
+    throw new DropInError('db', 'Couldn\'t save that. Try again.')
+  }
+  const sourceId: string = ins.data.id
+
+  // 2. Read it. A failure is a read state, never a guess (spec 2.2).
+  const read = 'url' in input ? await deps.read(canonical!, type) : pastedResult(input.text)
+  const cut = truncate(read.text)
+  const readState: ReadState = cut.cut && read.readState === 'full' ? 'partial' : read.readState
+  const note = cut.cut && read.readState === 'full' ? 'It was long, so I read the first part.' : read.note
+  await db.from('practice_sources').update({
+    read_state: readState, title: read.title, creator: read.creator, published_at: read.publishedAt,
+  }).eq('id', sourceId)
+
+  if (isRead(readState)) {
+    await deps.admin.from('practice_source_text').insert({
+      source_id: sourceId, user_id: userId, body: cut.text, comments: read.comments ?? [], read_note: note, truncated: cut.cut,
+    })
+  }
+
+  // 3. Distill (model), checked by code. Unread sources skip the model entirely.
+  const library = await loadLibrary(db)
+  const libIds = new Set(library.map(i => i.id))
+  const flags: Flag[] = []
+  if (cut.cut) flags.push({ kind: 'truncated' })
+
+  let d: Distilled | null = null
+  if (isRead(readState)) {
+    const stack = await loadStackTitles(db)
+    d = await deps.model({
+      userId, step: 'distill', schema: DistillSchema, system: DISTILL_SYSTEM,
+      prompt: distillPrompt({
+        title: read.title, creator: read.creator, type, readNote: note, text: cut.text, comments: read.comments,
+        library: library.filter(i => i.status !== 'merged' && i.coreIdeas.length).slice(0, 60)
+          .map(i => ({ id: i.id, title: titleOf(i), idea: i.coreIdeas[0] })),
+        stack,
+      }),
+      check: out => distillProblems(out, cfg),
+    })
+    if (!d) flags.push({ kind: 'distill_failed' })
+  }
+
+  if (d?.weak_evidence) flags.push({ kind: 'weak_evidence', note: d.weak_evidence })
+  if (d?.hype_note) flags.push({ kind: 'hype', note: d.hype_note })
+
+  const itemIns = await db.from('practice_items').insert({
+    user_id: userId, source_id: sourceId, title: read.title, creator: read.creator,
+    topic: d?.topic ?? null, secondary_topics: d?.secondary_topics ?? [], core_ideas: d?.core_ideas ?? [],
+    practice_what: d?.practice?.what ?? null, practice_when: d?.practice?.when ?? null, practice_how_long: d?.practice?.how_long ?? null,
+    flags,
+  }).select(ITEM_COLS).single()
+  if (itemIns.error) throw new DropInError('db', 'Couldn\'t save that. Try again.')
+  const item = toItem(itemIns.data as unknown as ItemRow)
+
+  // 4. Merge (spec 4). Code shortlists, the model judges, code decides and applies.
+  type Link = { other: string; kind: 'merged_into' | 'overlaps' | 'contradicts'; reason: string; confidence?: string }
+  const links: Link[] = []
+  if (d?.repeats_item_id && libIds.has(d.repeats_item_id)) links.push({ other: d.repeats_item_id, kind: 'overlaps', reason: 'Repeats this item; nothing new to try.' })
+  let merged: DropInResult['merged']
+  let ask = false
+  const candidates = shortlist(item, library, cfg)
+  if (candidates.length) {
+    const byId = new Map(candidates.map(c => [c.id, c]))
+    const out = await deps.model({
+      userId, step: 'merge_judge', schema: MergeSchema, system: MERGE_SYSTEM,
+      prompt: mergePrompt({ title: titleOf(item), ideas: item.coreIdeas },
+        candidates.map(c => ({ id: c.id, title: titleOf(c), ideas: c.coreIdeas, practice: c.practiceWhat }))),
+      check: o => o.judgments.flatMap(j => textProblems(j.reason)),
+    })
+    // Only judgments about a shortlisted candidate count; anything else is ignored.
+    const judgments: MergeJudgment[] = (out?.judgments ?? [])
+      .filter(j => byId.has(j.candidate_id))
+      .map(j => ({ candidateId: j.candidate_id, verdict: j.verdict, confidence: j.confidence, reason: j.reason }))
+    const outcome = decide(item, judgments, await answeredPairs(db))
+    const conf = (id: string) => judgments.find(j => j.candidateId === id)?.confidence
+    for (const c of outcome.contradictions) links.push({ other: c.otherId, kind: 'contradicts', reason: c.reason, confidence: conf(c.otherId) })
+
+    const dec = outcome.decision
+    if (dec.action === 'merge' && canTransition('inbox', 'merged', 'system', readState).ok) {
+      const { error } = await db.from('practice_items').update({ status: 'merged', merged_into: dec.into }).eq('id', item.id)
+      if (!error) {
+        merged = { into: dec.into, reason: dec.reason }
+        links.push({ other: dec.into, kind: 'merged_into', reason: dec.reason, confidence: 'high' })
+      }
+    } else if (dec.action === 'ask') {
+      ask = true
+      links.push({ other: dec.into, kind: 'overlaps', reason: dec.reason, confidence: conf(dec.into) })
+    }
+  }
+  // One link per pair (unique index); the strongest relation wins: merge, contradiction, overlap.
+  const order = { merged_into: 0, contradicts: 1, overlaps: 2 } as const
+  const seen = new Set<string>()
+  const rows = links.sort((a, b) => order[a.kind] - order[b.kind]).filter(l => !seen.has(l.other) && seen.add(l.other))
+    .map(l => ({ user_id: userId, item_id: item.id, other_item_id: l.other, kind: l.kind, reason: l.reason, confidence: l.confidence ?? null }))
+  if (rows.length) await db.from('practice_item_links').insert(rows)
+
+  return { status: 'added', itemId: item.id, lines: replyLines(readState, note, d, { merged, ask, contradicts: rows.some(r => r.kind === 'contradicts') }), merged, distilled: !!d }
+}
+
+/** What the dad reads after a drop-in. Code-built where the model failed or was not called. */
+export function replyLines(rs: ReadState, note: string, d: Distilled | null, rel: { merged?: DropInResult['merged']; ask?: boolean; contradicts?: boolean } = {}): string[] {
+  const lines: string[] = []
+  if (rs !== 'full') lines.push(note)
+  if (!isRead(rs)) {
+    lines.push('Saved to your library. I won\'t summarize what I couldn\'t read.')
+    return lines
+  }
+  if (!d) {
+    lines.push('Saved to your library. I couldn\'t summarize it right now.')
+    return lines
+  }
+  lines.push(d.reply)
+  if (rel.merged) lines.push('This is close to something already in your library, so I filed it there.')
+  else if (rel.ask) lines.push('It looks similar to something in your library. Check it to merge or keep it separate.')
+  if (rel.contradicts) lines.push('It disagrees with something in your library. It\'s flagged for your Sunday review.')
+  return lines
+}
+
+const titleOf = (i: PracticeItem & { title?: string | null }): string => (i as { title?: string | null }).title ?? i.coreIdeas[0] ?? 'Untitled'
+
+async function findSource(db: SupabaseClient, canonical: string | null, hash: string | null): Promise<string | null> {
+  const q = db.from('practice_sources').select('id').limit(1)
+  const { data } = canonical ? await q.eq('canonical_url', canonical) : await q.eq('content_hash', hash!)
+  return data?.[0]?.id ?? null
+}
+
+async function duplicate(db: SupabaseClient, sourceId: string): Promise<DropInResult> {
+  const { data } = await db.from('practice_items').select('id').eq('source_id', sourceId).limit(1)
+  return { status: 'duplicate', itemId: data?.[0]?.id ?? '', lines: ['That one is already in your library.'], distilled: false }
+}
+
+async function loadLibrary(db: SupabaseClient): Promise<(PracticeItem & { title: string | null })[]> {
+  const { data } = await db.from('practice_items').select(ITEM_COLS).order('created_at', { ascending: false }).limit(300)
+  return ((data ?? []) as unknown as ItemRow[]).map(r => ({ ...toItem(r), title: r.title }))
+}
+
+async function loadStackTitles(db: SupabaseClient): Promise<string[]> {
+  const { data } = await db.from('practice_stack').select('practice_practices(title)').is('removed_at', null)
+  return ((data ?? []) as unknown as { practice_practices: { title: string } | null }[])
+    .map(r => r.practice_practices?.title).filter((t): t is string => !!t)
+}
+
+/** Contradictions the dad already answered (spec 4.4): never flagged again. */
+async function answeredPairs(db: SupabaseClient): Promise<Set<string>> {
+  const { data } = await db.from('practice_item_links').select('item_id, other_item_id')
+    .eq('kind', 'contradicts').not('dad_resolution', 'is', null)
+  return new Set((data ?? []).map((r: { item_id: string; other_item_id: string }) => pairKey(r.item_id, r.other_item_id)))
+}
