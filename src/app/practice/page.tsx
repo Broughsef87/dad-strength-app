@@ -20,7 +20,7 @@ interface Item {
 interface Link { item_id: string; other_item_id: string; kind: 'merged_into' | 'overlaps' | 'contradicts'; reason: string | null; dad_resolution: string | null }
 interface Habit { id: string; practice_id: string; slot: Slot; practice_practices: { title: string; what: string; when: string | null; how_long: string | null; status: string } | null }
 interface Plan { local_date: string; lines: string[] }
-interface Review { week_start: string; added: unknown; question: string | null; answer: string | null }
+interface Review { id: string; week_start: string; added: unknown; question: string | null; answer: string | null }
 
 // practice_reviews.added is jsonb: the review line as a string, or a list of lines.
 const addedText = (a: unknown): string | null =>
@@ -56,6 +56,7 @@ export default function PracticePage() {
   const [notice, setNotice] = useState<{ id: string; text: string; danger?: boolean } | null>(null)
   const [swap, setSwap] = useState<{ itemId: string; slot: Slot; out: { practiceId: string; title: string } } | null>(null)
   const [slotFor, setSlotFor] = useState<Record<string, Slot>>({})
+  const [answer, setAnswer] = useState('')
 
   const load = useCallback(async () => {
     setReadFailed(false)
@@ -70,7 +71,7 @@ export default function PracticePage() {
         supabase.from('practice_item_links').select('item_id, other_item_id, kind, reason, dad_resolution'),
         supabase.from('practice_stack').select('id, practice_id, slot, practice_practices(title, what, when, how_long, status)').is('removed_at', null).order('position'),
         supabase.from('practice_plans').select('local_date, lines').eq('local_date', localDate(new Date(), tz)).maybeSingle(),
-        supabase.from('practice_reviews').select('week_start, added, question, answer').order('week_start', { ascending: false }).limit(1).maybeSingle(),
+        supabase.from('practice_reviews').select('id, week_start, added, question, answer').order('week_start', { ascending: false }).limit(1).maybeSingle(),
       ])
       if (it.error || st.error) { setReadFailed(true); return }
       setItems((it.data ?? []) as unknown as Item[])
@@ -151,11 +152,19 @@ export default function PracticePage() {
                     {stack.length ? 'Your plan arrives at 6:30 tomorrow morning.' : 'Add a habit to your stack and your plan starts the next morning.'}
                   </p>
                 )}
-                {review?.question && !review.answer && (
+                {review?.question && (
                   <div className="row-recessed p-3 mt-4">
                     <p className="eyebrow-mono-sm eyebrow-mono">sunday review</p>
                     {addedText(review.added) && <p className="text-sm mt-1">{addedText(review.added)}</p>}
                     <p className="text-sm mt-1">{review.question}</p>
+                    {review.answer ? <p className="text-[12px] text-muted-foreground mt-1">You answered: {review.answer}</p> : <>
+                    <label htmlFor="review-answer" className="sr-only">your answer</label>
+                    <textarea id="review-answer" value={answer} onChange={e => setAnswer(e.target.value)} rows={2} maxLength={1000}
+                      className="w-full mt-2 row-recessed p-3 text-sm resize-y focus:outline-none" />
+                    <button type="button" className="pill-quiet text-xs px-3 py-1.5 mt-2 disabled:text-muted-foreground" disabled={busy !== null || !answer.trim()}
+                      onClick={async () => { await act('review', { action: 'answer', reviewId: review.id, answer }); setAnswer('') }}>answer</button>
+                    </>}
+                    {notice?.id === 'review' && <p className={`text-xs mt-2 ${notice.danger ? 'text-status-danger-ink' : 'text-muted-foreground'}`}>{notice.text}</p>}
                   </div>
                 )}
               </section>

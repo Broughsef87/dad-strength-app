@@ -3,13 +3,14 @@
 // way the real trigger does. Runs the code; no network, no model.
 // Its own file, so reverting the feature does not take the check with it.
 const P = '../../src/lib/practice/'
-const { setItemStatus, tryItem, removeHabit, minutesOf } = await import(P + 'actions.ts')
+const { setItemStatus, tryItem, removeHabit, minutesOf, answerReview } = await import(P + 'actions.ts')
 
 let checks = 0, fails = 0
 const ok = (label, cond) => { checks++; if (!cond) { fails++; console.log(`FAIL  ${label}`) } }
 const UID = 'u1'
 let seq = 0
 
+const faults = { stackInsert: null, updateTable: null }
 function fakeDb(state, { capTrigger = true } = {}) {
   const join = (table, row, cols) => {
     const out = { ...row }
@@ -26,14 +27,21 @@ function fakeDb(state, { capTrigger = true } = {}) {
         const rows = state[table]
         if (op === 'insert') {
           const list = (Array.isArray(payload) ? payload : [payload]).map(r => ({ id: `${table.slice(9, 13)}-${++seq}`, added_at: new Date(seq * 1000).toISOString(), removed_at: null, ...r }))
+          if (table === 'practice_stack' && faults.stackInsert) { const code = faults.stackInsert; faults.stackInsert = null; return { data: null, error: { code, message: 'injected' } } }
           if (capTrigger && table === 'practice_stack' && rows.filter(o => o.user_id === UID && !o.removed_at).length + list.length > 5)
             return { data: null, error: { code: '23514', message: 'stack cap' } }
+          if (table === 'practice_practices' && list.some(r => r.primary_item_id && rows.some(o => o.primary_item_id === r.primary_item_id)))
+            return { data: null, error: { code: '23505', message: 'one practice per item' } }
           rows.push(...list)
           const d = list.map(r => join(table, r, cols))
           return { data: single ? d[0] : d, error: null }
         }
         const hit = rows.filter(r => filters.every(f => f(r)))
-        if (op === 'update') { hit.forEach(r => Object.assign(r, payload)); return { data: null, error: null } }
+        if (op === 'update') {
+          if (faults.updateTable === table) { faults.updateTable = null; return { data: null, error: { code: '57014', message: 'injected' } } }
+          hit.forEach(r => Object.assign(r, payload))
+          return { data: cols === '*' ? null : hit.map(r => ({ id: r.id })), error: null }
+        }
         const d = hit.slice(0, lim).map(r => join(table, r, cols))
         if (maybe) return { data: d[0] ?? null, error: null }
         return { data: single ? d[0] ?? null : d, error: single && !d[0] ? { message: 'none' } : null }
@@ -44,6 +52,11 @@ function fakeDb(state, { capTrigger = true } = {}) {
         update(p) { op = 'update'; payload = p; return b },
         eq(k, v) { filters.push(r => r[k] === v); return b },
         is(k, v) { filters.push(r => (r[k] ?? null) === v); return b },
+        or(expr) { // only the and(a.eq.x,b.eq.y),and(...) shape the actions use
+          const alts = [...expr.matchAll(/and\(([^)]*)\)/g)].map(m => m[1].split(',').map(c => { const [k, , v] = c.split('.'); return [k, v] }))
+          filters.push(r => alts.some(conds => conds.every(([k, v]) => String(r[k]) === v)))
+          return b
+        },
         limit(n) { lim = n; return b },
         single() { single = true; return b },
         maybeSingle() { maybe = true; return b },
@@ -175,6 +188,50 @@ ok('minutes: "5 min" is 5, unclear or empty is 0', minutesOf('5 min') === 5 && m
   ok('undo merge: back to the inbox with no target', undo.ok && item(s, 'i3').status === 'inbox' && item(s, 'i3').merged_into === null)
   const unreadMerge = await setItemStatus(db, UID, 'iu', 'merged', 'i4')
   ok('merge: an unread item is never merged', !unreadMerge.ok && item(s, 'iu').status === 'inbox')
+}
+
+// ── Codex P2s on #128 ──────────────────────────────────────────────────────
+{ // Two "try it" taps at once: one practice, one habit.
+  const s = library(2), db = fakeDb(s)
+  const [a, b] = await Promise.all([tryItem(db, UID, 'i1', 'morning'), tryItem(db, UID, 'i1', 'morning')])
+  ok('double tap: one practice and one live habit, whatever the order', s.practice_practices.filter(p => p.primary_item_id === 'i1').length === 1 && live(s).length === 1 && (a.ok || b.ok))
+}
+{ // A failed write is reported, not ignored.
+  const s = library(2), db = fakeDb(s)
+  faults.updateTable = 'practice_items'
+  const r = await setItemStatus(db, UID, 'i1', 'dropped')
+  ok('a failed status write says so and leaves the item as it was', !r.ok && r.code === 'db' && item(s, 'i1').status === 'inbox')
+  const nobody = await setItemStatus(fakeDb({ ...s, practice_items: s.practice_items.map(i => ({ ...i })) }), UID, 'i1', 'dropped')
+  ok('a write that changes a row reports ok', nobody.ok)
+}
+{ // A swap whose new habit cannot go in puts the old one back.
+  const s = library(6), db = fakeDb(s)
+  for (const id of ['i1', 'i2', 'i3', 'i4', 'i5']) await tryItem(db, UID, id, 'morning')
+  await setItemStatus(db, UID, 'i2', 'kept')
+  const outId = practiceOf(s, 'i2').id
+  faults.stackInsert = '57014'
+  const r = await tryItem(db, UID, 'i6', 'evening', outId)
+  ok('swap failure: nothing added, and the habit swapped out is back in the stack', !r.ok && live(s).length === 5 && live(s).some(x => x.practice_id === outId))
+  ok('swap failure: the old habit keeps its status (kept), the new item stays in the inbox', item(s, 'i2').status === 'kept' && practiceOf(s, 'i2').status === 'kept' && item(s, 'i6').status === 'inbox')
+  const again = await tryItem(db, UID, 'i6', 'evening', outId)
+  ok('swap: tried again, it goes through', again.ok && live(s).length === 5 && !live(s).some(x => x.practice_id === outId) && item(s, 'i2').status === 'inbox')
+}
+{ // Undoing a merge: back in the inbox, and the pair is not offered again.
+  const s = library(3), db = fakeDb(s)
+  s.practice_item_links.push({ item_id: 'i2', other_item_id: 'i1', kind: 'overlaps', reason: 'same idea' }) // filed the other way round
+  const m = await setItemStatus(db, UID, 'i1', 'merged', 'i2')
+  ok('merge: a link filed the other way round still records the merge', m.ok && s.practice_item_links[0].kind === 'merged_into')
+  const u = await setItemStatus(db, UID, 'i1', 'inbox')
+  ok('undo merge: item in the inbox with no target', u.ok && item(s, 'i1').status === 'inbox' && item(s, 'i1').merged_into === null)
+  ok('undo merge: the link is a resolved overlap, so the pair is not offered again', s.practice_item_links[0].kind === 'overlaps' && s.practice_item_links[0].dad_resolution === 'keep_both')
+}
+{ // The Sunday question can be answered.
+  const s = library(1), db = fakeDb(s)
+  s.practice_reviews = [{ id: 'rv1', user_id: UID, question: 'Keep the no-scroll hour?', answer: null }]
+  ok('answer: blank is refused', !(await answerReview(db, 'rv1', '   ')).ok && s.practice_reviews[0].answer === null)
+  const r = await answerReview(db, 'rv1', ' yes, keep it ')
+  ok('answer: saved, trimmed', r.ok && s.practice_reviews[0].answer === 'yes, keep it')
+  ok('answer: a review that is not there is not_found', (await answerReview(db, 'nope', 'x')).code === 'not_found')
 }
 
 console.log(`practice-actions: ${checks - fails}/${checks} checks passed — try, swap at the cap, take out, drop, keep, merge and undo, each through the plain-code rules`)
