@@ -2,6 +2,7 @@
 -- a scratch Postgres with a minimal auth shim:
 --   psql -v ON_ERROR_STOP=1 -f scripts/proofs/auth-shim.sql \
 --        -f supabase/migrations/20261213_daily_practice.sql \
+--        -f supabase/migrations/20261213b_practice_ownership.sql \
 --        -f scripts/proofs/daily-practice-db.sql
 -- Every case expects a refusal or a value; any surprise raises and fails the run.
 
@@ -70,6 +71,19 @@ select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b
 select pg_temp.expect((select count(*) from public.practice_items) = 0, 'dad B sees none of dad A''s items');
 select pg_temp.expect((select count(*) from public.practice_stack) = 0, 'dad B sees none of dad A''s stack');
 select pg_temp.expect_fail($$insert into public.practice_sources (user_id, canonical_url, source_type) values ('00000000-0000-0000-0000-00000000000a', 'https://x.com/a', 'x')$$, 'dad B writing a row as dad A');
+-- Nor point his rows at A's practices or items (Codex P1, PR #126).
+insert into public.practice_practices (id, user_id, title, what) values ('3b000000-0000-0000-0000-000000000001', auth.uid(), 'B habit', 'B does it');
+select pg_temp.expect_fail($$insert into public.practice_practice_items (practice_id, item_id, user_id) values ('30000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', auth.uid())$$, 'dad B linking dad A''s practice and item');
+select pg_temp.expect_fail($$insert into public.practice_practice_items (practice_id, item_id, user_id) values ('3b000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', auth.uid())$$, 'dad B linking his practice to dad A''s item');
+select pg_temp.expect_fail($$insert into public.practice_item_links (user_id, item_id, other_item_id, kind) values (auth.uid(), '20000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000002', 'overlaps')$$, 'dad B linking two of dad A''s items');
+select pg_temp.expect_fail($$insert into public.practice_stack (user_id, practice_id, slot) values (auth.uid(), '30000000-0000-0000-0000-000000000002', 'night')$$, 'dad B stacking dad A''s practice');
+select pg_temp.expect_fail($$insert into public.practice_practices (user_id, title, what, primary_item_id) values (auth.uid(), 't', 'w', '20000000-0000-0000-0000-000000000001')$$, 'dad B''s practice built on dad A''s item');
+select pg_temp.expect_fail($$insert into public.practice_stack_events (user_id, practice_id, kind, actor) values (auth.uid(), '30000000-0000-0000-0000-000000000001', 'add', 'dad')$$, 'dad B logging an event on dad A''s practice');
+select pg_temp.expect_fail($$insert into public.practice_reading (user_id, title, shelf, source_item_id) values (auth.uid(), 't', 'now', '20000000-0000-0000-0000-000000000001')$$, 'dad B''s reading pointing at dad A''s item');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);
+insert into public.practice_practice_items (practice_id, item_id, user_id) values ('30000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', auth.uid());
+select pg_temp.expect((select count(*) from public.practice_practice_items) = 1, 'dad A can still link his own practice and item');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
 update public.practice_items set topic = 'faith' where id = '20000000-0000-0000-0000-000000000001';
 reset role;
 select pg_temp.expect((select topic from public.practice_items where id = '20000000-0000-0000-0000-000000000001') = 'learning', 'dad B''s update to dad A''s item changed nothing');
