@@ -2,7 +2,7 @@
 // the client. Every call is logged per dad with tokens, latency and outcome,
 // and every output is schema-checked. The model only proposes; callers apply.
 import { anthropic } from '@ai-sdk/anthropic'
-import { generateObject } from 'ai'
+import { generateObject, NoObjectGeneratedError } from 'ai'
 import type { z } from 'zod'
 import { createAdminClient } from '../../utils/supabase/admin'
 import { PRACTICE_MODEL } from './prompts'
@@ -66,7 +66,13 @@ export async function runStep<T>(opts: {
       if (!problems.length) return res.object
       console.warn(`practice ${opts.step}: output failed checks`, problems)
     } catch (e) {
-      await logCall({ userId: opts.userId, step: opts.step, model: PRACTICE_MODEL, tokensIn: 0, tokensOut: 0, latencyMs: Date.now() - t0, outcome: 'error' })
+      // A schema failure still spent tokens: log what the call used, as invalid.
+      const bad = NoObjectGeneratedError.isInstance(e)
+      await logCall({
+        userId: opts.userId, step: opts.step, model: PRACTICE_MODEL,
+        tokensIn: bad ? e.usage?.inputTokens ?? 0 : 0, tokensOut: bad ? e.usage?.outputTokens ?? 0 : 0,
+        latencyMs: Date.now() - t0, outcome: bad ? 'invalid' : 'error',
+      })
       console.error(`practice ${opts.step} failed`, e)
     }
   }

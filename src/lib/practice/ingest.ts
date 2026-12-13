@@ -91,21 +91,31 @@ export async function dropIn(input: DropIn, deps: Deps): Promise<DropInResult> {
     type = 'text'
   }
 
+  // A source with an item is a duplicate. A source with no item is an earlier
+  // drop that failed before its item was saved: finish it instead of refusing
+  // it forever. One item per source is enforced by a unique index, so two
+  // drops racing on the same source still end with one item.
+  let sourceId: string
   const existing = await findSource(db, canonical, hash)
-  if (existing) return duplicate(db, existing)
-
-  const ins = await db.from('practice_sources')
-    .insert({ user_id: userId, canonical_url: canonical, content_hash: hash, source_type: type })
-    .select('id').single()
-  if (ins.error) {
-    // Two drops of the same link at once: the unique index refuses the second.
-    if (ins.error.code === '23505') {
-      const again = await findSource(db, canonical, hash)
-      if (again) return duplicate(db, again)
+  if (existing) {
+    const dup = await duplicate(db, existing)
+    if (dup.itemId) return dup
+    sourceId = existing
+  } else {
+    const ins = await db.from('practice_sources')
+      .insert({ user_id: userId, canonical_url: canonical, content_hash: hash, source_type: type })
+      .select('id').single()
+    if (ins.error) {
+      // Two drops of the same link at once: the unique index refuses the second.
+      const again = ins.error.code === '23505' ? await findSource(db, canonical, hash) : null
+      if (!again) throw new DropInError('db', 'Couldn\'t save that. Try again.')
+      const dup = await duplicate(db, again)
+      if (dup.itemId) return dup
+      sourceId = again
+    } else {
+      sourceId = ins.data.id
     }
-    throw new DropInError('db', 'Couldn\'t save that. Try again.')
   }
-  const sourceId: string = ins.data.id
 
   // 2. Read it. A failure is a read state, never a guess (spec 2.2).
   const read = 'url' in input ? await deps.read(canonical!, type) : pastedResult(input.text)
@@ -117,9 +127,10 @@ export async function dropIn(input: DropIn, deps: Deps): Promise<DropInResult> {
   }).eq('id', sourceId)
 
   if (isRead(readState)) {
-    await deps.admin.from('practice_source_text').insert({
+    // upsert: a retried drop re-reads and replaces the text it stored before.
+    await deps.admin.from('practice_source_text').upsert({
       source_id: sourceId, user_id: userId, body: cut.text, comments: read.comments ?? [], read_note: note, truncated: cut.cut,
-    })
+    }, { onConflict: 'source_id' })
   }
 
   // 3. Distill (model), checked by code. Unread sources skip the model entirely.
@@ -153,7 +164,11 @@ export async function dropIn(input: DropIn, deps: Deps): Promise<DropInResult> {
     practice_what: d?.practice?.what ?? null, practice_when: d?.practice?.when ?? null, practice_how_long: d?.practice?.how_long ?? null,
     flags,
   }).select(ITEM_COLS).single()
-  if (itemIns.error) throw new DropInError('db', 'Couldn\'t save that. Try again.')
+  if (itemIns.error) {
+    // The other drop of this source saved its item first.
+    if (itemIns.error.code === '23505') return duplicate(db, sourceId)
+    throw new DropInError('db', 'Couldn\'t save that. Try again.')
+  }
   const item = toItem(itemIns.data as unknown as ItemRow)
 
   // 4. Merge (spec 4). Code shortlists, the model judges, code decides and applies.
