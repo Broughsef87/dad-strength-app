@@ -48,6 +48,20 @@ select pg_temp.expect_fail($$update public.practice_items set practice_what = 'T
 select pg_temp.expect_fail($$update public.practice_items set status = 'merged', merged_into = '20000000-0000-0000-0000-000000000001' where id = '20000000-0000-0000-0000-000000000003'$$, 'merging a title-only item');
 update public.practice_items set status = 'merged', merged_into = '20000000-0000-0000-0000-000000000001' where id = '20000000-0000-0000-0000-000000000002';
 select pg_temp.expect((select merged_into from public.practice_items where id = '20000000-0000-0000-0000-000000000002') = '20000000-0000-0000-0000-000000000001', 'Closed Stacks merges into Write Essays');
+-- Merges stay one level deep (Codex P2, PR #126).
+insert into public.practice_sources (id, user_id, canonical_url, source_type, read_state) values
+  ('10000000-0000-0000-0000-000000000004', auth.uid(), 'https://youtube.com/watch?v=fourth', 'youtube', 'full');
+insert into public.practice_items (id, user_id, source_id, topic, core_ideas) values
+  ('20000000-0000-0000-0000-000000000004', auth.uid(), '10000000-0000-0000-0000-000000000004', 'learning', '{"A fourth idea."}');
+select pg_temp.expect_fail($$update public.practice_items set status = 'merged', merged_into = '20000000-0000-0000-0000-000000000002' where id = '20000000-0000-0000-0000-000000000001'$$, 'a merge cycle A into B into A');
+select pg_temp.expect_fail($$update public.practice_items set status = 'merged', merged_into = '20000000-0000-0000-0000-000000000002' where id = '20000000-0000-0000-0000-000000000004'$$, 'merging into an item that is itself merged');
+select pg_temp.expect_fail($$update public.practice_items set status = 'merged', merged_into = '20000000-0000-0000-0000-000000000004' where id = '20000000-0000-0000-0000-000000000001'$$, 'merging an item other items merge into');
+-- A source is never marked less read than what was drawn from it.
+select pg_temp.expect_fail($$update public.practice_sources set read_state = 'title_only' where id = '10000000-0000-0000-0000-000000000001'$$, 'downgrading a source whose item carries a practice');
+select pg_temp.expect_fail($$update public.practice_sources set read_state = 'unreadable' where id = '10000000-0000-0000-0000-000000000002'$$, 'downgrading a source whose item is merged');
+select pg_temp.expect_fail($$update public.practice_sources set read_state = 'unreadable' where id = '10000000-0000-0000-0000-000000000003'$$, 'marking a source unreadable when its item has ideas');
+update public.practice_sources set read_state = 'partial' where id = '10000000-0000-0000-0000-000000000004';
+select pg_temp.expect((select read_state from public.practice_sources where id = '10000000-0000-0000-0000-000000000004') = 'partial', 'a change between read states is still allowed');
 delete from public.practice_items where id = '20000000-0000-0000-0000-000000000001';
 select pg_temp.expect((select count(*) from public.practice_items where id = '20000000-0000-0000-0000-000000000001') = 1, 'a dad cannot delete an item (dropped is a status)');
 
@@ -93,3 +107,17 @@ select pg_temp.expect_fail($$insert into public.practice_plans (user_id, local_d
 insert into public.practice_plans (user_id, local_date, lines, kind) values ('00000000-0000-0000-0000-00000000000a', '2026-12-14', '{a,b}', 'stack_only');
 select pg_temp.expect_fail($$insert into public.practice_plans (user_id, local_date, lines, kind) values ('00000000-0000-0000-0000-00000000000a', '2026-12-14', '{a}', 'full')$$, 'a second plan the same local day');
 select pg_temp.expect_fail($$insert into public.practice_items (user_id, source_id, core_ideas) values ('00000000-0000-0000-0000-00000000000b', '10000000-0000-0000-0000-000000000001', '{x}')$$, 'an item on another dad''s source');
+
+-- A dad answers his review and changes nothing else (Codex P2, PR #126).
+insert into public.practice_reviews (id, user_id, week_start, question) values
+  ('40000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-00000000000a', '2026-12-07', 'Should the no-scroll hour earn a spot?');
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);
+update public.practice_reviews set answer = 'yes' where id = '40000000-0000-0000-0000-000000000001';
+select pg_temp.expect((select answer from public.practice_reviews where id = '40000000-0000-0000-0000-000000000001') = 'yes', 'a dad answers his review');
+select pg_temp.expect_fail($$update public.practice_reviews set question = 'Anything?' where id = '40000000-0000-0000-0000-000000000001'$$, 'a dad rewriting his review''s question');
+select pg_temp.expect_fail($$update public.practice_reviews set promote = '{"add":"x"}' where id = '40000000-0000-0000-0000-000000000001'$$, 'a dad writing his own promotion');
+reset role;
+select set_config('request.jwt.claim.sub', '', false); -- the service role carries no user
+update public.practice_reviews set question = 'Keep it?' where id = '40000000-0000-0000-0000-000000000001';
+select pg_temp.expect((select question from public.practice_reviews where id = '40000000-0000-0000-0000-000000000001') = 'Keep it?', 'the server still writes reviews');

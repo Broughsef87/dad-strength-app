@@ -104,17 +104,18 @@ export function planProblems(lines: string[], cfg: PracticeConfig): string[] {
 }
 
 /**
- * The plan that goes out. `worded` is the model's lines for the shape (null
- * when generation failed); it gets one retry upstream. Anything that fails the
+ * The plan that goes out. Code owns the shape: the stack lines and the review
+ * line are code's, and `worded` is only the model's line for the inbox item
+ * (exactly one line, null when generation failed; one retry happens upstream).
+ * A stack-only plan never takes model text. Anything off-shape or failing the
  * checks falls back to the stack alone, never to nothing.
  */
 export function finalPlan(shape: PlanShape, worded: string[] | null, cfg: PracticeConfig): { kind: 'full' | 'stack_only'; lines: string[] } {
-  const fallback = (): { kind: 'stack_only'; lines: string[] } => {
-    const lines = shape.stackLines.length ? [...shape.stackLines] : [EMPTY_STACK_LINE]
-    if (shape.reviewLine && lines.length < cfg.planMaxLines) lines.push(REVIEW_LINE)
-    return { kind: 'stack_only', lines }
-  }
-  if (shape.kind === 'stack_only' && !worded) return fallback()
-  if (!worded || planProblems(worded, cfg).length) return fallback()
-  return { kind: shape.kind, lines: worded }
+  const withReview = (ls: string[]) => (shape.reviewLine && ls.length < cfg.planMaxLines ? [...ls, REVIEW_LINE] : ls)
+  const fallback = { kind: 'stack_only' as const, lines: withReview(shape.stackLines.length ? [...shape.stackLines] : [EMPTY_STACK_LINE]) }
+  if (shape.kind !== 'full' || !shape.inboxItemId) return fallback
+  if (!worded || worded.length !== 1 || planProblems(worded, cfg).length) return fallback
+  const lines = withReview([...shape.stackLines, worded[0]])
+  if (lines.length > cfg.planMaxLines) return fallback
+  return { kind: 'full', lines }
 }

@@ -27,7 +27,10 @@ export function dropProposals(
   return library.filter(i => {
     if (saidNoFit.has(i.id) && (i.status === 'inbox' || i.status === 'trying')) return true
     if (i.status === 'trying') {
-      const since = lastDone(i.id) ?? i.statusChangedAt ?? `${i.dateAdded}T00:00:00Z`
+      // The clock starts at the later of his last completion and when he
+      // (re)started trying it: a completion from before a restart does not count.
+      const marks = [lastDone(i.id), i.statusChangedAt].filter((x): x is string => !!x)
+      const since = marks.length ? marks.reduce((a, b) => (a > b ? a : b)) : `${i.dateAdded}T00:00:00Z`
       return now.getTime() - new Date(since).getTime() >= cfg.dropTryingAfterDays * day
     }
     if (i.status === 'inbox') return now.getTime() - new Date(`${i.dateAdded}T00:00:00Z`).getTime() > cfg.dropInboxAfterDays * day
