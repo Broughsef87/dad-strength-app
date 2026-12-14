@@ -61,6 +61,15 @@ export function parseWatchPage(html: string): { title: string | null; creator: s
   }
 }
 
+/** Title and channel from a YouTube oEmbed response; null when it isn't one. */
+export function parseOEmbed(body: string): { title: string; creator: string | null } | null {
+  try {
+    const j = JSON.parse(body) as { title?: unknown; author_name?: unknown }
+    if (typeof j.title !== 'string' || !j.title.trim()) return null
+    return { title: j.title.trim(), creator: typeof j.author_name === 'string' ? j.author_name : null }
+  } catch { return null }
+}
+
 /** The track to read: a manual English track, else auto English, else the first. */
 export function pickTrack(tracks: CaptionTrack[]): CaptionTrack | null {
   const en = tracks.filter(t => t.languageCode?.startsWith('en'))
@@ -89,7 +98,7 @@ export function youtubeResult(page: ReturnType<typeof parseWatchPage>, captions:
     return { ...base, readState: partial ? 'partial' : 'full', text: captions, note: partial ? 'I read only part of the transcript.' : 'I read the full transcript.' }
   }
   if (page.title) {
-    return { ...base, readState: 'title_only', text: '', note: 'No transcript was available, so I only have the title and description. Paste the text if you want it read.' }
+    return { ...base, readState: 'title_only', text: '', note: 'YouTube didn\'t let me read the transcript, so I only have the title. Paste the transcript (Show transcript, under the video) if you want it read.' }
   }
   return unreadable('I couldn\'t read this video. Paste the text instead.')
 }

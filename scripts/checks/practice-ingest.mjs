@@ -27,6 +27,8 @@ ok('a real transcript reads full', parse.youtubeResult(page, caps).readState ===
 ok('a transcript far short of the video reads partial', parse.youtubeResult(page, caps, 3600).readState === 'partial')
 ok('no captions: title only, no text', (() => { const r = parse.youtubeResult(page, null); return r.readState === 'title_only' && r.text === '' })())
 ok('no captions and no title: unreadable', parse.youtubeResult({ ...page, title: null }, null).readState === 'unreadable')
+ok('oEmbed gives the title and channel', (() => { const m = parse.parseOEmbed('{"title":"Grip Strength","author_name":"Coach"}'); return m?.title === 'Grip Strength' && m.creator === 'Coach' })())
+ok('oEmbed error page is not a title', parse.parseOEmbed('<html>Bad Request</html>') === null && parse.parseOEmbed('{"title":""}') === null)
 
 // ── Reddit ─────────────────────────────────────────────────────────────────
 const reddit = [

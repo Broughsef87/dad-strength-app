@@ -4,7 +4,7 @@
 import type { SourceType } from '../types'
 import {
   articleResult, extractArticle, parseCaptions, parseReddit, parseWatchPage, parseX,
-  pickTrack, unreadable, youtubeResult, type ReadResult,
+  parseOEmbed, pickTrack, unreadable, youtubeResult, type ReadResult,
 } from './parse'
 import http from 'node:http'
 import https from 'node:https'
@@ -82,8 +82,7 @@ export function getOnce(target: URL, accept: string, lookupFn: ReturnType<typeof
 
 async function readYouTube(canonical: string): Promise<ReadResult> {
   const page = await get(canonical)
-  if (!page.ok) return unreadable('I couldn\'t open this video. Paste the transcript instead.')
-  const parsed = parseWatchPage(page.text)
+  const parsed = page.ok ? parseWatchPage(page.text) : { title: null, creator: null, publishedAt: null, description: '', tracks: [] }
   const track = pickTrack(parsed.tracks)
   let captions: string | null = null
   if (track) {
@@ -94,9 +93,22 @@ async function readYouTube(canonical: string): Promise<ReadResult> {
       captions = xml.ok ? parseCaptions(xml.text) : null
     }
   }
-  const seconds = Number(page.text.match(/"lengthSeconds":"(\d+)"/)?.[1] ?? 0)
+  // YouTube often refuses a server the watch page (a bot check with no title).
+  // oEmbed still answers, so the item keeps its real title and channel.
+  if (!parsed.title) {
+    const o = await get(youtubeOEmbedUrl(canonical), 'application/json')
+    const meta = o.ok ? parseOEmbed(o.text) : null
+    if (meta) { parsed.title = meta.title; parsed.creator = parsed.creator ?? meta.creator }
+  }
+  // Why a read fell short, without any of the content (FOR-434).
+  if (!captions) console.warn('[practice-read] youtube', JSON.stringify({ page: page.status, title: !!parsed.title, tracks: parsed.tracks.length, captions: false }))
+  const seconds = page.ok ? Number(page.text.match(/"lengthSeconds":"(\d+)"/)?.[1] ?? 0) : 0
   // Roughly two spoken words a second; a transcript well under that is partial.
   return youtubeResult(parsed, captions, seconds ? seconds * 1.2 : undefined)
+}
+
+export function youtubeOEmbedUrl(canonical: string): string {
+  return `https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(canonical)}`
 }
 
 async function readReddit(canonical: string): Promise<ReadResult> {
