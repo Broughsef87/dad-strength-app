@@ -683,7 +683,7 @@ export default function FuelPage() {
                     const why = s === 'list' ? 'build the list first' : s === 'have' ? 'pick a menu first' : 'set up your household first'
                     return (
                       <button key={s} type="button" onClick={() => setStep(s)} aria-current={at === s ? 'step' : undefined}
-                        disabled={busy || (s === 'plan' && !household) || (s === 'have' && at !== 'have') || (s === 'list' && !list)} aria-disabled={locked || undefined} title={locked && !current ? why : undefined}
+                        disabled={busy || (s === 'plan' && !household) || (s === 'have' && at !== 'have') || (s === 'list' && !list)} aria-disabled={locked || undefined} title={locked && !current && !done ? why : undefined}
                         aria-label={`${label}${current ? ', current step' : done ? ', done' : locked ? `, locked: ${why}` : ''}`}
                         className={`pill px-3 py-1.5 text-[12px] lowercase inline-flex items-center gap-1 whitespace-nowrap ${current ? 'bg-foreground text-background font-semibold' : locked ? 'pill-quiet text-muted-foreground' : 'pill-quiet'}`}>
                         {done && <Check size={12} aria-hidden="true" />}

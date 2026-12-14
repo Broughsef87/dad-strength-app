@@ -298,7 +298,7 @@ export default function PlanBuilder({ household, meals, initial, building, onBui
           {household.nights_per_week} nights a week. every dinner here goes on your shopping list.
         </p>
         <div className="flex flex-wrap gap-2">
-          {others.length > 0 && (
+          {(others.length > 0 || choosing) && (
             <button type="button" className="pill-quiet px-3 py-1.5 text-[12px] lowercase" aria-expanded={choosing} onClick={() => setChoosing((c) => !c)}>
               {choosing ? 'hide the other menus' : 'choose a different menu'}
             </button>

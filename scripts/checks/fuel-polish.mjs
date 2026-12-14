@@ -52,6 +52,11 @@ const plan = { entries: rotationEntries('rotation-a', members, meals, andrew), r
   const pb = readLF('src/components/fuel/PlanBuilder.tsx')
   const startFrom = pb.slice(pb.indexOf('const startFrom'), pb.indexOf('const cap = '))
   assert(startFrom.length > 0 && !/setChoosing\(false\)/.test(startFrom), 'H1: picking a menu selects it and leaves the chooser open')
+  // Antigravity on #136: with one other menu, picking it empties `others`; the toggle must stay so the open chooser can close.
+  assert(/\(others\.length > 0 \|\| choosing\) && \(/.test(pb), 'H1: the hide-menus toggle stays while the chooser is open')
+  // Antigravity on #136: a done step never shows a locked tooltip.
+  const fp = readLF('src/app/fuel/page.tsx')
+  assert(/title=\{locked && !current && !done \? why : undefined\}/.test(fp), 'H2: a done chip carries no "locked" tooltip')
 }
 
 // ── H3 / H4 / H6 / M6 ──
