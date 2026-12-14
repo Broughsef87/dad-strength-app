@@ -91,7 +91,7 @@ export async function supadataTranscript(
   canonical: string,
   key: string | undefined = process.env.SUPADATA_API_KEY,
   fetchFn: typeof fetch = fetch,
-  budgetMs = 80_000,
+  budgetMs = 45_000, // leaves the 120 s route room for oEmbed and two distill attempts (Codex P2)
 ): Promise<string | null> {
   if (!key) return null
   const started = Date.now()
