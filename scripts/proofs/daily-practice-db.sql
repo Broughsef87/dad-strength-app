@@ -110,6 +110,8 @@ select pg_temp.expect_fail($$insert into public.practice_plans (user_id, local_d
 select pg_temp.expect_fail($$insert into public.practice_items (user_id, source_id, core_ideas) values ('00000000-0000-0000-0000-00000000000b', '10000000-0000-0000-0000-000000000001', '{x}')$$, 'an item on another dad''s source');
 
 select pg_temp.expect_fail($$insert into public.practice_items (user_id, source_id, core_ideas) values ('00000000-0000-0000-0000-00000000000a', '10000000-0000-0000-0000-000000000001', '{x}')$$, 'a second item on one source');
+insert into public.practice_practices (user_id, title, what, primary_item_id) values ('00000000-0000-0000-0000-00000000000a', 'one', 'w', '20000000-0000-0000-0000-000000000004');
+select pg_temp.expect_fail($$insert into public.practice_practices (user_id, title, what, primary_item_id) values ('00000000-0000-0000-0000-00000000000a', 'two', 'w', '20000000-0000-0000-0000-000000000004')$$, 'a second practice for one item');
 
 -- Model-call log and stored source text (FOR-424 / FOR-417): server writes, owner reads.
 insert into public.practice_model_calls (user_id, step, model, tokens_in, tokens_out, latency_ms, outcome)
