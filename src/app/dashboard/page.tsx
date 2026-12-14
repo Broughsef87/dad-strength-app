@@ -21,6 +21,7 @@ import FirstWeekChecklist from '../../components/FirstWeekChecklist'
 import MorningProtocol from '../../components/MorningProtocol'
 import WeekPulse from '../../components/WeekPulse'
 import MaxTrend from '../../components/MaxTrend'
+import RecoveryProtocol from '../../components/RecoveryProtocol'
 import ForgeLoader from '../../components/ForgeLoader'
 import DailyObjectivesCard from '../../components/DailyObjectivesCard'
 import EveningReview from '../../components/EveningReview'
@@ -559,6 +560,11 @@ export default function Dashboard() {
           {/* Maxes over time, one lift at a time. */}
           <motion.div variants={fadeUp} custom={0.6}>
             <MaxTrend compact />
+          </motion.div>
+
+          {/* Recovery, weekly: moved here from Profile so it gets seen (FOR-437). */}
+          <motion.div variants={fadeUp} custom={0.7}>
+            <RecoveryProtocol />
           </motion.div>
 
           {/* II. DAILY OBJECTIVES */}
