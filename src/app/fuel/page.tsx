@@ -680,7 +680,8 @@ export default function FuelPage() {
                     const locked = busy || (s === 'plan' && !household) || (s === 'have' && at !== 'have') || (s === 'list' && !list)
                     const current = at === s
                     const done = !current && n < flowAt
-                    const why = s === 'list' ? 'build the list first' : s === 'have' ? 'pick a menu first' : 'set up your household first'
+                    // While a build or save runs every chip is held, whatever its prerequisites; say that, not a step the athlete already did.
+                    const why = busy ? 'one moment, saving' : s === 'list' ? 'build the list first' : s === 'have' ? 'pick a menu first' : 'set up your household first'
                     return (
                       <button key={s} type="button" onClick={() => setStep(s)} aria-current={at === s ? 'step' : undefined}
                         disabled={busy || (s === 'plan' && !household) || (s === 'have' && at !== 'have') || (s === 'list' && !list)} aria-disabled={locked || undefined} title={locked && !current && !done ? why : undefined}
