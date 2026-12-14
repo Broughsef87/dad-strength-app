@@ -113,6 +113,7 @@ const SUITES = [
   // The three-step flow, the "have it" tick as a row on hand, and no fortnight, rotation or cycle on screen — its own suite (FOR-281).
   ['fuel flow (FOR-281)', 'fuel-flow.mjs'],
   ['fuel polish (FOR-439)', 'fuel-polish.mjs'],
+  ['fuel have memory (FOR-440)', 'fuel-have-memory.mjs'],
   // One name and one unit per ingredient, so the list has one line for each — its own suite (FOR-280).
   ['fuel ingredient names (FOR-280)', 'fuel-ingredient-names.mjs'],
   // A plan reports the menu it was built from, whatever its nights say — its own suite (FOR-279).

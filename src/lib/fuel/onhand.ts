@@ -14,7 +14,7 @@
 //
 // Pure: rows in, rows out. No I/O, no clock.
 import type { Household, InventoryItem, ListItem, MealRow, Plan, ShoppingList } from './types'
-import { buildShoppingList, householdFor } from './solve'
+import { buildShoppingList, householdFor, HAVE_IT_REASON } from './solve'
 import { customKey, type StapleRow } from './custom'
 
 const norm = (s: string) => s.trim().toLowerCase()
@@ -209,4 +209,78 @@ export function lineStates(draft: ListItem[], solved: Pick<ShoppingList, 'items'
  */
 export function stapleLines(staples: StapleRow[]): ListItem[] {
   return staples.map((s) => ({ key: customKey(s.id), item: s.item, qty: 0, unit: '', section: s.store_section, from: [], second_trip: false, inferred: false, stocked: false, checked: false, custom: 'staple' as const }))
+}
+
+// ── FOR-440: what you have carries over, pantry basics open as "have it" ─────
+// Andrew's first flow priority (FOR-439 audit, friction 1): step 2 should not
+// ask about salt every week. Two things open ticked on a new step 2, and both
+// are one tap to undo:
+//   1. an ingredient the LAST build had — its list showed the line covered —
+//      opens covered again: the pantry is remembered week to week;
+//   2. a PANTRY BASIC (spices, oils, sauces measured by the spoon; garlic; rice)
+//      opens covered, unless the last build showed it and he was buying it —
+//      then he said he needed it, and that answer stands until he changes it.
+// "Pantry basic" is deliberately not "staple": a staple is a line he added to
+// every list (custom.ts), bought every week on purpose, and never defaulted.
+//
+// Pure, and it only ADDS ticks: stock and ticks that startRows let stand are
+// never touched, so every guard there still holds.
+
+/** Named basics the spoon rule does not catch. */
+const BASIC_NAMES = new Set(['garlic', 'rice', 'jasmine rice', 'salt', 'kosher salt', 'black pepper'])
+const SPOON = new Set(['tsp', 'tbsp'])
+
+/**
+ * The ingredients a kitchen keeps without thinking: every name in BASIC_NAMES,
+ * and any Pantry ingredient the library only ever measures by the spoon.
+ * Read from the meal library itself, so a new spice is a basic the day it lands.
+ */
+export function pantryBasics(meals: Pick<MealRow, 'ingredients'>[]): Set<string> {
+  const spoonOnly = new Map<string, boolean>()
+  for (const m of meals) for (const ing of m.ingredients) {
+    const k = norm(ing.item)
+    const ok = ing.store_section === 'Pantry' && SPOON.has(norm(ing.unit))
+    spoonOnly.set(k, (spoonOnly.get(k) ?? true) && ok)
+  }
+  const out = new Set<string>([...BASIC_NAMES])
+  for (const [k, ok] of spoonOnly) if (ok) out.add(k)
+  return out
+}
+
+/** The build step 2 remembers: the solver lines its list was stored with, as they stood. */
+export interface LastBuild { items: Pick<ListItem, 'item' | 'stocked' | 'stocked_reason'>[] }
+
+/** Why a line opened ticked without a tap, for the small label on it. */
+export type Remembered = 'last time' | 'pantry basic'
+
+/**
+ * The rows step 2 opens with once memory and pantry basics are applied, and
+ * which lines they ticked. Only a line nothing on hand touches yet is ticked:
+ * a line with stock (saved or typed) or a tick of its own is already what he said.
+ */
+export function rememberRows(rows: InventoryItem[], draft: Pick<ListItem, 'key' | 'item' | 'qty' | 'unit'>[], basics: Set<string>, last: LastBuild | null, saved: InventoryItem[] = []): { rows: InventoryItem[]; why: Map<string, Remembered> } {
+  // Saved stock is startRows' business, counted or offered back. An ingredient
+  // with saved stock is never ticked here, even where startRows withheld it on
+  // a rebuild: a tick would cover the whole line over the "still have" offer
+  // (review, head 7edf3bd).
+  const stocked = new Set(saved.filter((r) => !isTick(r)).map((r) => norm(r.item)))
+  const had = new Set<string>(), shown = new Set<string>()
+  // "Had" is a line HE ticked — covered by a tick, the solver's HAVE_IT_REASON.
+  // A line saved stock covered is the stock's say: stock deleted in settings
+  // since is gone, and memory must not bring it back (review, head c5ddb77).
+  for (const l of last?.items ?? []) { shown.add(norm(l.item)); if (l.stocked && l.stocked_reason === HAVE_IT_REASON) had.add(norm(l.item)) }
+  // A line he was buying last time, on any trip, is a need — even if another
+  // line of the same ingredient was covered.
+  const needed = new Set((last?.items ?? []).filter((l) => !l.stocked).map((l) => norm(l.item)))
+  const why = new Map<string, Remembered>()
+  let next = rows
+  for (const line of draft) {
+    const k = norm(line.item)
+    if (stocked.has(k) || next.some((r) => (isTick(r) ? r.covers === line.key : norm(r.item) === k))) continue
+    const reason: Remembered | null = had.has(k) && !needed.has(k) ? 'last time' : basics.has(k) && !shown.has(k) ? 'pantry basic' : null
+    if (!reason) continue
+    next = markHave(next, line)
+    why.set(line.key, reason)
+  }
+  return { rows: next, why }
 }
