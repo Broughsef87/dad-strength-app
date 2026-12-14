@@ -1,0 +1,38 @@
+import { z } from 'zod'
+import { NextResponse } from 'next/server'
+import { createClient } from '../../../../utils/supabase/server'
+import { checkRateLimit } from '../../../../lib/rateLimit'
+import { answerReview, removeHabit, setItemStatus, tryItem } from '../../../../lib/practice/actions'
+import { SLOTS, STATUSES } from '../../../../lib/practice/types'
+
+export const dynamic = 'force-dynamic'
+
+// The dad's library and stack actions. The rules live in lib/practice/actions;
+// this route only authenticates and validates the shape.
+const Body = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('status'), id: z.string().uuid(), to: z.enum(STATUSES), into: z.string().uuid().optional() }),
+  z.object({ action: z.literal('try'), id: z.string().uuid(), slot: z.enum(SLOTS), swapOut: z.string().uuid().optional() }),
+  z.object({ action: z.literal('remove'), practiceId: z.string().uuid(), drop: z.boolean() }),
+  z.object({ action: z.literal('answer'), reviewId: z.string().uuid(), answer: z.string().max(1000) }),
+])
+
+export async function POST(request: Request) {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+
+  const parsed = Body.safeParse(await request.json().catch(() => null))
+  if (!parsed.success) return NextResponse.json({ error: 'Invalid request.' }, { status: 400 })
+
+  const { allowed } = await checkRateLimit(supabase, user.id, 'practice-action', 60)
+  if (!allowed) return NextResponse.json({ error: 'Too many requests. Please wait a minute.' }, { status: 429 })
+
+  const b = parsed.data
+  const result = b.action === 'status' ? await setItemStatus(supabase, user.id, b.id, b.to, b.into)
+    : b.action === 'try' ? await tryItem(supabase, user.id, b.id, b.slot, b.swapOut)
+    : b.action === 'remove' ? await removeHabit(supabase, user.id, b.practiceId, b.drop)
+    : await answerReview(supabase, b.reviewId, b.answer)
+
+  const status = result.ok ? 200 : result.code === 'not_found' ? 404 : result.code === 'db' ? 500 : 409
+  return NextResponse.json(result, { status })
+}

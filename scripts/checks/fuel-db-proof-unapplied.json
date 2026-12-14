@@ -184,6 +184,10 @@
     {
       "file": "20261213b_practice_ownership.sql",
       "reason": "not a Fuel migration — it names no fuel_ table; its own proof is scripts/proofs/daily-practice-db.sql"
+    },
+    {
+      "file": "20261214_practice_model_calls.sql",
+      "reason": "not a Fuel migration — it names no fuel_ table; its own proof is scripts/proofs/daily-practice-db.sql"
     }
   ]
 }

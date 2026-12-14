@@ -131,3 +131,14 @@ drop trigger if exists practice_items_merge_depth on public.practice_items;
 create trigger practice_items_merge_depth
   before insert or update on public.practice_items
   for each row execute function public.practice_items_merge_depth();
+
+-- One item per source (Codex P2, PR #127). A drop that failed before its item
+-- was saved is finished on the next try; this index keeps two racing drops of
+-- the same source to one item.
+create unique index if not exists practice_items_one_per_source
+  on public.practice_items (source_id);
+
+-- One practice per item (Codex P2, PR #128): two "try it" taps at once cannot
+-- create two practices; the second insert is refused and reuses the first.
+create unique index if not exists practice_practices_one_per_item
+  on public.practice_practices (primary_item_id) where primary_item_id is not null;

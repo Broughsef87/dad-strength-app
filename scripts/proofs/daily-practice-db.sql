@@ -3,6 +3,7 @@
 --   psql -v ON_ERROR_STOP=1 -f scripts/proofs/auth-shim.sql \
 --        -f supabase/migrations/20261213_daily_practice.sql \
 --        -f supabase/migrations/20261213b_practice_ownership.sql \
+--        -f supabase/migrations/20261214_practice_model_calls.sql \
 --        -f scripts/proofs/daily-practice-db.sql
 -- Every case expects a refusal or a value; any surprise raises and fails the run.
 
@@ -107,6 +108,27 @@ select pg_temp.expect_fail($$insert into public.practice_plans (user_id, local_d
 insert into public.practice_plans (user_id, local_date, lines, kind) values ('00000000-0000-0000-0000-00000000000a', '2026-12-14', '{a,b}', 'stack_only');
 select pg_temp.expect_fail($$insert into public.practice_plans (user_id, local_date, lines, kind) values ('00000000-0000-0000-0000-00000000000a', '2026-12-14', '{a}', 'full')$$, 'a second plan the same local day');
 select pg_temp.expect_fail($$insert into public.practice_items (user_id, source_id, core_ideas) values ('00000000-0000-0000-0000-00000000000b', '10000000-0000-0000-0000-000000000001', '{x}')$$, 'an item on another dad''s source');
+
+select pg_temp.expect_fail($$insert into public.practice_items (user_id, source_id, core_ideas) values ('00000000-0000-0000-0000-00000000000a', '10000000-0000-0000-0000-000000000001', '{x}')$$, 'a second item on one source');
+insert into public.practice_practices (user_id, title, what, primary_item_id) values ('00000000-0000-0000-0000-00000000000a', 'one', 'w', '20000000-0000-0000-0000-000000000004');
+select pg_temp.expect_fail($$insert into public.practice_practices (user_id, title, what, primary_item_id) values ('00000000-0000-0000-0000-00000000000a', 'two', 'w', '20000000-0000-0000-0000-000000000004')$$, 'a second practice for one item');
+
+-- Model-call log and stored source text (FOR-424 / FOR-417): server writes, owner reads.
+insert into public.practice_model_calls (user_id, step, model, tokens_in, tokens_out, latency_ms, outcome)
+values ('00000000-0000-0000-0000-00000000000a', 'distill', 'm', 10, 5, 100, 'ok');
+select pg_temp.expect_fail($$insert into public.practice_model_calls (user_id, step, model, outcome) values ('00000000-0000-0000-0000-00000000000a', 'chat', 'm', 'ok')$$, 'a model call with an unknown step');
+insert into public.practice_source_text (source_id, user_id, body) values ('10000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-00000000000a', 'text');
+select pg_temp.expect_fail($$insert into public.practice_source_text (source_id, user_id, body) values ('10000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-00000000000b', 'text')$$, 'source text filed under another dad');
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);
+select pg_temp.expect((select count(*) from public.practice_model_calls) = 1, 'dad A reads his own model calls');
+select pg_temp.expect((select count(*) from public.practice_source_text) = 1, 'dad A reads his own source text');
+select pg_temp.expect_fail($$insert into public.practice_model_calls (user_id, step, model, outcome) values (auth.uid(), 'distill', 'm', 'ok')$$, 'a dad writing his own model-call row');
+select pg_temp.expect_fail($$insert into public.practice_source_text (source_id, user_id, body) values ('10000000-0000-0000-0000-000000000001', auth.uid(), 'x')$$, 'a dad writing source text');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
+select pg_temp.expect((select count(*) from public.practice_model_calls) = 0, 'dad B sees none of dad A''s model calls');
+select pg_temp.expect((select count(*) from public.practice_source_text) = 0, 'dad B sees none of dad A''s source text');
+reset role;
 
 -- A dad answers his review and changes nothing else (Codex P2, PR #126).
 insert into public.practice_reviews (id, user_id, week_start, question) values
