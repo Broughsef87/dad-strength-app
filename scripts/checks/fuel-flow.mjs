@@ -29,7 +29,7 @@ import { changed, listUnchanged, snapshot } from '../../src/lib/fuel/version.ts'
 import { rotationEntries, sortedRotations } from '../../src/lib/fuel/rotation.ts'
 import { planIssueSentences } from '../../src/lib/fuel/planner.ts'
 import { customKey } from '../../src/lib/fuel/custom.ts'
-import { clearLine, draftList, draftSignature, haveUnit, lastTime, lineStates, listWith, markHave, putBack, setSome, someQty, startRows, stapleLines } from '../../src/lib/fuel/onhand.ts'
+import { clearLine, draftList, draftSignature, haveUnit, lastTime, lineStates, listWith, markHave, putBack, setSome, someQty, startRows, stapleLines, pantryBasics } from '../../src/lib/fuel/onhand.ts'
 import * as planBuilderModule from '../../src/components/fuel/PlanBuilder.tsx'
 import * as haveStepModule from '../../src/components/fuel/HaveStep.tsx'
 import * as intakeModule from '../../src/components/fuel/IntakeForm.tsx'
@@ -298,12 +298,16 @@ const show = (name, el) => { const s = { name, ...paint(el) }; screens.push(s); 
   assert(meat.length > 0 && meat.every((l) => step2.attrs.includes(`how much ${l.item} you have, in ${haveUnit(l)}`)) && meat.some((l) => haveUnit(l) === 'lb'), 'every meat and seafood line carries its "have some" box up front, in pounds')
   assert(other.every((l) => !step2.attrs.includes(`how much ${l.item} you have, in ${haveUnit(l)}`) && step2.attrs.includes(`you have some ${l.item}`)), 'every other line is a plain tap, with "some" one tap away')
   assert(!/<select|type="text"|type="search"/.test(step2.html) && (step2.html.match(/pill-volt/g) || []).length === 1 && /build my list/.test(step2.text), 'no search box and no picker — and one volt control: build my list')
-  assert((step2.html.match(/aria-pressed="true"/g) || []).length === 0 && new RegExp(`${draft.items.length + 1} to buy · 0 you have`).test(step2.text), 'with nothing saved, nothing opens ticked')
+  // FOR-440: pantry basics (spices, oil, garlic, rice) open ticked; nothing else does with nothing saved and no list before.
+  const basicSet = pantryBasics(meals)
+  const nBasic = draft.items.filter((l) => basicSet.has(l.item.trim().toLowerCase())).length
+  assert(nBasic > 0 && (step2.html.match(/aria-pressed="true"/g) || []).length === nBasic && new RegExp(`${draft.items.length + 1 - nBasic} to buy · ${nBasic} you have`).test(step2.text) && /usually have/.test(step2.text), 'with nothing saved, only the pantry basics open ticked')
   const savedStock = [{ item: 'rice', qty: 25, unit: 'lb' }, { item: meat[0].item, qty: 1, unit: haveUnit(meat[0]) }]
   const building = paint(have({ building: true }))
   assert(!/<(button|input)(?![^>]*disabled)[^>]*>/.test(building.html) && /building the list/.test(building.text), 'nothing on step 2 can be changed while a build is in flight — the build took the rows as they stood (Codex r3)')
   const preticked = show('step 2 — saved stock counts', have({ household: { ...andrew, inventory: savedStock } }))
-  assert((preticked.html.match(/aria-pressed="true"/g) || []).length === draft.items.filter((l) => l.item === 'rice').length && /buying /.test(preticked.text), 'what the saved stock covers opens ticked, and what it part-covers says what is still bought')
+  const tickedAtOpen = draft.items.filter((l) => l.item === 'rice' || basicSet.has(l.item.trim().toLowerCase())).length
+  assert((preticked.html.match(/aria-pressed="true"/g) || []).length === tickedAtOpen && /buying /.test(preticked.text), 'what the saved stock covers opens ticked (with the pantry basics), and what it part-covers says what is still bought')
   // FOR-281, Andrew 2026-10-12: saved stock opens ticked on every build — step 2 no longer hears whether a plan is newer than the save
   assert(!/still have/.test(preticked.text) && !/not counted yet/.test(preticked.text), 'saved stock is never offered back on a new build — it is already counted')
   {
@@ -315,7 +319,7 @@ const show = (name, el) => { const s = { name, ...paint(el) }; screens.push(s); 
   }
   // a rebuild still judges stock against the build being rebuilt: an ingredient that build never cooked is offered back, counted once and only on a tap
   const rebuilt = show('step 2 — a rebuild whose plan never cooked it', have({ household: { ...andrew, inventory: savedStock }, prior: { items: [{ item: 'rice' }], inventory: [] } }))
-  assert((rebuilt.html.match(/aria-pressed="true"/g) || []).length === draft.items.filter((l) => l.item === 'rice').length && rebuilt.text.includes(`still have 1 ${haveUnit(meat[0])}`) && /not counted yet/.test(rebuilt.text), 'on a rebuild, stock the rebuilt plan never showed is offered back by one tap — and what it did show opens ticked')
+  assert((rebuilt.html.match(/aria-pressed="true"/g) || []).length === tickedAtOpen && rebuilt.text.includes(`still have 1 ${haveUnit(meat[0])}`) && /not counted yet/.test(rebuilt.text), 'on a rebuild, stock the rebuilt plan never showed is offered back by one tap — and what it did show opens ticked')
 
   show('settings', createElement(IntakeForm, { initial: { ...andrew, inventory: [...savedStock, { item: 'onion', qty: 2, unit: 'each', covers: 'Produce:onion:each' }] }, meals, saving: false, onSave: () => {} }))
   const settings = screens[screens.length - 1]

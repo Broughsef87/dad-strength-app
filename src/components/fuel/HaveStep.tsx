@@ -18,13 +18,13 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Household, InventoryItem, ListItem, MealRow, Plan } from '../../lib/fuel/types'
 import { MEAT_SECTION, SECOND_TRIP_SECTION } from '../../lib/fuel/solve'
 import { isCustom, sectionsInOrder, type StapleRow } from '../../lib/fuel/custom'
-import { draftList, draftSignature, haveUnit, lastTime, lineStates, listWith, markHave, putBack, setSome, someQty, startRows, stapleLines, type PriorBuild } from '../../lib/fuel/onhand'
+import { draftList, draftSignature, haveUnit, lastTime, lineStates, listWith, markHave, pantryBasics, putBack, rememberRows, setSome, someQty, startRows, stapleLines, type LastBuild, type PriorBuild } from '../../lib/fuel/onhand'
 import { exactQty as fmtQty } from '../../lib/fuel/buyable'
 
 const NO_STAPLES: StapleRow[] = []
 const qtyText = (qty: number, unit: string) => fmtQty({ qty, unit })
 
-export default function HaveStep({ household, meals, plan, staples = NO_STAPLES, prior = null, building, resume, onHold, onBack, onBuild }: {
+export default function HaveStep({ household, meals, plan, staples = NO_STAPLES, prior = null, last = null, building, resume, onHold, onBack, onBuild }: {
   household: Household; meals: MealRow[]
   /** The nights step 1 settled on. */
   plan: Plan
@@ -33,6 +33,8 @@ export default function HaveStep({ household, meals, plan, staples = NO_STAPLES,
   building: boolean
   /** The build this one would rebuild — the lines its list was STORED with and the rows it was built with — or null when the build is a new one. What a rebuild lets stand is judged against it (onhand.ts, Codex r2). */
   prior?: PriorBuild | null
+  /** The newest build's stored list, or null when there has been none: what it covered opens covered again, and a pantry basic it was buying stays a need (FOR-440). */
+  last?: LastBuild | null
   /** What this same step 2 held when it was last on screen: it opens on that rather than on the saved stock, so leaving it loses nothing (Codex r1). */
   resume?: { rows: InventoryItem[]; skipped: string[]; draft: string }
   /** What is ticked, told to the page as it changes — so it survives however step 2 is left: the back button, the steps above, the gear (Codex r2). `draft` says which draft list it was ticked on. */
@@ -48,7 +50,9 @@ export default function HaveStep({ household, meals, plan, staples = NO_STAPLES,
   // Before this it counted only when saved after the newest plan (FOR-177).
   const counts = true
   const draft = useMemo(() => draftList(household, meals, plan), [household, meals, plan])
-  const opened = useMemo(() => startRows(household.inventory, draft.items, counts, prior), [household, draft, counts, prior])
+  const basics = useMemo(() => pantryBasics(meals), [meals])
+  const remembered = useMemo(() => rememberRows(startRows(household.inventory, draft.items, counts, prior), draft.items, basics, last), [household, draft, counts, prior, basics, last])
+  const opened = remembered.rows
   // What was held comes back only onto the draft it was ticked on: the same
   // lines at the same amounts (Codex r4).
   const signature = useMemo(() => draftSignature(draft.items), [draft])
@@ -99,7 +103,7 @@ export default function HaveStep({ household, meals, plan, staples = NO_STAPLES,
       <section className="tile p-5 space-y-2">
         <p className="eyebrow-mono">before you shop</p>
         <h2 className="text-[26px] lowercase">what do you already have?</h2>
-        <p className="text-sm text-muted-foreground">everything this menu needs, in store order. tap what is already in the kitchen and it comes off the list — tap again to put it back.</p>
+        <p className="text-sm text-muted-foreground">only what this menu cooks, in store order. spices, oil and what you had last time start ticked — tap anything you need to put it back on the list.</p>
         {offered && <p className="status-msg text-[12px]" role="status">some of what you had last time is not counted yet — it may have been eaten since. tap &quot;still have&quot; on what is still there.</p>}
       </section>
 
@@ -129,7 +133,7 @@ export default function HaveStep({ household, meals, plan, staples = NO_STAPLES,
                           : <span className="data-mono ml-2"><b>{fmtQty(l)}</b>{l.inferred && <span className="ml-1 text-muted-foreground">est.</span>}</span>}
                       </span>
                       <span className="shrink-0 text-[10px] lowercase text-muted-foreground">
-                        {got ? 'have it' : part && st ? `buying ${qtyText(st.buying, l.unit)}` : ''}
+                        {got ? (remembered.why.get(l.key) === 'last time' ? 'had it last time' : remembered.why.get(l.key) === 'pantry basic' ? 'usually have' : 'have it') : part && st ? `buying ${qtyText(st.buying, l.unit)}` : ''}
                       </span>
                     </button>
                     {!own && !box && (

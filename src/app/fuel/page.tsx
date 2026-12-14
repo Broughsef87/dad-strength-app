@@ -635,6 +635,11 @@ export default function FuelPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- rebuildOfCounted reads only what is listed here
     [plan, target, priorItems, priorRows, nextCycle, savedSince])
 
+  // FOR-440: the newest build step 2 remembers — its stored solver lines, as
+  // they stood. What it covered opens covered; a pantry basic it was buying
+  // stays a need. Null before the first build.
+  const last = useMemo(() => (list?.items ? { items: solverLines(list.items) } : null), [list])
+
   return (
     <div className="min-h-screen bg-background pb-36 [scroll-padding-bottom:96px]">
       <div className="max-w-md mx-auto px-4 pt-6 space-y-4">
@@ -741,7 +746,7 @@ export default function FuelPage() {
               {at === 'have' && household && drafted && (
                 <HaveStep key={haveKey} household={household} meals={meals} plan={drafted} staples={customOn ? staples : undefined}
                   building={busy}
-                  prior={prior} resume={had && had.for === haveKey ? had : undefined}
+                  prior={prior} last={last} resume={had && had.for === haveKey ? had : undefined}
                   onHold={(rows, skipped, draft) => setHad({ for: haveKey, rows, skipped, draft })} onBack={() => setStep('plan')}
                   onBuild={(rows, skipKeys, keepKeys) => void onBuild(drafted, { countInventory: true, onHand: rows, skipKeys, keepKeys, drawnFor: target })} />
               )}
