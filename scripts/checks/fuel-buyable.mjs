@@ -52,6 +52,11 @@ eq('the list formats amounts through buyableQty', /export const fmtQty = [^\n]*b
 const have = readFileSync(new URL('../../src/components/fuel/HaveStep.tsx', import.meta.url), 'utf8')
 eq('stock on hand stays exact', /exactQty as fmtQty/.test(have), true)
 
+// H2 step chips (Antigravity on #135): a done chip shows no locked tooltip, and a busy hold says it is busy.
+const fuelPage = readFileSync(new URL('../../src/app/fuel/page.tsx', import.meta.url), 'utf8')
+eq('a done chip carries no locked tooltip', /title=\{locked && !current && !done \? why : undefined\}/.test(fuelPage), true)
+eq('a chip held by a save says so, not a met prerequisite', /const why = busy \? 'one moment, saving' :/.test(fuelPage), true)
+
 if (fails.length) {
   console.error(`fuel-buyable: ${fails.length} of ${pass + fails.length} checks FAILED`)
   for (const f of fails) console.error('  - ' + f)
