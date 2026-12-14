@@ -26,6 +26,7 @@ for (const route of ['src/app/api/practice/drop-in/route.ts', 'src/app/api/pract
 }
 const page = read('src/app/practice/page.tsx')
 ok('the page sits behind PremiumGate', /<PremiumGate feature=/.test(page))
+ok('the desktop header links practice', /navItem\('practice', '\/practice', 'practice'\)/.test(read('src/components/AppHeader.tsx')))
 ok('the bottom nav has the practice tab', /\{ id: 'practice', label: 'practice', path: '\/practice', icon: \w+ \}/.test(read('src/components/BottomNav.tsx')))
 ok('the upgrade modal names Daily Practice', /^\s*'Daily Practice — /m.test(read('src/components/UpgradeModal.tsx')))
 

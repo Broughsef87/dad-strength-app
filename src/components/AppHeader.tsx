@@ -44,6 +44,7 @@ export default function AppHeader({ active }: AppHeaderProps) {
           {navItem('home', '/dashboard', 'hq')}
           {navItem('train', '/train', 'train')}
           {navItem('history', '/history', 'history')}
+          {navItem('practice', '/practice', 'practice')}
           {navItem('profile', '/profile', 'profile')}
           <button
             onClick={handleSignOut}
