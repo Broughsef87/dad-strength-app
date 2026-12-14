@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { motion } from 'framer-motion'
-import { Shield, Bot, User, Utensils } from 'lucide-react'
+import { Shield, Bot, User, Utensils, Lightbulb } from 'lucide-react'
 
 // Three tabs, matching what the app actually is. The four-pillar shell
 // (home/mind/body/spirit) advertised pillars the product never grew: it left
@@ -24,6 +24,8 @@ const NAV_ITEMS = [
   // Fuel — the Pro anchor (FOR-177 Phase 1). The surface exists now; the
   // page itself sits behind PremiumGate, so a free user reaches the gate.
   { id: 'fuel', label: 'fuel', path: '/fuel', icon: Utensils },
+  // Daily Practice (FOR-422): Pro, behind PremiumGate like Fuel.
+  { id: 'practice', label: 'practice', path: '/practice', icon: Lightbulb },
   { id: 'profile', label: 'profile', path: '/profile', icon: User },
 ]
 

@@ -20,6 +20,7 @@ const PRO_FEATURES = [
   'My Mission tracker + milestone check-ins',
   // Fuel (FOR-177) ships with this line: a promise Stripe can charge for, now kept.
   'Meal planner + shopping list — Fuel, built from what is on hand',
+  'Daily Practice — drop in a podcast, video or article, get one thing to do today',
 ]
 
 const CHECKOUT_FAILED = 'Checkout did not open. You have not been charged. Try again in a minute.'
