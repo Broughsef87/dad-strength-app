@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server'
 import { createClient } from '../../../../utils/supabase/server'
 import { createAdminClient } from '../../../../utils/supabase/admin'
 import { checkRateLimit } from '../../../../lib/rateLimit'
-import { chargeAiQuota, requireAiQuota } from '../../../../lib/entitlements'
+import { chargeAiQuota, requireAiQuota, requirePro } from '../../../../lib/entitlements'
 import { DropInError, dropIn } from '../../../../lib/practice/ingest'
 import { readUrl } from '../../../../lib/practice/read/fetch'
 import { runStep } from '../../../../lib/practice/model'
@@ -21,6 +21,9 @@ export async function POST(request: Request) {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  // Daily Practice is Pro (FOR-422): the server refuses, not only the page.
+  const gate = await requirePro(supabase, user.id)
+  if (gate) return gate
 
   const parsed = Body.safeParse(await request.json().catch(() => null))
   if (!parsed.success) return NextResponse.json({ error: 'Send a link or some text.' }, { status: 400 })

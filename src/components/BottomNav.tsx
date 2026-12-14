@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { motion } from 'framer-motion'
-import { Shield, Bot, User, Utensils } from 'lucide-react'
+import { Shield, Bot, User, Utensils, Lightbulb } from 'lucide-react'
 
 // Three tabs, matching what the app actually is. The four-pillar shell
 // (home/mind/body/spirit) advertised pillars the product never grew: it left
@@ -24,6 +24,8 @@ const NAV_ITEMS = [
   // Fuel — the Pro anchor (FOR-177 Phase 1). The surface exists now; the
   // page itself sits behind PremiumGate, so a free user reaches the gate.
   { id: 'fuel', label: 'fuel', path: '/fuel', icon: Utensils },
+  // Daily Practice (FOR-422): Pro, behind PremiumGate like Fuel.
+  { id: 'practice', label: 'practice', path: '/practice', icon: Lightbulb },
   { id: 'profile', label: 'profile', path: '/profile', icon: User },
 ]
 
@@ -32,7 +34,7 @@ export default function BottomNav() {
 
   return (
     <nav
-      className="tile pill fixed bottom-4 left-1/2 -translate-x-1/2 z-[100] flex items-center justify-around gap-1 px-4 py-1.5 w-[calc(100%-2rem)] max-w-sm"
+      className="tile pill fixed bottom-4 left-1/2 -translate-x-1/2 z-[100] flex items-center justify-around gap-0.5 px-2 py-1.5 w-[calc(100%-2rem)] max-w-sm"
       style={{ paddingBottom: 'calc(0.375rem + env(safe-area-inset-bottom))' }}
     >
       {NAV_ITEMS.map((item) => {
@@ -43,7 +45,7 @@ export default function BottomNav() {
           <Link
             key={item.id}
             href={item.path}
-            className="relative flex flex-col items-center gap-0.5 py-2 px-3 min-w-[60px]"
+            className="relative flex flex-1 min-w-0 flex-col items-center gap-0.5 py-2 px-1"
             aria-current={isActive ? 'page' : undefined}
           >
             <Icon

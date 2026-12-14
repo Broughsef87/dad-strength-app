@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { NextResponse } from 'next/server'
+import { requirePro } from '../../../../lib/entitlements'
 import { createClient } from '../../../../utils/supabase/server'
 import { checkRateLimit } from '../../../../lib/rateLimit'
 import { answerReview, removeHabit, setItemStatus, tryItem } from '../../../../lib/practice/actions'
@@ -20,6 +21,9 @@ export async function POST(request: Request) {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  // Daily Practice is Pro (FOR-422): the server refuses, not only the page.
+  const gate = await requirePro(supabase, user.id)
+  if (gate) return gate
 
   const parsed = Body.safeParse(await request.json().catch(() => null))
   if (!parsed.success) return NextResponse.json({ error: 'Invalid request.' }, { status: 400 })

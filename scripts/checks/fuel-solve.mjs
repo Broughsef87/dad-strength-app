@@ -570,7 +570,7 @@ assert(usableInventoryFraction(50) === 0.5, 'at 50% only half of meat on hand co
   assert(!/import .* from ['"](\.\.\/)*utils\/supabase|@supabase|openai|anthropic|fetch\(/.test(solve + readLF('src/lib/fuel/version.ts') + readLF('src/lib/fuel/ticks.ts')), 'the solver has no I/O and no AI')
   assert(!/Date\.now|new Date\(|Math\.random/.test(solve), 'the solver has no clock and no randomness')
   const nav = readLF('src/components/BottomNav.tsx')
-  assert(/\{ id: 'fuel', label: 'fuel', path: '\/fuel', icon: Utensils \}/.test(nav) && (nav.match(/\{ id: '/g) || []).length === 4, 'Fuel is the fourth BottomNav config entry')
+  assert(/\{ id: 'fuel', label: 'fuel', path: '\/fuel', icon: Utensils \}/.test(nav) && (nav.match(/\{ id: '/g) || []).length >= 4, 'Fuel is a BottomNav config entry')
   const page = readLF('src/app/fuel/page.tsx')
   assert(/<PremiumGate feature=/.test(page) && page.indexOf('<PremiumGate') < page.indexOf('<IntakeForm'), 'the Fuel page sits behind PremiumGate')
   const mw = readLF('src/middleware.ts')
