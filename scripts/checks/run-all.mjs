@@ -35,6 +35,7 @@ const SUITES = [
   ['daily practice drop-in (FOR-417, FOR-424)', 'practice-ingest.mjs'],
   ['daily practice actions (FOR-418, FOR-420)', 'practice-actions.mjs'],
   ['daily practice pro gate (FOR-422)', 'practice-pro-gate.mjs'],
+  ['fuel buyable amounts (FOR-439 H5)', 'fuel-buyable.mjs'],
   ['autoreg behaviour', 'autoreg-behaviour.mjs'],
   ['autoreg ratchet', 'autoreg-ratchet.mjs'],
   ['autoreg carry', 'autoreg-carry.mjs'],
