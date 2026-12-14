@@ -4,6 +4,7 @@
 // Its own file, so reverting the feature does not take the check with it.
 const P = '../../src/lib/practice/'
 const parse = await import(P + 'read/parse.ts')
+const fetchMod = await import(P + 'read/fetch.ts')
 const { isPublicAddress, assertPublicUrl } = await import(P + 'read/net.ts')
 const { dropIn, replyLines, distillProblems, DropInError } = await import(P + 'ingest.ts')
 const { config } = await import(P + 'config.ts')
@@ -29,6 +30,17 @@ ok('no captions: title only, no text', (() => { const r = parse.youtubeResult(pa
 ok('no captions and no title: unreadable', parse.youtubeResult({ ...page, title: null }, null).readState === 'unreadable')
 ok('oEmbed gives the title and channel', (() => { const m = parse.parseOEmbed('{"title":"Grip Strength","author_name":"Coach"}'); return m?.title === 'Grip Strength' && m.creator === 'Coach' })())
 ok('oEmbed error page is not a title', parse.parseOEmbed('<html>Bad Request</html>') === null && parse.parseOEmbed('{"title":""}') === null)
+{
+  const resp = (status, body) => ({ status, ok: status >= 200 && status < 300, json: async () => body })
+  const calls = []
+  const fake = (seq) => async (url, init) => { calls.push({ url, key: init?.headers?.['x-api-key'] }); return seq.shift() }
+  const words = 'one two three four five six seven eight nine ten '.repeat(6)
+  ok('supadata: no key, no call', await fetchMod.supadataTranscript('https://youtube.com/watch?v=a', '', fake([])) === null && calls.length === 0)
+  const t = await fetchMod.supadataTranscript('https://youtube.com/watch?v=a', 'k', fake([resp(200, { content: words })]))
+  ok('supadata: a transcript comes back as text, with the key sent', t?.startsWith('one two') && calls[0].key === 'k' && calls[0].url.includes('text=true') && calls[0].url.includes(encodeURIComponent('https://youtube.com/watch?v=a')))
+  ok('supadata: a long video is polled until the job completes', await fetchMod.supadataTranscript('https://youtube.com/watch?v=b', 'k', fake([resp(202, { jobId: 'j1' }), resp(200, { status: 'active' }), resp(200, { status: 'completed', content: words })]), 20_000) !== null)
+  ok('supadata: no captions (206) or an error falls back', await fetchMod.supadataTranscript('https://youtube.com/watch?v=c', 'k', fake([resp(206, {})])) === null && await fetchMod.supadataTranscript('https://youtube.com/watch?v=d', 'k', async () => { throw new Error('down') }) === null)
+}
 
 // ── Reddit ─────────────────────────────────────────────────────────────────
 const reddit = [
