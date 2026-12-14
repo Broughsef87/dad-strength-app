@@ -34,7 +34,7 @@ export default function BottomNav() {
 
   return (
     <nav
-      className="tile pill fixed bottom-4 left-1/2 -translate-x-1/2 z-[100] flex items-center justify-around gap-1 px-4 py-1.5 w-[calc(100%-2rem)] max-w-sm"
+      className="tile pill fixed bottom-4 left-1/2 -translate-x-1/2 z-[100] flex items-center justify-around gap-0.5 px-2 py-1.5 w-[calc(100%-2rem)] max-w-sm"
       style={{ paddingBottom: 'calc(0.375rem + env(safe-area-inset-bottom))' }}
     >
       {NAV_ITEMS.map((item) => {
@@ -45,7 +45,7 @@ export default function BottomNav() {
           <Link
             key={item.id}
             href={item.path}
-            className="relative flex flex-col items-center gap-0.5 py-2 px-3 min-w-[60px]"
+            className="relative flex flex-1 min-w-0 flex-col items-center gap-0.5 py-2 px-1"
             aria-current={isActive ? 'page' : undefined}
           >
             <Icon
