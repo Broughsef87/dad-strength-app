@@ -39,7 +39,7 @@
 // on a superseded list, and that old page shows the refusal as "not saved ·
 // tap again" until it reloads. Nothing is lost that was not already dead.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Settings } from 'lucide-react'
+import { Check, Settings } from 'lucide-react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '../../utils/supabase/client'
 import BottomNav from '../../components/BottomNav'
@@ -57,7 +57,7 @@ import {
 import { customKey, isCustom, solverLines, stapleIdFromKey, type StapleRow } from '../../lib/fuel/custom'
 import type { OwnMealDraft } from '../../lib/fuel/ownMeal'
 import { changed, inventoryFresh, listUnchanged } from '../../lib/fuel/version'
-import { buildShoppingList, householdFor, inventoryWarnings, validatePlan } from '../../lib/fuel/solve'
+import { buildShoppingList, cycleWeeks, householdFor, inventoryWarnings, validatePlan } from '../../lib/fuel/solve'
 import { activeCycle, cycleKeyFor, expired, newestVersion, nextCycleKey, nextCycleStart, planningMode, rebuildKey, upcomingCycle, type CycleRow } from '../../lib/fuel/cycle'
 import { builderStart, builderStartRotation } from '../../lib/fuel/rotation'
 import { planIssueSentences } from '../../lib/fuel/planner'
@@ -65,7 +65,13 @@ import { planIssueSentences } from '../../lib/fuel/planner'
 // 'intake' is settings, behind the gear. The three steps of the flow, in order,
 // are 'plan' (pick the menu), 'have' (what do you already have?) and 'list'.
 type Step = 'intake' | 'plan' | 'have' | 'list'
-const FLOW: Array<{ step: Step; label: string }> = [{ step: 'plan', label: 'the menu' }, { step: 'have', label: 'what you have' }, { step: 'list', label: 'your list' }]
+const FLOW: Array<{ step: Step; label: string; short: string }> = [{ step: 'plan', label: 'the menu', short: 'menu' }, { step: 'have', label: 'what you have', short: 'have' }, { step: 'list', label: 'your list', short: 'list' }]
+
+/** "dec 14" from a YYYY-MM-DD week start, read as a local calendar date. */
+const weekOfLabel = (ymd: string) => {
+  const [y, m, d] = ymd.split('-').map(Number)
+  return new Date(y, (m ?? 1) - 1, d ?? 1).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }).toLowerCase()
+}
 
 const asCycle = (p: PlanRow): CycleRow => ({ week_start: p.week_start, version: p.version, shop_cadence_days: Number(p.rules_snapshot?.shop_cadence_days ?? 7) })
 
@@ -634,9 +640,9 @@ export default function FuelPage() {
       <div className="max-w-md mx-auto px-4 pt-6 space-y-4">
         <header className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <p className="eyebrow-mono">fuel · phase 1</p>
-            <h1 className="text-2xl lowercase mt-1">automate the noise</h1>
-            <p className="text-[12px] text-muted-foreground">Sunday: pick the menu, tick what you already have, shop the list.</p>
+            {/* FOR-439 M4: say which week and how far it reaches, not how-to copy. */}
+            <p className="eyebrow-mono">fuel · week of {weekOfLabel(plan?.week_start ?? buildTarget(new Date()))}</p>
+            <h1 className="text-2xl lowercase mt-1">dinners for the next {household && cycleWeeks(household) === 2 ? 'two weeks' : 'week'}</h1>
           </div>
           {!loading && !notReady && household && (
             <button type="button" className="pill-quiet shrink-0 w-10 h-10 flex items-center justify-center" aria-label="settings" aria-pressed={at === 'intake'} disabled={busy}
@@ -661,20 +667,31 @@ export default function FuelPage() {
                   {household && <button type="button" className="pill-quiet px-3 py-1.5 text-[12px] lowercase" onClick={() => setStep(list && !stale ? 'list' : 'plan')}>back</button>}
                 </div>
               ) : (
-                <nav className="flex items-center gap-2" aria-label="fuel steps">
-                  <p className="data-mono shrink-0 mr-1"><b>{flowAt + 1}</b> of {FLOW.length}</p>
-                  {FLOW.map(({ step: s, label }) => (
-                    <button key={s} type="button" onClick={() => setStep(s)} aria-current={at === s ? 'step' : undefined}
-                      // Step 2 is reached only through "use this menu", which is what settles the
-                      // nights it lists: from anywhere else the tap would open a menu the athlete
-                      // has since changed (Codex r2).
-                      // And nowhere while a build or a save is in flight: what it lands on is
-                      // the page it left, and an edit made meanwhile would be thrown away (Codex r10).
-                      disabled={busy || (s === 'plan' && !household) || (s === 'have' && at !== 'have') || (s === 'list' && !list)}
-                      className={`pill-quiet px-3 py-1.5 text-[12px] lowercase ${at === s ? 'font-semibold' : 'text-muted-foreground'}`}>
-                      {label}
-                    </button>
-                  ))}
+                <nav className="flex items-center gap-1.5" aria-label="fuel steps">
+                  {/* FOR-439 H2: each chip says where it stands. Current is an ink fill,
+                      done carries a check, locked recedes to concrete and says why. The
+                      "1 of 3" counter is gone: the chips are the count. */}
+                  {FLOW.map(({ step: s, label, short }, n) => {
+                    // Step 2 is reached only through "use this menu", which is what settles the
+                    // nights it lists: from anywhere else the tap would open a menu the athlete
+                    // has since changed (Codex r2).
+                    // And nowhere while a build or a save is in flight: what it lands on is
+                    // the page it left, and an edit made meanwhile would be thrown away (Codex r10).
+                    const locked = busy || (s === 'plan' && !household) || (s === 'have' && at !== 'have') || (s === 'list' && !list)
+                    const current = at === s
+                    const done = !current && n < flowAt
+                    // While a build or save runs every chip is held, whatever its prerequisites; say that, not a step the athlete already did.
+                    const why = busy ? 'one moment, saving' : s === 'list' ? 'build the list first' : s === 'have' ? 'pick a menu first' : 'set up your household first'
+                    return (
+                      <button key={s} type="button" onClick={() => setStep(s)} aria-current={at === s ? 'step' : undefined}
+                        disabled={busy || (s === 'plan' && !household) || (s === 'have' && at !== 'have') || (s === 'list' && !list)} aria-disabled={locked || undefined} title={locked && !current && !done ? why : undefined}
+                        aria-label={`${label}${current ? ', current step' : done ? ', done' : locked ? `, locked: ${why}` : ''}`}
+                        className={`pill px-3 py-1.5 text-[12px] lowercase inline-flex items-center gap-1 whitespace-nowrap ${current ? 'bg-foreground text-background font-semibold' : locked ? 'pill-quiet text-muted-foreground' : 'pill-quiet'}`}>
+                        {done && <Check size={12} aria-hidden="true" />}
+                        <span className="sm:hidden">{short}</span><span className="hidden sm:inline">{label}</span>
+                      </button>
+                    )
+                  })}
                 </nav>
               )}
               {error && <div className="status-msg danger text-[12px]" role="alert">{error}</div>}
