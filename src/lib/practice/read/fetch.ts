@@ -99,7 +99,7 @@ export async function supadataTranscript(
   const timed = (url: string) => fetchFn(url, { headers, signal: AbortSignal.timeout(Math.max(1_000, budgetMs - (Date.now() - started))) })
   const text = (c: unknown) => (typeof c === 'string' && c.trim() ? c.replace(/\s+/g, ' ').trim() : null)
   try {
-    const r = await timed(`https://api.supadata.ai/v1/transcript?url=${encodeURIComponent(canonical)}&text=true&mode=auto`)
+    const r = await timed(`https://api.supadata.ai/v1/transcript?url=${encodeURIComponent(canonical)}&text=true&mode=native`)
     if (r.status === 200) return text(((await r.json()) as { content?: unknown }).content)
     if (r.status !== 202) { console.warn('[practice-read] supadata', r.status); return null }
     const { jobId } = (await r.json()) as { jobId?: string }
