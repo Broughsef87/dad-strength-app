@@ -17,6 +17,12 @@ import type { Household, MealRow } from '../../lib/fuel/types'
 import { isOwn } from '../../lib/fuel/ownMeal'
 import { formatQuantity, mealSteps, recipeLines, recipeServings } from '../../lib/fuel/recipe'
 
+/** "for 2 people · makes 3 servings (1 left over)" — FOR-439 M4. */
+export function servingsLine(people: number, cooked: number): string {
+  const left = cooked - people
+  return `for ${people} ${people === 1 ? 'person' : 'people'} · makes ${cooked} serving${cooked === 1 ? '' : 's'}${left > 0 ? ` (${left} left over)` : ''}`
+}
+
 export default function RecipeView({ meal, household, servings, onClose }: {
   meal: MealRow
   household: Household
@@ -35,21 +41,22 @@ export default function RecipeView({ meal, household, servings, onClose }: {
 
   return (
     <section className="tile p-5 space-y-4" aria-label={`recipe for ${meal.name.toLowerCase()}`}>
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="eyebrow-mono">the recipe</p>
-          <h2 ref={top} tabIndex={-1} className="text-[22px] lowercase mt-1 outline-none scroll-mt-4">{meal.name}</h2>
-        </div>
-        <button type="button" className="pill-quiet px-3 py-1.5 text-[12px] lowercase shrink-0" onClick={onClose}>back</button>
+      {/* FOR-439 M5: the way back is its own 44px row, so a long meal name
+          never squeezes it; the title is 22px on a phone, larger above. */}
+      <button type="button" className="min-h-[44px] -mt-2 -ml-1 px-1 text-[13px] lowercase text-muted-foreground hover:text-foreground flex items-center" onClick={onClose}>‹ nights</button>
+      <div className="min-w-0">
+        <p className="eyebrow-mono">the recipe</p>
+        <h2 ref={top} tabIndex={-1} className="text-[22px] sm:text-[28px] leading-tight lowercase mt-1 outline-none scroll-mt-4">{meal.name}</h2>
       </div>
 
       <p className="data-mono">
-        <b>{meal.active_cook_minutes}</b> min active{meal.total_minutes ? <> · <b>{meal.total_minutes}</b> min total</> : null} · <b>{cooked}</b> serving{cooked === 1 ? '' : 's'}
+        <b>{meal.active_cook_minutes}</b> min active{meal.total_minutes ? <> · <b>{meal.total_minutes}</b> min total</> : null}
       </p>
       {meal.rotation_note && <p className="text-sm text-muted-foreground">{meal.rotation_note}</p>}
 
       <div className="space-y-2">
-        <p className="eyebrow-mono-sm px-1">what goes in · for {cooked} serving{cooked === 1 ? '' : 's'}, {household.people_count} eating</p>
+        {/* FOR-439 M4: say who it feeds and what is left, in that order. */}
+        <p className="eyebrow-mono-sm px-1">what goes in · {servingsLine(household.people_count, cooked)}</p>
         <ul className="space-y-1.5">
           {lines.map((l) => (
             <li key={`${l.item}|${l.unit}`} className="row-recessed flex items-baseline justify-between gap-3 px-3.5 py-2.5">
@@ -58,7 +65,7 @@ export default function RecipeView({ meal, household, servings, onClose }: {
             </li>
           ))}
         </ul>
-        {estimates && <p className="text-[11px] text-muted-foreground px-1">est. = a quantity nobody has measured yet. The first time you cook it is the measurement.</p>}
+        {estimates && <p className="text-[11px] text-muted-foreground px-1">est. = not measured yet; your first cook measures it.</p>}
       </div>
 
       <div className="space-y-2">

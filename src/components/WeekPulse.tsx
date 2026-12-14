@@ -104,10 +104,12 @@ export function WeekPulseView({
   const last = board.lastSession
   const lastInRun = last != null && sessions.length > 0 && sessions[sessions.length - 1].key === last.key
 
-  const cells: { label: string; value: number; sets: number }[] = [
-    { label: (programName ?? 'this program').toLowerCase(), value: board.program, sets: board.programSets },
-    { label: currentWeek != null ? `week ${currentWeek}` : 'this week', value: board.thisWeek, sets: board.thisWeekSets },
-    { label: 'last session', value: last?.tonnage ?? 0, sets: last?.sets ?? 0 },
+  // FOR-439 M7: on a phone the three 30px numbers ran together ("185.2k38.5k4.8k").
+  // Under 420px they sit 2 + 1 with short labels; wider, three across as before.
+  const cells: { label: string; short: string; value: number; sets: number }[] = [
+    { label: (programName ?? 'this program').toLowerCase(), short: (programName ?? 'program').toLowerCase().split(/\s+/)[0], value: board.program, sets: board.programSets },
+    { label: currentWeek != null ? `week ${currentWeek}` : 'this week', short: currentWeek != null ? `wk ${currentWeek}` : 'week', value: board.thisWeek, sets: board.thisWeekSets },
+    { label: 'last session', short: 'last', value: last?.tonnage ?? 0, sets: last?.sets ?? 0 },
   ]
 
   return (
@@ -119,10 +121,10 @@ export function WeekPulseView({
       </div>
       <p className="eyebrow-mono mt-2">all time · {board.allTimeSets.toLocaleString('en-US')} sets</p>
 
-      <div className="grid grid-cols-3 gap-3 mt-5">
+      <div className="grid grid-cols-2 min-[420px]:grid-cols-3 gap-x-3 gap-y-4 mt-5">
         {cells.map(c => (
           <div key={c.label} className="min-w-0">
-            <p className="eyebrow-mono eyebrow-mono-sm truncate">{c.label}</p>
+            <p className="eyebrow-mono eyebrow-mono-sm truncate"><span className="min-[420px]:hidden">{c.short}</span><span className="hidden min-[420px]:inline">{c.label}</span></p>
             <p className="stat-num text-[30px] mt-1">{kilo(c.value)}</p>
             <p className="eyebrow-mono eyebrow-mono-sm mt-1">{c.sets} {c.sets === 1 ? 'set' : 'sets'}</p>
           </div>

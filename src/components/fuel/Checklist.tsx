@@ -11,6 +11,7 @@ import { Check, CloudOff, Loader2, RefreshCw } from 'lucide-react'
 import type { ListItem } from '../../lib/fuel/types'
 import { SECOND_TRIP_SECTION, STOCKED_SECTION } from '../../lib/fuel/solve'
 import { isCustom, sectionsInOrder } from '../../lib/fuel/custom'
+import { buyableQty } from '../../lib/fuel/buyable'
 import { acknowledge, adopt, drop, enqueue, hold, nextExpiry, orphans, outboxKey, outboxPrefix, ORPHAN_AFTER_MS, outstanding, pendingFor, progress, reconcile, released, render, type StoredOutbox, type TickIntent } from '../../lib/fuel/ticks'
 
 // Keys with a write in flight, PER LIST and shared across mounts: a checklist
@@ -144,11 +145,8 @@ function ownKeyPresent(listId: string): boolean {
   try { return localStorage.getItem(outboxKey(listId, tabId())) !== null } catch { return true }
 }
 
-export const fmtQty = (i: Pick<ListItem, 'qty' | 'unit'>) => {
-  const q = Number.isInteger(i.qty) ? String(i.qty) : i.qty.toFixed(1).replace(/\.0$/, '')
-  if (i.unit === 'oz' && i.qty >= 16) return `${q} oz · ${(i.qty / 16).toFixed(1).replace(/\.0$/, '')} lb`
-  return `${q} ${i.unit}`
-}
+/** A list row's amount as you buy it (FOR-439 H5): whole onions, cartons, cans. The recipe keeps exact amounts. */
+export const fmtQty = (i: Pick<ListItem, 'qty' | 'unit'> & { item?: string }) => buyableQty(i)
 
 export default function Checklist({ listId, version, versions, items: rowItems, sectionOrder, onRowItems, send, refetch, onRegenerate, onRemoveCustom, onStopStaple, paused = false }: {
   listId: string
@@ -346,7 +344,7 @@ export default function Checklist({ listId, version, versions, items: rowItems, 
           <div>
             <p className="eyebrow-mono">the list · v{version}{versions.length > 1 ? ` · ${versions.length} versions kept` : ''}</p>
             <p className="stat-num text-[44px] mt-1">{p.done}<span className="text-muted-foreground">/{p.total}</span></p>
-            <p className="text-[11px] text-muted-foreground lowercase">saved on the row · {p.total - p.done} to go</p>
+            <p className="text-[11px] text-muted-foreground lowercase">{p.total - p.done} to buy · ticks save automatically</p>
           </div>
           <button type="button" onClick={onRegenerate} className="pill-quiet px-3 py-2 text-[12px] lowercase flex items-center gap-1.5">
             <RefreshCw size={12} aria-hidden="true" /> change the menu
@@ -365,7 +363,7 @@ export default function Checklist({ listId, version, versions, items: rowItems, 
             `est.` fixed the marker and left the explanation contradicting it
             (Codex r2). The legend says what the marker means and claims
             nothing about the lines that lack it. */}
-        {estimates && <p className="text-[11px] text-muted-foreground mt-2">est. = a quantity nobody has measured yet. The first time you cook it is the measurement.</p>}
+        {estimates && <p className="text-[11px] text-muted-foreground mt-2">est. = not measured yet; your first cook measures it.</p>}
       </div>
 
       {sections.map((s) => (

@@ -19,7 +19,7 @@ import type { Household, InventoryItem, ListItem, MealRow, Plan } from '../../li
 import { MEAT_SECTION, SECOND_TRIP_SECTION } from '../../lib/fuel/solve'
 import { isCustom, sectionsInOrder, type StapleRow } from '../../lib/fuel/custom'
 import { draftList, draftSignature, haveUnit, lastTime, lineStates, listWith, markHave, putBack, setSome, someQty, startRows, stapleLines, type PriorBuild } from '../../lib/fuel/onhand'
-import { fmtQty } from './Checklist'
+import { exactQty as fmtQty } from '../../lib/fuel/buyable'
 
 const NO_STAPLES: StapleRow[] = []
 const qtyText = (qty: number, unit: string) => fmtQty({ qty, unit })
