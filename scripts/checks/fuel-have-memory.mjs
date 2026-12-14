@@ -55,7 +55,7 @@ ok('one tap puts a basic back on the list', (() => { const l = basicLines[0]; co
 const salmon = draft.items.find((l) => /salmon/.test(l.item))
 const garlic = draft.items.find((l) => norm(l.item) === 'garlic')
 ok('fixture has salmon and garlic on the draft', !!salmon && !!garlic)
-const lastItems = draft.items.map((l) => ({ item: l.item, stocked: l === salmon }))
+const lastItems = draft.items.map((l) => ({ item: l.item, stocked: l === salmon, stocked_reason: l === salmon ? 'you have it' : undefined }))
 const second = rememberRows(startRows([], draft.items, true), draft.items, basics, { items: lastItems })
 const secondStates = lineStates(draft.items, listWith(hh, meals, plan, second.rows))
 ok('what he had last time opens had', secondStates.get(salmon.key)?.have && second.why.get(salmon.key) === 'last time')
@@ -77,6 +77,13 @@ ok('startRows withholds the rice on that rebuild', withheld.length === 0)
 const rb = rememberRows(withheld, draft.items, basics, { items: [{ item: 'salmon', stocked: false }] }, savedRice)
 ok('a basic with saved stock is left to the stock and its "still have" offer, not ticked', !rb.why.has(rice.key) && !rb.rows.some((r) => r.covers === rice.key))
 ok('without saved stock the same basic still opens ticked', rememberRows(withheld, draft.items, basics, { items: [{ item: 'salmon', stocked: false }] }, []).why.get(rice.key) === 'pantry basic')
+
+// Review, head c5ddb77: a line last time's STOCK covered is not memory. Stock
+// deleted in settings since must not come back as "had it last time".
+const byStock = rememberRows([], draft.items, basics, { items: draft.items.map((l) => ({ item: l.item, stocked: l === salmon, stocked_reason: l === salmon ? '1 lb on hand' : undefined })) }, [])
+ok('a line covered by stock last time is not remembered once the stock is gone', !byStock.why.has(salmon.key))
+const solved = listWith(hh, meals, plan, second.rows)
+ok('the solver marks a ticked line with the reason memory reads', solved.items.find((l) => l.key === salmon.key)?.stocked_reason === 'you have it')
 
 // Wired: HaveStep runs the chain and the page hands it the newest list.
 const hs = read('src/components/fuel/HaveStep.tsx'), pg = read('src/app/fuel/page.tsx')

@@ -14,7 +14,7 @@
 //
 // Pure: rows in, rows out. No I/O, no clock.
 import type { Household, InventoryItem, ListItem, MealRow, Plan, ShoppingList } from './types'
-import { buildShoppingList, householdFor } from './solve'
+import { buildShoppingList, householdFor, HAVE_IT_REASON } from './solve'
 import { customKey, type StapleRow } from './custom'
 
 const norm = (s: string) => s.trim().toLowerCase()
@@ -248,7 +248,7 @@ export function pantryBasics(meals: Pick<MealRow, 'ingredients'>[]): Set<string>
 }
 
 /** The build step 2 remembers: the solver lines its list was stored with, as they stood. */
-export interface LastBuild { items: Pick<ListItem, 'item' | 'stocked'>[] }
+export interface LastBuild { items: Pick<ListItem, 'item' | 'stocked' | 'stocked_reason'>[] }
 
 /** Why a line opened ticked without a tap, for the small label on it. */
 export type Remembered = 'last time' | 'pantry basic'
@@ -265,7 +265,10 @@ export function rememberRows(rows: InventoryItem[], draft: Pick<ListItem, 'key' 
   // (review, head 7edf3bd).
   const stocked = new Set(saved.filter((r) => !isTick(r)).map((r) => norm(r.item)))
   const had = new Set<string>(), shown = new Set<string>()
-  for (const l of last?.items ?? []) { shown.add(norm(l.item)); if (l.stocked) had.add(norm(l.item)) }
+  // "Had" is a line HE ticked — covered by a tick, the solver's HAVE_IT_REASON.
+  // A line saved stock covered is the stock's say: stock deleted in settings
+  // since is gone, and memory must not bring it back (review, head c5ddb77).
+  for (const l of last?.items ?? []) { shown.add(norm(l.item)); if (l.stocked && l.stocked_reason === HAVE_IT_REASON) had.add(norm(l.item)) }
   // A line he was buying last time, on any trip, is a need — even if another
   // line of the same ingredient was covered.
   const needed = new Set((last?.items ?? []).filter((l) => !l.stocked).map((l) => norm(l.item)))
