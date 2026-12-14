@@ -188,8 +188,10 @@ export default function PracticePage() {
                 <textarea id="drop" value={drop} onChange={e => setDrop(e.target.value)} rows={2} maxLength={200_000}
                   placeholder="youtube, reddit, x, an article, or the text itself"
                   className="w-full mt-2 row-recessed p-3 text-sm resize-y focus:outline-none" />
+                {/* The page's one volt control (FOR-418, Andrew: "it needs some volt"):
+                    adding a source is the action this page exists for. */}
                 <button type="button" onClick={addSource} disabled={adding || !drop.trim()}
-                  className="pill-quiet w-full mt-3 py-2.5 text-sm disabled:text-muted-foreground">
+                  className="pill-volt w-full mt-3 py-2.5 text-sm lowercase disabled:saturate-[.15]">
                   {adding ? 'reading it…' : 'add'}
                 </button>
                 {dropLines.length > 0 && (
@@ -238,7 +240,7 @@ export default function PracticePage() {
                 <div className="flex flex-wrap gap-1.5" role="group" aria-label="status">
                   {(['all', ...STATUSES] as const).map(s => (
                     <button key={s} type="button" aria-pressed={status === s} onClick={() => setStatus(s)}
-                      className={`pill text-xs px-3 py-1.5 ${status === s ? 'bg-foreground text-background' : 'pill-quiet'}`}>
+                      className={`pill text-xs px-3 py-1.5 ${status === s ? 'bg-brand text-brand-ink' : 'pill-quiet'}`}>
                       {s}{s !== 'all' ? ` · ${counts[s]}` : ''}
                     </button>
                   ))}
@@ -246,7 +248,7 @@ export default function PracticePage() {
                 <div className="flex flex-wrap gap-1.5" role="group" aria-label="topic">
                   {(['all', ...TOPICS] as const).map(t => (
                     <button key={t} type="button" aria-pressed={topic === t} onClick={() => setTopic(t)}
-                      className={`pill text-[11px] px-2.5 py-1 ${topic === t ? 'bg-foreground text-background' : (t === 'all' ? 'pill-quiet' : `chip-cat ${TOPIC_CHIP[t]}`)}`}>
+                      className={`pill text-[11px] px-2.5 py-1 ${topic === t ? 'bg-brand text-brand-ink' : (t === 'all' ? 'pill-quiet' : `chip-cat ${TOPIC_CHIP[t]}`)}`}>
                       {t}
                     </button>
                   ))}
@@ -303,7 +305,7 @@ export default function PracticePage() {
                               className="pill-quiet text-xs px-3 py-1.5">
                               {SLOTS.map(s => <option key={s} value={s}>{s}</option>)}
                             </select>
-                            <button type="button" className="pill-quiet text-xs px-3 py-1.5" disabled={busy !== null}
+                            <button type="button" className="pill-volt text-xs px-3 py-1.5 lowercase disabled:saturate-[.15]" disabled={busy !== null}
                               onClick={() => act(key, { action: 'try', id: i.id, slot })}>try it</button>
                           </>
                         )}
