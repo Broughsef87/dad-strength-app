@@ -37,6 +37,9 @@ export interface Entitlement {
 export const AI_DAILY_LIMITS: Record<string, { free: number; pro: number }> = {
   'morning-protocol': { free: 1, pro: 30 },
   'squeeze-generate': { free: 2, pro: 60 },
+  // Daily Practice drop-ins (FOR-424). Configurable defaults; Pro gating of the
+  // whole feature is FOR-422. Each drop-in is at most two model calls.
+  'practice-drop-in': { free: 3, pro: 40 },
 }
 
 // "Per day" for someone who does this every morning. A rolling 24 hours
