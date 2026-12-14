@@ -51,7 +51,7 @@ export default function HaveStep({ household, meals, plan, staples = NO_STAPLES,
   const counts = true
   const draft = useMemo(() => draftList(household, meals, plan), [household, meals, plan])
   const basics = useMemo(() => pantryBasics(meals), [meals])
-  const remembered = useMemo(() => rememberRows(startRows(household.inventory, draft.items, counts, prior), draft.items, basics, last), [household, draft, counts, prior, basics, last])
+  const remembered = useMemo(() => rememberRows(startRows(household.inventory, draft.items, counts, prior), draft.items, basics, last, household.inventory), [household, draft, counts, prior, basics, last])
   const opened = remembered.rows
   // What was held comes back only onto the draft it was ticked on: the same
   // lines at the same amounts (Codex r4).

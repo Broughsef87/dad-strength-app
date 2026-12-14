@@ -67,9 +67,20 @@ const typed = [{ item: salmon.item, qty: 0.25, unit: 'lb' }]
 const withStock = rememberRows(typed, draft.items, basics, { items: lastItems })
 ok('a line with stock of its own is left to the stock, not ticked whole', !withStock.why.has(salmon.key) && withStock.rows.filter((r) => norm(r.item) === norm(salmon.item)).length === 1)
 
+// Review, head 7edf3bd: on a rebuild whose plan never cooked rice, saved rice
+// is withheld by startRows and offered back — memory must not tick it whole.
+const rice = draft.items.find((l) => norm(l.item) === 'rice')
+ok('fixture menu cooks rice', !!rice)
+const savedRice = [{ item: 'rice', qty: 1, unit: 'cup dry' }]
+const withheld = startRows(savedRice, draft.items, true, { items: [{ item: 'salmon' }], inventory: [] })
+ok('startRows withholds the rice on that rebuild', withheld.length === 0)
+const rb = rememberRows(withheld, draft.items, basics, { items: [{ item: 'salmon', stocked: false }] }, savedRice)
+ok('a basic with saved stock is left to the stock and its "still have" offer, not ticked', !rb.why.has(rice.key) && !rb.rows.some((r) => r.covers === rice.key))
+ok('without saved stock the same basic still opens ticked', rememberRows(withheld, draft.items, basics, { items: [{ item: 'salmon', stocked: false }] }, []).why.get(rice.key) === 'pantry basic')
+
 // Wired: HaveStep runs the chain and the page hands it the newest list.
 const hs = read('src/components/fuel/HaveStep.tsx'), pg = read('src/app/fuel/page.tsx')
-ok('HaveStep opens on rememberRows over startRows', /rememberRows\(startRows\(household\.inventory, draft\.items, counts, prior\), draft\.items, basics, last\)/.test(hs))
+ok('HaveStep opens on rememberRows over startRows', /rememberRows\(startRows\(household\.inventory, draft\.items, counts, prior\), draft\.items, basics, last, household\.inventory\)/.test(hs))
 ok('the page passes the newest stored list as last', /last=\{last\}/.test(pg) && /solverLines\(list\.items\)/.test(pg))
 
 console.log(`fuel have memory: ${pass} passed, ${fails.length} failed`)

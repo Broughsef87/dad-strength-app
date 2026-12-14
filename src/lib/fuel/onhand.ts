@@ -256,9 +256,14 @@ export type Remembered = 'last time' | 'pantry basic'
 /**
  * The rows step 2 opens with once memory and pantry basics are applied, and
  * which lines they ticked. Only a line nothing on hand touches yet is ticked:
- * a line with stock or a tick of its own is already what he said.
+ * a line with stock (saved or typed) or a tick of its own is already what he said.
  */
-export function rememberRows(rows: InventoryItem[], draft: Pick<ListItem, 'key' | 'item' | 'qty' | 'unit'>[], basics: Set<string>, last: LastBuild | null): { rows: InventoryItem[]; why: Map<string, Remembered> } {
+export function rememberRows(rows: InventoryItem[], draft: Pick<ListItem, 'key' | 'item' | 'qty' | 'unit'>[], basics: Set<string>, last: LastBuild | null, saved: InventoryItem[] = []): { rows: InventoryItem[]; why: Map<string, Remembered> } {
+  // Saved stock is startRows' business, counted or offered back. An ingredient
+  // with saved stock is never ticked here, even where startRows withheld it on
+  // a rebuild: a tick would cover the whole line over the "still have" offer
+  // (review, head 7edf3bd).
+  const stocked = new Set(saved.filter((r) => !isTick(r)).map((r) => norm(r.item)))
   const had = new Set<string>(), shown = new Set<string>()
   for (const l of last?.items ?? []) { shown.add(norm(l.item)); if (l.stocked) had.add(norm(l.item)) }
   // A line he was buying last time, on any trip, is a need — even if another
@@ -268,7 +273,7 @@ export function rememberRows(rows: InventoryItem[], draft: Pick<ListItem, 'key' 
   let next = rows
   for (const line of draft) {
     const k = norm(line.item)
-    if (next.some((r) => (isTick(r) ? r.covers === line.key : norm(r.item) === k))) continue
+    if (stocked.has(k) || next.some((r) => (isTick(r) ? r.covers === line.key : norm(r.item) === k))) continue
     const reason: Remembered | null = had.has(k) && !needed.has(k) ? 'last time' : basics.has(k) && !shown.has(k) ? 'pantry basic' : null
     if (!reason) continue
     next = markHave(next, line)
