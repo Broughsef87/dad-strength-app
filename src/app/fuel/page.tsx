@@ -630,7 +630,7 @@ export default function FuelPage() {
     [plan, target, priorItems, priorRows, nextCycle, savedSince])
 
   return (
-    <div className="min-h-screen bg-background pb-28">
+    <div className="min-h-screen bg-background pb-36 [scroll-padding-bottom:96px]">
       <div className="max-w-md mx-auto px-4 pt-6 space-y-4">
         <header className="flex items-start justify-between gap-3">
           <div className="min-w-0">
@@ -658,7 +658,7 @@ export default function FuelPage() {
               {at === 'intake' ? (
                 <div className="flex items-center justify-between gap-3">
                   <p className="eyebrow-mono">settings{household ? '' : ' · first, who is eating'}</p>
-                  {household && <button type="button" className="pill-quiet px-3 py-1.5 text-[12px] lowercase" onClick={() => setStep(list && !stale ? 'list' : 'plan')}>back</button>}
+                  {household && <button type="button" className="pill-quiet px-3 min-h-[44px] min-w-[44px] text-[12px] lowercase" onClick={() => setStep(list && !stale ? 'list' : 'plan')}>back</button>}
                 </div>
               ) : (
                 <nav className="flex items-center gap-2" aria-label="fuel steps">
@@ -709,7 +709,7 @@ export default function FuelPage() {
                   cycles={{ history: recent, targetStart: buildTarget(new Date()), cadenceDays: household.shop_cadence_days }} onSaveMeal={onSaveMeal} onRetireMeal={onRetireMeal} libraryStale={libraryStale} savingMeal={mealSaving} />
               )}
               {at === 'plan' && household && liveCycle && !(ahead || nextCycle) && (
-                <button type="button" className="text-[12px] text-muted-foreground lowercase underline underline-offset-2 px-1" onClick={() => setAhead(true)}>planning ahead?</button>
+                <button type="button" className="text-[12px] text-muted-foreground lowercase underline underline-offset-2 px-1 min-h-[44px]" onClick={() => setAhead(true)}>planning ahead?</button>
               )}
               {at === 'plan' && household && liveCycle && (ahead || nextCycle) && (
                 <div className="tile p-3 flex items-center justify-between gap-3">

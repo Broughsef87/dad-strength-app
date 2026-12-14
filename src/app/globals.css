@@ -315,8 +315,9 @@
     transition-timing-function: var(--ease-out);
   }
 
+  /* Ink, not volt (FOR-439 H6): a lime ring measured 1.44:1 on chalk. */
   :focus-visible {
-    outline: 2px solid hsl(var(--brand-deep));
+    outline: 2px solid hsl(var(--foreground));
     outline-offset: 2px;
   }
 }
@@ -494,6 +495,21 @@
   background: hsl(var(--muted));
 }
 .day-pill.on, .led-cell.lit { background: hsl(var(--brand)); }
+
+/* ── list checkbox (FOR-439 H3): a real box, not a dash. The border is the
+   muted ink, which clears 3:1 against a recessed row on both grounds; the
+   ticked box fills with ink and carries a volt check. ── */
+.check-box {
+  width: 20px; height: 20px; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 4px;
+  border: 1.5px solid hsl(var(--muted-foreground));
+  background: transparent;
+}
+.check-box.on { background: hsl(var(--foreground)); border-color: hsl(var(--foreground)); color: hsl(var(--brand)); }
+
+/* ── tap rows (FOR-439 M6): no text selection or grey flash on a tap. ── */
+.tap-row { user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 /* a bounded strip for tight chrome: the day header can hold eight blocks
    (Dad Built Upper A/B), and 8 × 20px + gaps is 202px beside the day name on
    a 390px phone. Here the cells flex inside a fixed width instead. Everywhere
