@@ -37,6 +37,19 @@ async function post(path: string, body: unknown): Promise<{ ok: boolean; status:
   }
 }
 
+// Topic colour is grouping, never status (design rule 08): eight topics share
+// the six quiet category axes, each a word on its own 10% tint.
+const TOPIC_CHIP: Record<string, string> = {
+  training: 'text-category-condition bg-category-condition/10',
+  learning: 'text-category-pull bg-category-pull/10',
+  reading: 'text-category-pull bg-category-pull/10',
+  mindset: 'text-category-pull bg-category-pull/10',
+  faith: 'text-category-legs bg-category-legs/10',
+  family: 'text-category-push bg-category-push/10',
+  discipline: 'text-category-core bg-category-core/10',
+  business: 'text-category-general bg-category-general/10',
+}
+
 export default function PracticePage() {
   const [loading, setLoading] = useState(true)
   const [readFailed, setReadFailed] = useState(false)
@@ -192,11 +205,17 @@ export default function PracticePage() {
                   <p className="eyebrow-mono">your stack</p>
                   <p className="data-mono"><b>{stack.length}</b> of 5</p>
                 </div>
+                <div className="led-bar mt-3" role="img" aria-label={`${stack.length} of 5 habits`}>
+                  {[0, 1, 2, 3, 4].map(n => <span key={n} className={`led-cell${n < stack.length ? ' lit' : ''}`} />)}
+                </div>
                 {stack.length === 0 && <p className="text-sm text-muted-foreground mt-2">Empty. Pick something from your inbox and press try it.</p>}
                 <ul className="mt-3 space-y-2">
                   {stack.map(h => (
                     <li key={h.id} className="row-recessed p-3">
-                      <p className="eyebrow-mono-sm eyebrow-mono">{h.slot} · {h.practice_practices?.status ?? 'trying'}</p>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="eyebrow-mono-sm eyebrow-mono">{h.slot}</p>
+                        {(h.practice_practices?.status ?? 'trying') === 'trying' ? <span className="chip-live chip-live-sm">trying</span> : <span className="eyebrow-mono-sm eyebrow-mono">{h.practice_practices?.status}</span>}
+                      </div>
                       <p className="text-sm font-medium mt-0.5">{h.practice_practices?.title}</p>
                       <p className="text-[12px] text-muted-foreground">
                         {[h.practice_practices?.what, h.practice_practices?.when, h.practice_practices?.how_long].filter(Boolean).join(' · ')}
@@ -227,7 +246,7 @@ export default function PracticePage() {
                 <div className="flex flex-wrap gap-1.5" role="group" aria-label="topic">
                   {(['all', ...TOPICS] as const).map(t => (
                     <button key={t} type="button" aria-pressed={topic === t} onClick={() => setTopic(t)}
-                      className={`pill text-[11px] px-2.5 py-1 ${topic === t ? 'bg-foreground text-background' : 'pill-quiet'}`}>
+                      className={`pill text-[11px] px-2.5 py-1 ${topic === t ? 'bg-foreground text-background' : (t === 'all' ? 'pill-quiet' : `chip-cat ${TOPIC_CHIP[t]}`)}`}>
                       {t}
                     </button>
                   ))}
@@ -243,9 +262,13 @@ export default function PracticePage() {
                   const key = `item:${i.id}`
                   return (
                     <article key={i.id} className="tile p-5">
-                      <p className="eyebrow-mono-sm eyebrow-mono">
-                        {[i.topic, i.status, i.practice_sources?.source_type, i.practice_sources?.read_state !== 'full' ? i.practice_sources?.read_state?.replace('_', ' ') : null].filter(Boolean).join(' · ')}
-                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {i.topic && <span className={`chip-cat ${TOPIC_CHIP[i.topic] ?? TOPIC_CHIP.business}`}>{i.topic}</span>}
+                        {i.status === 'trying' && <span className="chip-live chip-live-sm">trying</span>}
+                        <p className="eyebrow-mono-sm eyebrow-mono">
+                          {[i.status !== 'trying' ? i.status : null, i.practice_sources?.source_type, i.practice_sources?.read_state !== 'full' ? i.practice_sources?.read_state?.replace('_', ' ') : null].filter(Boolean).join(' · ')}
+                        </p>
+                      </div>
                       <h2 className="text-[15px] font-medium mt-1 leading-snug">
                         {i.practice_sources?.canonical_url
                           ? <a href={i.practice_sources.canonical_url} target="_blank" rel="noreferrer noopener" className="underline-offset-2 hover:underline">{i.title ?? 'untitled'}</a>
