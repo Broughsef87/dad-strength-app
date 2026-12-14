@@ -189,9 +189,10 @@ export default function PracticePage() {
                   placeholder="youtube, reddit, x, an article, or the text itself"
                   className="w-full mt-2 row-recessed p-3 text-sm resize-y focus:outline-none" />
                 {/* The page's one volt control (FOR-418, Andrew: "it needs some volt"):
-                    adding a source is the action this page exists for. */}
+                    adding a source is the action this page exists for. It stays
+                    full volt even while the box is empty (Andrew, 12-14). */}
                 <button type="button" onClick={addSource} disabled={adding || !drop.trim()}
-                  className="pill-volt w-full mt-3 py-2.5 text-sm lowercase disabled:saturate-[.15]">
+                  className="pill-volt w-full mt-3 py-2.5 text-sm lowercase">
                   {adding ? 'reading it…' : 'add'}
                 </button>
                 {dropLines.length > 0 && (
