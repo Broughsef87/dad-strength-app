@@ -147,7 +147,7 @@ export default function IntakeForm({ initial, meals = NO_MEALS, saving, onSave }
                   <div className="flex items-center justify-between gap-3">
                     <span className={`lowercase min-w-0 ${issue ? 'line-through text-muted-foreground' : ''}`}>{inv.item}</span>
                     <span className="data-mono shrink-0"><b>{inv.qty}</b> {inv.unit}
-                      <button type="button" aria-label={`remove ${inv.item}`} className="ml-3 text-muted-foreground" onClick={() => set({ inventory: h.inventory.filter((_, j) => j !== i) })}>×</button>
+                      <button type="button" aria-label={`remove ${inv.item}`} className="ml-1 -my-2 min-w-[44px] min-h-[44px] inline-flex items-center justify-center text-muted-foreground" onClick={() => set({ inventory: h.inventory.filter((_, j) => j !== i) })}>×</button>
                     </span>
                   </div>
                   {issue && (

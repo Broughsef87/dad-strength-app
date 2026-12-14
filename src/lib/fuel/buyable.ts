@@ -32,6 +32,8 @@ const up = (n: number) => Math.ceil(n - 1e-9)
 
 /** What goes in the cart, for one list line. Falls back to the exact amount for anything without a rule. */
 export function buyableQty(i: QtyLine): string {
+  // Nothing to buy: show the stored amount as it is, never a rounded-up 1.
+  if (!(i.qty > 0)) return exactQty(i)
   const item = i.item ?? ''
   if (i.unit === 'each') {
     const n = Math.max(1, up(i.qty))
@@ -41,7 +43,7 @@ export function buyableQty(i: QtyLine): string {
     }
     return String(n)
   }
-  if (i.unit === 'clove') return `${Math.max(1, up(i.qty))} clove${up(i.qty) === 1 ? '' : 's'}`
+  if (i.unit === 'clove') { const n = Math.max(1, up(i.qty)); return `${n} clove${n === 1 ? '' : 's'}` }
   if (STOCK.test(item) && (i.unit === 'cup dry' || i.unit === 'cup')) {
     const n = Math.max(1, up(i.qty / CARTON_CUPS))
     return `${n} carton${n === 1 ? '' : 's'} (32 oz)`

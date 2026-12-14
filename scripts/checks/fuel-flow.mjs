@@ -274,7 +274,7 @@ const show = (name, el) => { const s = { name, ...paint(el) }; screens.push(s); 
   assert(/everyday menu 1/.test(card.text) && card.text.includes(rotations.find((r) => r.slug === 'rotation-a').note), 'the suggested menu is a card: its plain name and its one-line description')
   const names = plan.entries.map((e) => meals.find((m) => m.slug === e.slug).name)
   assert(names.length === 8 && names.every((n) => card.text.includes(n)), 'the card lists every dinner on the menu')
-  assert((card.html.match(/pill-volt/g) || []).length === 1 && /use this menu/.test(card.text), 'one volt control: use this menu')
+  assert((card.html.match(/pill-volt/g) || []).length === 1 && /use everyday menu 1 →/.test(card.text) && !/keep this menu/.test(card.html), 'one volt control: use [menu name] →, and no "keep this menu" (FOR-439 H1)')
   assert(/choose a different menu/.test(card.text) && /change a night/.test(card.text) && !/aria-label="remove /.test(card.html) && !/aria-label="week 1"/.test(card.html), 'another menu and "change a night" are secondary, and the nights are behind the tap')
   const editing = show('step 1 — changing a night', menu({ startEditing: true }))
   assert((editing.html.match(/aria-label="remove /g) || []).length === 8 && /done changing nights/.test(editing.text), '"change a night" opens every night with its swap and remove')

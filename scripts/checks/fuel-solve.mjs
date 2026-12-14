@@ -860,12 +860,12 @@ assert(usableInventoryFraction(50) === 0.5, 'at 50% only half of meat on hand co
   assert(/if \(error\) return \{ rotations: \[\], members: \[\], error: isMissingTable\(error\) \? null : error \}/.test(st11) && /from\('fuel_rotations'\)\.select\('slug, name, sort_order, note'\)/.test(st11) && /from\('fuel_rotation_meals'\)\.select\('rotation_slug, meal_slug, week, sort_order'\)/.test(st11),
     'before the rotations migration is applied, Fuel runs as it did: no rotations, and never "not ready"')
   const pb11 = readLF('src/components/fuel/PlanBuilder.tsx')
-  assert(/const startFrom = \(slug: string\) => \{ setStarted\(slug\); setEntries\(rotationEntries\(slug, members, meals, household\)\); setDrawer\(null\); setChoosing\(false\); setEditing\(false\) \}/.test(pb11) && /onClick=\{\(\) => startFrom\(r\.slug\)\}/.test(pb11),
-    'the switcher starts the picks over from a rotation')
+  assert(/const startFrom = \(slug: string\) => \{ setStarted\(slug\); setEntries\(rotationEntries\(slug, members, meals, household\)\); setDrawer\(null\); setEditing\(false\) \}/.test(pb11) && !/setChoosing\(false\)/.test(pb11.slice(pb11.indexOf('const startFrom'), pb11.indexOf('const cap = '))) && /onClick=\{\(\) => startFrom\(r\.slug\)\}/.test(pb11),
+    'the switcher starts the picks over from a rotation, and only selects it: the chooser stays open (FOR-439 H1)')
   // FOR-279: the builder holds the rotation the picks were STARTED from, and
   // that one string is the only state beside the picks — which rotation they
   // ARE is still decided against them, in chosenRotation, on every render.
-  assert(/const current = useMemo\(\(\) => chosenRotation\(started, entries, rotations, members\), \[started, entries, rotations, members\]\)/.test(pb11) && /\{rotationName \?\? 'your own menu'\}/.test(pb11) && /\.filter\(\(r\) => r\.slug !== current\)/.test(pb11) && /\{others\.length > 0 && \(/.test(pb11) && (pb11.match(/useState<string/g) || []).length === 1 && /const \[started, setStarted\] = useState<string \| null>\(initial\?\.rotation \?\? null\)/.test(pb11),
+  assert(/const current = useMemo\(\(\) => chosenRotation\(started, entries, rotations, members\), \[started, entries, rotations, members\]\)/.test(pb11) && /\{rotationName \?\? 'your own menu'\}/.test(pb11) && /\.filter\(\(r\) => r\.slug !== current\)/.test(pb11) && /\{\(others\.length > 0 \|\| choosing\) && \(/.test(pb11) && (pb11.match(/useState<string/g) || []).length === 1 && /const \[started, setStarted\] = useState<string \| null>\(initial\?\.rotation \?\? null\)/.test(pb11),
     'the switcher shows which rotation the picks are: the one they were started from, judged against the picks, and no other rotation state')
   // acceptance 6: ticks persist on reload exactly as FOR-177 shipped them
   for (const f of ['src/components/fuel/Checklist.tsx', 'src/lib/fuel/ticks.ts', 'supabase/migrations/20260916_fuel_tick_superseded_guard.sql']) {
@@ -1087,7 +1087,7 @@ assert(usableInventoryFraction(50) === 0.5, 'at 50% only half of meat on hand co
 
   // one volt control: the build button
   const withRoom = builder({ initial: { entries: prefill.slice(1) } })
-  assert(/add a night to week 1/.test(withRoom.text) && [filled, fishScreen, withRoom].every((s) => (s.html.match(/pill-volt/g) || []).length === 1) && !/pill-volt/.test(library13.html) && /use this menu/.test(filled.text),
+  assert(/add a night to week 1/.test(withRoom.text) && [filled, fishScreen, withRoom].every((s) => (s.html.match(/pill-volt/g) || []).length === 1) && !/pill-volt/.test(library13.html) && /use [a-z0-9 ]+ →/.test(filled.text),
     'using the menu is the one volt control on the planner — with a week full, with a week that has room, and in the library')
   const pg13 = readLF('src/app/fuel/page.tsx')
   assert(!/(step|at) === s \? 'pill-volt'/.test(pg13) && /aria-current=\{at === s \? 'step' : undefined\}/.test(pg13), "the page's step nav is quiet, so the planner's one volt control is the build")

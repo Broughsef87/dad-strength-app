@@ -148,6 +148,16 @@ function ownKeyPresent(listId: string): boolean {
 /** A list row's amount as you buy it (FOR-439 H5): whole onions, cartons, cans. The recipe keeps exact amounts. */
 export const fmtQty = (i: Pick<ListItem, 'qty' | 'unit'> & { item?: string }) => buyableQty(i)
 
+/** The buyable amount as [what a phone shows, the second reading only wider screens show] (FOR-439 H4).
+ *  Weights lead with pounds ("1.5 lb", then "24 oz"); everything else keeps buyableQty's order. */
+export const fmtQtyParts = (i: Pick<ListItem, 'qty' | 'unit'> & { item?: string }): [string, string | null] => {
+  const s = fmtQty(i)
+  const k = s.indexOf(' · ')
+  if (k < 0) return [s, null]
+  const first = s.slice(0, k), second = s.slice(k + 3)
+  return / lb$/.test(second) ? [second, first] : [first, second]
+}
+
 export default function Checklist({ listId, version, versions, items: rowItems, sectionOrder, onRowItems, send, refetch, onRegenerate, onRemoveCustom, onStopStaple, paused = false }: {
   listId: string
   version: number
@@ -373,16 +383,24 @@ export default function Checklist({ listId, version, versions, items: rowItems, 
           <ul className="space-y-1">
             {s.items.map((i) => (
               <li key={i.key} className="flex items-stretch gap-1">
-                <button type="button" onClick={() => tap(i, i.shown)} aria-pressed={i.shown}
-                  className={`row-recessed w-full min-w-0 flex items-center gap-3 px-3 py-3 text-left ${i.shown ? 'text-muted-foreground' : ''}`}>
-                  <span className={`day-pill shrink-0 ${i.shown ? 'on' : ''}`} aria-hidden="true" />
+                {/* The whole row is the checkbox (FOR-439 H3); the name takes the
+                    room and the quantity sits right, never wrapping (H4). */}
+                <button type="button" role="checkbox" onClick={() => tap(i, i.shown)} aria-checked={i.shown}
+                  className={`tap-row row-recessed w-full min-w-0 flex items-center gap-3 px-3 py-3 text-left ${i.shown ? 'text-muted-foreground' : ''}`}>
+                  <span className={`check-box ${i.shown ? 'on' : ''}`} aria-hidden="true">{i.shown && <Check size={14} strokeWidth={3} />}</span>
                   <span className={`flex-1 min-w-0 text-sm ${i.shown ? 'line-through' : ''}`}>
                     {i.item}
-                    {isCustom(i)
-                      ? <span className="eyebrow-mono-sm ml-2">{i.custom === 'staple' ? 'every list' : 'this list'}</span>
-                      : <span className="data-mono ml-2"><b>{fmtQty(i)}</b>{i.inferred && <span className="ml-1 text-muted-foreground">est.</span>}</span>}
+                    {isCustom(i) && <span className="eyebrow-mono-sm ml-2">{i.custom === 'staple' ? 'every list' : 'this list'}</span>}
                   </span>
-                  <span className="shrink-0 text-[10px] lowercase text-muted-foreground flex items-center gap-1" aria-label={`save state: ${i.save}`}>
+                  {!isCustom(i) && (() => {
+                    const [main, wide] = fmtQtyParts(i)
+                    return (
+                      <span className="data-mono shrink-0 whitespace-nowrap text-right">
+                        <b>{main}</b>{wide && <span className="hidden min-[480px]:inline"> · {wide}</span>}{i.inferred && <span className="ml-1">est.</span>}
+                      </span>
+                    )
+                  })()}
+                  <span className="shrink-0 text-[11px] lowercase text-foreground flex items-center gap-1" aria-label={`save state: ${i.save}`}>
                     {i.save === 'saved' && i.shown && <><Check size={12} aria-hidden="true" /> saved</>}
                     {i.save === 'pending' && (online ? <><Loader2 size={12} aria-hidden="true" /> saving</> : <><CloudOff size={12} aria-hidden="true" /> queued</>)}
                     {i.save === 'failed' && <span className="text-status-danger-ink">not saved · tap again</span>}

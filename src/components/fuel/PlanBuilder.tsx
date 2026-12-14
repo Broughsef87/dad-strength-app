@@ -238,7 +238,9 @@ export default function PlanBuilder({ household, meals, initial, building, onBui
   // night". Picking another menu puts every night back to it and closes both.
   const [choosing, setChoosing] = useState(false)
   const [editing, setEditing] = useState(startEditing)
-  const startFrom = (slug: string) => { setStarted(slug); setEntries(rotationEntries(slug, members, meals, household)); setDrawer(null); setChoosing(false); setEditing(false) }
+  // Picking a menu only SELECTS it (FOR-439 H1): the chooser stays open with the
+  // pick marked, and the one commit is the sticky bar at the bottom.
+  const startFrom = (slug: string) => { setStarted(slug); setEntries(rotationEntries(slug, members, meals, household)); setDrawer(null); setEditing(false) }
   const cap = maxServings(household)
   const nightsIn = (w: number) => entries.flatMap((e, i) => (e.week === w ? [{ e, i }] : []))
   const roomIn = (w: number) => nightsIn(w).length < household.nights_per_week
@@ -260,6 +262,7 @@ export default function PlanBuilder({ household, meals, initial, building, onBui
   // fix, or the gap to fill, is on screen without a tap (FOR-281).
   const showNights = editing || !complete || warnings.length > 0 || !!drawer
   const others = sortedRotations(rotations).filter((r) => r.slug !== current)
+  const allMenus = sortedRotations(rotations)
   const dinnersOf = (list: PlanEntry[], w: number) => list.filter((e) => e.week === w).map((e) => bySlug.get(e.slug)?.name.toLowerCase()).filter((n): n is string => !!n)
 
   if (recipe && recipeMeal) return <RecipeView meal={recipeMeal} household={household} servings={recipe.servings} onClose={() => setRecipe(null)} />
@@ -295,9 +298,9 @@ export default function PlanBuilder({ household, meals, initial, building, onBui
           {household.nights_per_week} nights a week. every dinner here goes on your shopping list.
         </p>
         <div className="flex flex-wrap gap-2">
-          {others.length > 0 && (
+          {(others.length > 0 || choosing) && (
             <button type="button" className="pill-quiet px-3 py-1.5 text-[12px] lowercase" aria-expanded={choosing} onClick={() => setChoosing((c) => !c)}>
-              {choosing ? 'keep this menu' : 'choose a different menu'}
+              {choosing ? 'hide the other menus' : 'choose a different menu'}
             </button>
           )}
           <button type="button" className="pill-quiet px-3 py-1.5 text-[12px] lowercase" aria-expanded={showNights} onClick={() => { setEditing(!showNights); if (showNights) setDrawer(null) }}>
@@ -306,10 +309,11 @@ export default function PlanBuilder({ household, meals, initial, building, onBui
         </div>
       </section>
 
-      {choosing && others.map((r) => {
+      {choosing && allMenus.map((r) => {
         const theirs = rotationEntries(r.slug, members, meals, household)
+        const selected = r.slug === current
         return (
-          <section key={r.slug} className="tile p-5 space-y-2" aria-label={r.name.toLowerCase()}>
+          <section key={r.slug} className={`tile p-5 space-y-2 ${selected ? 'ring-2 ring-foreground' : ''}`} aria-label={r.name.toLowerCase()}>
             <h3 className="text-xl lowercase">{r.name}</h3>
             {r.note && <p className="text-sm text-muted-foreground">{r.note}</p>}
             {weekList.map((w) => (
@@ -317,7 +321,7 @@ export default function PlanBuilder({ household, meals, initial, building, onBui
                 {weeks === 2 && <span className="eyebrow-mono-sm mr-2">week {w}</span>}{dinnersOf(theirs, w).join(' · ')}
               </p>
             ))}
-            <button type="button" className="pill-quiet px-3 py-1.5 text-[12px] lowercase font-semibold" onClick={() => startFrom(r.slug)}>pick {r.name.toLowerCase()}</button>
+            <button type="button" aria-pressed={selected} className={`pill px-3 py-1.5 min-h-[44px] text-[12px] lowercase font-semibold ${selected ? 'bg-foreground text-background' : 'pill-quiet'}`} onClick={() => startFrom(r.slug)}>{selected ? 'selected' : `pick ${r.name.toLowerCase()}`}</button>
           </section>
         )
       })}
@@ -412,10 +416,14 @@ export default function PlanBuilder({ household, meals, initial, building, onBui
         </div>
       )}
 
-      <button type="button" className="pill-volt w-full py-3 text-sm" disabled={!complete || building || savingMeal || libraryStale || warnings.length > 0}
-        onClick={() => onBuild({ entries, rotation: current })}>
-        {building ? 'one moment…' : missing > 0 ? `add ${missing} more night${missing === 1 ? '' : 's'} to use this menu` : !complete || warnings.length > 0 ? 'fix the flagged nights to use this menu' : 'use this menu'}
-      </button>
+      {/* The one commit (FOR-439 H1): pinned 12px above the bottom nav so it is
+          never 2,700px down the page, named for the menu it commits. */}
+      <div className="sticky bottom-[92px] z-[90]">
+        <button type="button" className="pill-volt w-full h-12 text-sm lowercase" disabled={!complete || building || savingMeal || libraryStale || warnings.length > 0}
+          onClick={() => onBuild({ entries, rotation: current })}>
+          {building ? 'one moment…' : missing > 0 ? `add ${missing} more night${missing === 1 ? '' : 's'} to use this menu` : !complete || warnings.length > 0 ? 'fix the flagged nights to use this menu' : `use ${(rotationName ?? 'this menu').toLowerCase()} →`}
+        </button>
+      </div>
     </div>
   )
 }

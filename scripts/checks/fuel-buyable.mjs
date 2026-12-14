@@ -21,6 +21,9 @@ eq('4 eggs → 4', buyableQty({ item: 'egg', qty: 4, unit: 'each' }), '4')
 eq('9 eggs → a dozen', buyableQty({ item: 'egg', qty: 9, unit: 'each' }), '9 · 1 dozen')
 eq('14 eggs → 2 dozen', buyableQty({ item: 'eggs', qty: 14, unit: 'each' }), '14 · 2 dozen')
 eq('2.5 cloves → 3 cloves', buyableQty({ item: 'garlic', qty: 2.5, unit: 'clove' }), '3 cloves')
+eq('a hair of garlic is 1 clove, singular', buyableQty({ item: 'garlic', qty: 1e-12, unit: 'clove' }), '1 clove')
+eq('nothing to buy stays 0, not a rounded-up 1', buyableQty({ item: 'yellow onion', qty: 0, unit: 'each' }), '0 each')
+eq('0 cups stock is no carton', buyableQty({ item: 'chicken stock', qty: 0, unit: 'cup' }), '0 cup')
 
 // Stock comes in 32 oz cartons; canned tomatoes in 14.5 oz cans.
 eq('0.75 cup stock → 1 carton', buyableQty({ item: 'chicken stock', qty: 0.75, unit: 'cup dry' }), '1 carton (32 oz)')
