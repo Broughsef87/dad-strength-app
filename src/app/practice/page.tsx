@@ -150,6 +150,8 @@ export default function PracticePage() {
       : { text: 'Dropped and taken out of your stack. It stays under dropped if you want it back.' })
   }
   const undoDrop = async (id: string) => {
+    // A stale toast must not pull back a card he has since restored or started.
+    if (items.find(x => x.id === id)?.status !== 'dropped') { setToast(null); return }
     if (await act(`item:${id}`, { action: 'status', id, to: 'inbox' })) setToast(null)
     else setToast({ text: 'Undo didn\'t go through. Try again.', undoId: id })
   }

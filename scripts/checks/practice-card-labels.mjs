@@ -24,5 +24,6 @@ ok('no aria-label that says something different from the visible text', ![...pag
 ok('the stack meter reads the cap from the config', /of \{CAP\}<\/p>/.test(page) && !/of 5<\/p>/.test(page))
 
 ok('undo is offered only for an inbox card, and a failed undo keeps the toast up', /from === 'inbox'\s*\n?\s*\? \{ text: 'Dropped\.', undoId: id \}/.test(page) && /else setToast\(\{ text: 'Undo didn\\'t go through/.test(page))
+ok('a stale undo does nothing unless the card is still dropped', /const undoDrop[\s\S]{0,250}\?\.status !== 'dropped'\) \{ setToast\(null\); return \}/.test(page))
 console.log(`practice-card-labels: ${checks - fails}/${checks} checks passed`)
 if (fails) process.exit(1)
