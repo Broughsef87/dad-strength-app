@@ -43,7 +43,7 @@ export function minutesOf(howLong: string | null): number {
 export async function setItemStatus(db: SupabaseClient, userId: string, id: string, to: Status, into?: string): Promise<ActionResult> {
   const item = await loadItem(db, id)
   if (!item) return { ok: false, code: 'not_found', message: 'That item is gone.' }
-  if (to === 'trying') return refused('Use "try it" to put a habit in your stack.')
+  if (to === 'trying') return refused('Use "Try" to put a habit in your stack.')
   const rs = item.practice_sources?.read_state ?? 'unreadable'
   const t = canTransition(item.status, to, 'dad', rs)
   if (!t.ok) return refused(t.reason ?? 'not allowed')
@@ -234,4 +234,16 @@ export async function answerReview(db: SupabaseClient, reviewId: string, answer:
     return { ok: false, code: 'not_found', message: 'That review is gone.' }
   }
   return { ok: true, message: 'Thanks. That goes into next week.' }
+}
+
+/** "Keep both" on a similar-items note: the pair is a resolved overlap and is never offered again. */
+export async function keepBoth(db: SupabaseClient, id: string, other: string): Promise<ActionResult> {
+  if (id === other) return refused('Pick the similar item.')
+  const { data, error } = await db.from('practice_item_links').update({ dad_resolution: 'keep_both' })
+    .eq('kind', 'overlaps').is('dad_resolution', null)
+    .or(`and(item_id.eq.${id},other_item_id.eq.${other}),and(item_id.eq.${other},other_item_id.eq.${id})`)
+    .select('id')
+  if (error) return dbFail
+  if (!data?.length) return refused('Those two are not marked as similar.')
+  return { ok: true, message: 'Kept both. You won\'t be asked about these two again.' }
 }
