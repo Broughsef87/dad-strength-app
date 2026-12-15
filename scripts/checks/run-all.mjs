@@ -34,6 +34,7 @@ const SUITES = [
   ['daily practice rules (FOR-415..421)', 'daily-practice.mjs'],
   ['daily practice drop-in (FOR-417, FOR-424)', 'practice-ingest.mjs'],
   ['daily practice actions (FOR-418, FOR-420)', 'practice-actions.mjs'],
+  ['practice library card labels (FOR-418)', 'practice-card-labels.mjs'],
   ['daily practice pro gate (FOR-422)', 'practice-pro-gate.mjs'],
   ['fuel buyable amounts (FOR-439 H5)', 'fuel-buyable.mjs'],
   ['autoreg behaviour', 'autoreg-behaviour.mjs'],

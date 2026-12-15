@@ -6,6 +6,9 @@ import PremiumGate from '../../components/PremiumGate'
 import { createClient } from '../../utils/supabase/client'
 import { SLOTS, STATUSES, TOPICS, type Slot, type Status, type Topic } from '../../lib/practice/types'
 import { localDate } from '../../lib/practice/schedule'
+import { PRACTICE_DEFAULTS } from '../../lib/practice/config'
+
+const { stackCap: CAP, trialDays: TRIAL } = PRACTICE_DEFAULTS
 
 // DAILY PRACTICE (FOR-418 library, FOR-420 stack, FOR-421 plan and review).
 // The page reads with the dad's own session (RLS) and changes things only
@@ -69,6 +72,10 @@ export default function PracticePage() {
   const [notice, setNotice] = useState<{ id: string; text: string; danger?: boolean } | null>(null)
   const [swap, setSwap] = useState<{ itemId: string; slot: Slot; out: { practiceId: string; title: string } } | null>(null)
   const [slotFor, setSlotFor] = useState<Record<string, Slot>>({})
+  // The card whose "when" picker is open: the slot only matters once he tries it.
+  const [picking, setPicking] = useState<string | null>(null)
+  // Page-level toast, so a dropped card that leaves the list can still be undone.
+  const [toast, setToast] = useState<{ text: string; undoId?: string } | null>(null)
   const [answer, setAnswer] = useState('')
 
   const load = useCallback(async () => {
@@ -127,11 +134,25 @@ export default function PracticePage() {
     setBusy(null)
     if (r.data.code === 'swap_required' && body.action === 'try') {
       setSwap({ itemId: String(body.id), slot: body.slot as Slot, out: r.data.suggestOut as { practiceId: string; title: string } })
-      return
+      return false
     }
     setNotice({ id: key, text: String(r.data.message ?? r.data.error ?? 'Saved.'), danger: !r.ok })
-    if (r.ok) { setSwap(null); await load() }
+    if (r.ok) { setSwap(null); setPicking(null); await load() }
+    return r.ok
   }
+
+  const dropItem = async (key: string, id: string) => {
+    if (await act(key, { action: 'status', id, to: 'dropped' })) setToast({ text: 'Dropped.', undoId: id })
+  }
+  const undoDrop = async (id: string) => {
+    setToast(null)
+    await act(`item:${id}`, { action: 'status', id, to: 'inbox' })
+  }
+  useEffect(() => {
+    if (!toast) return
+    const t = setTimeout(() => setToast(null), 8000)
+    return () => clearTimeout(t)
+  }, [toast])
 
   const linkFor = (id: string, kind: Link['kind']) => links.find(l => l.kind === kind && (l.item_id === id || l.other_item_id === id) && !l.dad_resolution)
   const otherOf = (l: Link, id: string) => byId.get(l.item_id === id ? l.other_item_id : l.item_id)
@@ -206,12 +227,12 @@ export default function PracticePage() {
               <section className="tile p-5" aria-label="habit stack">
                 <div className="flex items-baseline justify-between">
                   <p className="eyebrow-mono">your stack</p>
-                  <p className="data-mono"><b>{stack.length}</b> of 5</p>
+                  <p className="data-mono"><b>{stack.length}</b> of {CAP}</p>
                 </div>
-                <div className="led-bar mt-3" role="img" aria-label={`${stack.length} of 5 habits`}>
-                  {[0, 1, 2, 3, 4].map(n => <span key={n} className={`led-cell${n < stack.length ? ' lit' : ''}`} />)}
+                <div className="led-bar mt-3" role="img" aria-label={`${stack.length} of ${CAP} habits`}>
+                  {Array.from({ length: CAP }, (_, n) => n).map(n => <span key={n} className={`led-cell${n < stack.length ? ' lit' : ''}`} />)}
                 </div>
-                {stack.length === 0 && <p className="text-sm text-muted-foreground mt-2">Empty. Pick something from your inbox and press try it.</p>}
+                {stack.length === 0 && <p className="text-sm text-muted-foreground mt-2">Empty. Pick a card in your library and press try.</p>}
                 <ul className="mt-3 space-y-2">
                   {stack.map(h => (
                     <li key={h.id} className="row-recessed p-3">
@@ -238,6 +259,12 @@ export default function PracticePage() {
               {/* The library (FOR-418): 5 statuses, 8 topics. */}
               <section aria-label="library" className="space-y-3">
                 <p className="eyebrow-mono px-1">library</p>
+                {/* Andrew 12-15: the card buttons did not explain themselves (FOR-418). */}
+                {counts.inbox > 0 && (
+                  <p className="text-[12px] text-muted-foreground px-1 leading-relaxed" data-check="inbox-explainer">
+                    Each card is an idea from something you dropped in. Try it, combine it with a similar one, or drop it.
+                  </p>
+                )}
                 <div className="flex flex-wrap gap-1.5" role="group" aria-label="status">
                   {(['all', ...STATUSES] as const).map(s => (
                     <button key={s} type="button" aria-pressed={status === s} onClick={() => setStatus(s)}
@@ -296,31 +323,30 @@ export default function PracticePage() {
                       {i.flags?.filter(f => f.note).map((f, n) => <p key={n} className="text-[12px] text-muted-foreground mt-2">{f.note}</p>)}
                       {i.status === 'merged' && <p className="text-[12px] text-muted-foreground mt-2">Merged into {nameOf(byId.get(i.merged_into ?? ''))}.</p>}
                       {contra && <p className="text-[12px] text-muted-foreground mt-2">Disagrees with {nameOf(otherOf(contra, i.id))}. {contra.reason}</p>}
-                      {askOther && <p className="text-[12px] text-muted-foreground mt-2">Looks similar to {nameOf(askOther)}. {ask?.reason}</p>}
+                      {askOther && (
+                        <div className="row-recessed p-3 mt-3">
+                          <p className="text-[12px] text-muted-foreground">Looks similar to <b className="text-foreground font-medium">{nameOf(askOther)}</b>. {ask?.reason}</p>
+                          <div className="flex flex-wrap gap-2 mt-2">
+                            <button type="button" className="pill-quiet text-xs px-3 py-1.5" disabled={busy !== null}
+                              onClick={() => act(key, { action: 'status', id: i.id, to: 'merged', into: askOther.id })}>Combine with {nameOf(askOther)}</button>
+                            <button type="button" className="pill-quiet text-xs px-3 py-1.5" disabled={busy !== null}
+                              onClick={() => act(key, { action: 'keep_both', id: i.id, other: askOther.id })}>Keep both</button>
+                          </div>
+                        </div>
+                      )}
 
                       <div className="flex flex-wrap items-center gap-2 mt-3">
-                        {i.status === 'inbox' && i.practice_what && read && (
-                          <>
-                            <label className="sr-only" htmlFor={`slot-${i.id}`}>time of day</label>
-                            <select id={`slot-${i.id}`} value={slot} onChange={e => setSlotFor(s => ({ ...s, [i.id]: e.target.value as Slot }))}
-                              className="pill-quiet text-xs px-3 py-1.5">
-                              {SLOTS.map(s => <option key={s} value={s}>{s}</option>)}
-                            </select>
-                            <button type="button" className="pill-volt text-xs px-3 py-1.5 lowercase disabled:saturate-[.15]" disabled={busy !== null}
-                              onClick={() => act(key, { action: 'try', id: i.id, slot })}>try it</button>
-                          </>
-                        )}
-                        {askOther && (
-                          <button type="button" className="pill-quiet text-xs px-3 py-1.5" disabled={busy !== null}
-                            onClick={() => act(key, { action: 'status', id: i.id, to: 'merged', into: askOther.id })}>merge</button>
+                        {i.status === 'inbox' && i.practice_what && read && picking !== i.id && (
+                          <button type="button" className="pill-volt text-xs px-3 py-1.5" disabled={busy !== null}
+                            onClick={() => { setSwap(null); setPicking(i.id) }}>Try for {TRIAL} days</button>
                         )}
                         {i.status === 'trying' && (
                           <button type="button" className="pill-quiet text-xs px-3 py-1.5" disabled={busy !== null}
                             onClick={() => act(key, { action: 'status', id: i.id, to: 'kept' })}>keep</button>
                         )}
-                        {(i.status === 'inbox' || i.status === 'trying' || i.status === 'kept') && (
+                        {(i.status === 'inbox' || i.status === 'trying' || i.status === 'kept') && picking !== i.id && (
                           <button type="button" className="pill-quiet text-xs px-3 py-1.5" disabled={busy !== null}
-                            onClick={() => act(key, { action: 'status', id: i.id, to: 'dropped' })}>drop</button>
+                            onClick={() => dropItem(key, i.id)}>Drop</button>
                         )}
                         {i.status === 'dropped' && (
                           <button type="button" className="pill-quiet text-xs px-3 py-1.5" disabled={busy !== null}
@@ -332,13 +358,34 @@ export default function PracticePage() {
                         )}
                       </div>
 
+                      {picking === i.id && swap?.itemId !== i.id && (
+                        <div className="row-recessed p-3 mt-3">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <label className="text-xs" htmlFor={`slot-${i.id}`}>When:</label>
+                            <select id={`slot-${i.id}`} value={slot} onChange={e => setSlotFor(s => ({ ...s, [i.id]: e.target.value as Slot }))}
+                              className="pill-quiet text-xs px-3 py-1.5 capitalize">
+                              {SLOTS.map(s => <option key={s} value={s}>{s[0].toUpperCase() + s.slice(1)}</option>)}
+                            </select>
+                          </div>
+                          <p className="text-[12px] text-muted-foreground mt-2">
+                            {stack.length < CAP
+                              ? `Your stack has room: ${stack.length} of ${CAP} in use.`
+                              : `Your stack is full (${CAP} of ${CAP}). Starting this takes one habit out, and you'll see which before anything changes.`}
+                          </p>
+                          <div className="flex gap-2 mt-2">
+                            <button type="button" className="pill-volt text-xs px-3 py-1.5" disabled={busy !== null}
+                              onClick={() => act(key, { action: 'try', id: i.id, slot })}>Start {TRIAL}-day try</button>
+                            <button type="button" className="pill-quiet text-xs px-3 py-1.5" onClick={() => setPicking(null)}>Cancel</button>
+                          </div>
+                        </div>
+                      )}
                       {swap?.itemId === i.id && (
                         <div className="row-recessed p-3 mt-3">
-                          <p className="text-sm">Your stack holds 5. Take out {swap.out.title} to add this?</p>
+                          <p className="text-sm">Your stack is full. Trying this takes out <b className="font-medium">{swap.out.title}</b>.</p>
                           <div className="flex gap-2 mt-2">
-                            <button type="button" className="pill-quiet text-xs px-3 py-1.5" disabled={busy !== null}
-                              onClick={() => act(key, { action: 'try', id: i.id, slot: swap.slot, swapOut: swap.out.practiceId })}>swap</button>
-                            <button type="button" className="pill-quiet text-xs px-3 py-1.5" onClick={() => setSwap(null)}>not now</button>
+                            <button type="button" className="pill-volt text-xs px-3 py-1.5" disabled={busy !== null}
+                              onClick={() => act(key, { action: 'try', id: i.id, slot: swap.slot, swapOut: swap.out.practiceId })}>Swap them</button>
+                            <button type="button" className="pill-quiet text-xs px-3 py-1.5" onClick={() => { setSwap(null); setPicking(null) }}>Not now</button>
                           </div>
                         </div>
                       )}
@@ -351,6 +398,15 @@ export default function PracticePage() {
           )}
         </PremiumGate>
       </div>
+      {toast && (
+        <div role="status" className="fixed bottom-24 inset-x-0 mx-auto w-fit max-w-[calc(100%-2rem)] tile px-4 py-2.5 flex items-center gap-3 text-sm shadow-lg z-40">
+          <span>{toast.text}</span>
+          {toast.undoId && (
+            <button type="button" className="pill-quiet text-xs px-3 py-1" disabled={busy !== null}
+              onClick={() => undoDrop(toast.undoId!)}>Undo</button>
+          )}
+        </div>
+      )}
       <BottomNav />
     </div>
   )

@@ -3,7 +3,7 @@
 // way the real trigger does. Runs the code; no network, no model.
 // Its own file, so reverting the feature does not take the check with it.
 const P = '../../src/lib/practice/'
-const { setItemStatus, tryItem, removeHabit, minutesOf, answerReview } = await import(P + 'actions.ts')
+const { setItemStatus, tryItem, removeHabit, minutesOf, answerReview, keepBoth } = await import(P + 'actions.ts')
 
 let checks = 0, fails = 0
 const ok = (label, cond) => { checks++; if (!cond) { fails++; console.log(`FAIL  ${label}`) } }
@@ -225,6 +225,18 @@ ok('minutes: "5 min" is 5, unclear or empty is 0', minutesOf('5 min') === 5 && m
   ok('undo merge: item in the inbox with no target', u.ok && item(s, 'i1').status === 'inbox' && item(s, 'i1').merged_into === null)
   ok('undo merge: the link is a resolved overlap, so the pair is not offered again', s.practice_item_links[0].kind === 'overlaps' && s.practice_item_links[0].dad_resolution === 'keep_both')
 }
+{ // "Keep both" on a similar-items note (Andrew 12-15, FOR-418): the pair is resolved and never asked again.
+  const s = library(3), db = fakeDb(s)
+  s.practice_item_links.push({ id: 'l1', item_id: 'i2', other_item_id: 'i1', kind: 'overlaps', reason: 'same idea', dad_resolution: null })
+  s.practice_item_links.push({ id: 'l2', item_id: 'i1', other_item_id: 'i3', kind: 'contradicts', reason: 'opposite', dad_resolution: null })
+  const k = await keepBoth(db, 'i1', 'i2')
+  ok('keep both: a link filed the other way round is resolved keep_both', k.ok && s.practice_item_links[0].dad_resolution === 'keep_both' && s.practice_item_links[0].kind === 'overlaps')
+  ok('keep both: both items stay in the inbox, nothing merged', item(s, 'i1').status === 'inbox' && item(s, 'i2').status === 'inbox' && item(s, 'i1').merged_into === null)
+  ok('keep both: a contradiction on the same item is untouched', s.practice_item_links[1].dad_resolution === null)
+  ok('keep both: a pair with no open overlap is refused', !(await keepBoth(db, 'i1', 'i3')).ok && s.practice_item_links[1].dad_resolution === null)
+  ok('keep both: asking twice is refused, the first answer stands', !(await keepBoth(db, 'i2', 'i1')).ok)
+  ok('keep both: not with itself', !(await keepBoth(db, 'i1', 'i1')).ok)
+}
 { // The Sunday question can be answered.
   const s = library(1), db = fakeDb(s)
   s.practice_reviews = [{ id: 'rv1', user_id: UID, question: 'Keep the no-scroll hour?', answer: null }]
@@ -234,5 +246,5 @@ ok('minutes: "5 min" is 5, unclear or empty is 0', minutesOf('5 min') === 5 && m
   ok('answer: a review that is not there is not_found', (await answerReview(db, 'nope', 'x')).code === 'not_found')
 }
 
-console.log(`practice-actions: ${checks - fails}/${checks} checks passed — try, swap at the cap, take out, drop, keep, merge and undo, each through the plain-code rules`)
+console.log(`practice-actions: ${checks - fails}/${checks} checks passed — try, swap at the cap, take out, drop, keep, merge and undo, keep both, each through the plain-code rules`)
 process.exit(fails ? 1 : 0)
