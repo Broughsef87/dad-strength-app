@@ -141,12 +141,17 @@ export default function PracticePage() {
     return r.ok
   }
 
-  const dropItem = async (key: string, id: string) => {
-    if (await act(key, { action: 'status', id, to: 'dropped' })) setToast({ text: 'Dropped.', undoId: id })
+  // Undo only for an inbox card: undoing a habit's drop could not put back its
+  // stack slot and schedule, so a habit's drop says where to find it instead.
+  const dropItem = async (key: string, id: string, from: Status) => {
+    if (!(await act(key, { action: 'status', id, to: 'dropped' }))) return
+    setToast(from === 'inbox'
+      ? { text: 'Dropped.', undoId: id }
+      : { text: 'Dropped and taken out of your stack. It stays under dropped if you want it back.' })
   }
   const undoDrop = async (id: string) => {
-    setToast(null)
-    await act(`item:${id}`, { action: 'status', id, to: 'inbox' })
+    if (await act(`item:${id}`, { action: 'status', id, to: 'inbox' })) setToast(null)
+    else setToast({ text: 'Undo didn\'t go through. Try again.', undoId: id })
   }
   useEffect(() => {
     if (!toast) return
@@ -346,7 +351,7 @@ export default function PracticePage() {
                         )}
                         {(i.status === 'inbox' || i.status === 'trying' || i.status === 'kept') && picking !== i.id && (
                           <button type="button" className="pill-quiet text-xs px-3 py-1.5" disabled={busy !== null}
-                            onClick={() => dropItem(key, i.id)}>Drop</button>
+                            onClick={() => dropItem(key, i.id, i.status)}>Drop</button>
                         )}
                         {i.status === 'dropped' && (
                           <button type="button" className="pill-quiet text-xs px-3 py-1.5" disabled={busy !== null}

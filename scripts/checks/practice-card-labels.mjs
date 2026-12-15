@@ -18,10 +18,11 @@ ok('try reads "Try for 7 days" from the config, not a typed number', /Try for \{
 ok('the slot picker is labelled "When:" and only opens after try', /htmlFor=\{`slot-\$\{i\.id\}`\}>When:<\/label>/.test(page) && /picking === i\.id && swap\?\.itemId !== i\.id[\s\S]{0,500}When:/.test(page))
 ok('the picker says how much room the stack has', /in use\./.test(page) && /Your stack is full \(\$\{CAP\} of \$\{CAP\}\)/.test(page))
 ok('a full stack names the habit that comes out before the swap', /takes out <b[^>]*>\{swap\.out\.title\}<\/b>[\s\S]{0,700}Swap them/.test(page))
-ok('drop says "Drop" and leaves an undo toast', /dropItem\(key, i\.id\)\}>Drop<\/button>/.test(page) && /role="status"[\s\S]{0,600}>Undo<\/button>/.test(page) && /to: 'inbox'/.test(page))
+ok('drop says "Drop" and leaves an undo toast', /dropItem\(key, i\.id, i\.status\)\}>Drop<\/button>/.test(page) && /role="status"[\s\S]{0,600}>Undo<\/button>/.test(page) && /to: 'inbox'/.test(page))
 ok('the inbox explainer renders when the inbox has cards', /counts\.inbox > 0 && \([\s\S]{0,200}Each card is an idea from something you dropped in\. Try it, combine it with a similar one, or drop it\./.test(page))
 ok('no aria-label that says something different from the visible text', ![...page.matchAll(/aria-label=\{`merge into/g)].length)
 ok('the stack meter reads the cap from the config', /of \{CAP\}<\/p>/.test(page) && !/of 5<\/p>/.test(page))
 
+ok('undo is offered only for an inbox card, and a failed undo keeps the toast up', /from === 'inbox'\s*\n?\s*\? \{ text: 'Dropped\.', undoId: id \}/.test(page) && /else setToast\(\{ text: 'Undo didn\\'t go through/.test(page))
 console.log(`practice-card-labels: ${checks - fails}/${checks} checks passed`)
 if (fails) process.exit(1)
