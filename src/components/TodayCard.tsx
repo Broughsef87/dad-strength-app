@@ -230,20 +230,21 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
     days[6] = on
     const trial = h.addedAt ? trialDay(h.addedAt, now, TRIAL) : null
     // Title plus one short line; the full practice opens under the row (Andrew 12-15).
-    const short = trial !== null ? `trying · day ${trial} of ${TRIAL}` : (h.howLong ?? h.what ?? '')
+    const short = trial !== null ? `trying · day ${trial} of ${TRIAL}` : (h.howLong || h.what || '')
     const full = [h.what, h.howLong].filter(Boolean).join(' · ')
     const open = openHabits.has(h.practiceId)
     return (
       <li key={h.practiceId} className="my-1 rounded-2xl bg-surface-2">
         <div className="flex items-center">
           <button type="button" onClick={() => tick(h)} disabled={busy !== null} aria-pressed={on}
-            className="flex-1 min-w-0 min-h-12 pl-3 pr-2 flex items-center gap-3 text-left disabled:saturate-[.15]">
+            className="flex-1 min-w-0 min-h-12 pl-3 pr-2 py-2 flex items-center gap-3 text-left disabled:saturate-[.15]">
             <Tick on={on} />
             <span className="flex-1 min-w-0">
               <span className={`block text-sm leading-snug line-clamp-2 ${on ? 'line-through text-muted-foreground' : 'text-foreground'}`}>{h.title}</span>
               {short && <span className={`block text-[12px] text-muted-foreground truncate ${trial !== null ? 'font-mono' : ''}`}>{short}</span>}
+              {/* Under the text, so a 320px screen keeps the title readable (Codex). */}
+              <span className="block mt-1.5"><WeekDots days={days} /></span>
             </span>
-            <WeekDots days={days} />
           </button>
           {full ? (
             <button type="button" aria-expanded={open} aria-label={open ? 'Hide details' : 'Show details'} data-check="habit-more"
