@@ -118,7 +118,7 @@ ok('the checklist watcher depends on the tick',
 // and it takes no signal. What must hold instead is that the Goals step sends
 // the athlete to it rather than saving anything itself.
 ok('the objectives card takes no refresh key',
-  !/refreshKey=/.test(dash) && /<DailyObjectivesCard (?:bare )?\/>/.test(dash),
+  !/refreshKey=/.test(dash) && /<DailyObjectivesCard (?:bare )?(?:onProgress=\{setTodos\} )?\/>/.test(dash),
   'the card is fed a signal again — is there a second writer of objectives?')
 ok('the protocol Goals step hands off to the card',
   /href="#daily-objectives"/.test(mp) && /id="daily-objectives"/.test(read('../../src/components/DailyObjectivesCard.tsx')),

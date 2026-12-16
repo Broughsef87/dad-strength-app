@@ -24,7 +24,11 @@ import { OBJECTIVES_SAVED } from '../lib/useClock'
  * `bare` (FOR-455): rendered inside the home Today list's Anytime group, with no
  * tile and no header of its own. Still the ONLY writer of objectives.
  */
-export default function DailyObjectivesCard({ bare = false }: { bare?: boolean } = {}) {
+export default function DailyObjectivesCard({ bare = false, onProgress }: {
+  bare?: boolean
+  /** The day's to-dos done of total, for the Today card's ring; null while reading. */
+  onProgress?: (p: { done: number; total: number } | null) => void
+} = {}) {
   const [objectives, setObjectives] = useState<string[]>(['', '', ''])
   const [completed, setCompleted] = useState<boolean[]>([false, false, false])
   const [locked, setLocked] = useState(false)
@@ -260,6 +264,12 @@ export default function DailyObjectivesCard({ bare = false }: { bare?: boolean }
   const doneCount = completed.filter(Boolean).length
   const filledObjectives = objectives.filter(o => o.trim())
   const hasObjectives = locked && filledObjectives.length > 0
+  const doneTodos = hasObjectives ? filledObjectives.filter((_, i) => completed[i]).length : 0
+  const totalTodos = hasObjectives ? filledObjectives.length : 0
+  useEffect(() => {
+    if (!onProgress) return
+    onProgress(loading || readFailed ? null : { done: doneTodos, total: totalTodos })
+  }, [onProgress, loading, readFailed, doneTodos, totalTodos])
 
   if (loading) {
     return <div className={bare ? 'h-12' : 'tile h-32'} aria-busy="true" />
@@ -389,9 +399,9 @@ export default function DailyObjectivesCard({ bare = false }: { bare?: boolean }
             >
               {completed[i]
                 ? <CheckCircle2 size={16} className="text-brand shrink-0" />
-                : <Circle size={16} className="text-muted-foreground/40 shrink-0 group-hover:text-muted-foreground transition-colors" />
+                : <Circle size={16} className="text-muted-foreground shrink-0 group-hover:text-foreground transition-colors" />
               }
-              <span className={`text-sm leading-snug transition-all ${completed[i] ? 'line-through text-muted-foreground/50' : 'text-foreground'}`}>
+              <span className={`text-sm leading-snug transition-all ${completed[i] ? 'line-through text-muted-foreground' : 'text-foreground'}`}>
                 {obj}
               </span>
             </motion.button>

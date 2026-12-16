@@ -7,7 +7,7 @@
 // card is a signed-in client component, so its wiring is read from source.
 import { readFileSync } from 'node:fs'
 const { checkInHabit, validSince, MAX_DAY_MS } = await import('../../src/lib/practice/checkin.ts')
-const { todayGroups, localMidnightIso } = await import('../../src/lib/today.ts')
+const { todayGroups, localMidnightIso, ringArcs, nowSlot, weekStrip, weekStartIso, trialDay } = await import('../../src/lib/today.ts')
 
 let checks = 0, fails = 0
 const ok = (label, cond) => { checks++; if (!cond) { fails++; console.log(`FAIL  ${label}`) } }
@@ -139,11 +139,34 @@ ok('the protocol is ONE row, rendered once, in the morning group', (card.match(/
   ok('habit rows are siblings after the protocol row, never inside it', rowAt > 0 && /<MorningProtocol [^>]*\/>/.test(card) && liClose > rowAt && liClose < habitsAt)
 }
 ok('the routine stays mounted so the row reads its progress from it', /hidden=\{!protocolOpen\}/.test(card) && /onProgress=\{setProgress\}/.test(card))
-ok('objectives sit under Anytime, through their one writer', /anytime[\s\S]{0,200}<DailyObjectivesCard bare \/>/.test(card))
+ok('objectives sit under Anytime, through their one writer', /anytime[\s\S]{0,200}<DailyObjectivesCard bare (?:onProgress=\{setTodos\} )?\/>/.test(card))
 ok('the dashboard renders the Today card, and no second protocol or objectives card', /<TodayCard/.test(dash) && !/<MorningProtocol/.test(dash) && !/<DailyObjectivesCard/.test(dash))
 ok('a list loaded yesterday is re-read, never ticked (Codex r1)', /if \(loadedFor !== localMidnightIso\(new Date\(\)\)\) \{[^}]*await load\(\); return \}/.test(card) && /visibilitychange/.test(card))
 ok('every "Open Protocol" press reopens the row, not only the first', /\[forceProtocol, openProtocolNonce\]/.test(card) && /setOpenProtocolNonce\(n => n \+ 1\)/.test(dash))
 ok('every row is a 48px target', (card.match(/min-h-12/g) ?? []).length >= 3)
+
+// ── The day ring, spine and week strip (FOR-455 "make it pop"). These RUN. ──
+{
+  const arcs = ringArcs([{ key: 'morning', total: 2, done: 2 }, { key: 'training', total: 1, done: 0 }, { key: 'work', total: 0, done: 0 }, { key: 'anytime', total: 1, done: 1 }], 10)
+  ok('ring: one arc per group with items; an empty group gets none', arcs.map(a => a.key).join() === 'morning,training,anytime')
+  ok('ring: arcs are sized by item count (2 of 4 items = half the circle, less the gap)', Math.abs((arcs[0].end - arcs[0].start) - 170) < 1e-9)
+  ok('ring: fill is the done fraction, clamped', arcs[0].fill === 1 && arcs[1].fill === 0 && ringArcs([{ key: 'x', total: 2, done: 5 }])[0].fill === 1)
+  ok('ring: arcs run in order and never overlap', arcs.every((a, i) => i === 0 || a.start > arcs[i - 1].end) && arcs.at(-1).end <= 360)
+  ok('ring: nothing on today draws no arcs', ringArcs([{ key: 'a', total: 0, done: 0 }]).length === 0)
+  ok('ring: a lone group closes the full circle with no gap', (() => { const [a] = ringArcs([{ key: 'a', total: 3, done: 1 }]); return a.start === 0 && a.end === 360 })())
+  ok('now: 6am morning, 1pm work, 7pm evening, 11pm and 2am night', nowSlot(6) === 'morning' && nowSlot(13) === 'work' && nowSlot(19) === 'evening' && nowSlot(23) === 'night' && nowSlot(2) === 'night')
+  const now = new Date(2026, 11, 15, 19, 0)
+  const at = (d, h = 8) => new Date(2026, 11, d, h).toISOString()
+  const strip = weekStrip([at(9), at(14), at(14, 22), at(15)], now)
+  ok('strip: 7 days, oldest first, today last', strip.length === 7 && strip.join() === 'true,false,false,false,false,true,true')
+  ok('strip: a check-in older than 7 days is not shown', weekStrip([at(8)], now).every(x => !x))
+  ok('strip: the read starts at local midnight six days ago', weekStartIso(now) === new Date(2026, 11, 9).toISOString())
+  ok('trial: added today is day 1, six days ago is day 7, past that is no trial', trialDay(at(15, 6), now, 7) === 1 && trialDay(at(9, 23), now, 7) === 7 && trialDay(at(8), now, 7) === null)
+  ok('the card draws the ring from ringArcs and the strip from weekStrip, today\'s dot from the tick state', /ringArcs\(/.test(card) && /weekStrip\(week\.get\(h\.practiceId\)/.test(card) && /days\[6\] = on/.test(card))
+  ok('the strip read stops before today, so today has one source (the tick)', /gte\('created_at', weekStartIso\(new Date\(\)\)\)\.lt\('created_at', day\)/.test(card))
+  ok('a group folded as done keeps the protocol mounted (hidden, not unmounted)', /<ul hidden=\{isFolded\(slot\)\}>/.test(card) && (card.match(/<MorningProtocol /g) ?? []).length === 1)
+  ok('"Open Protocol" unfolds Morning as well as opening the row', /setProtocolOpen\(true\); setUnfolded\(u => new Set\(u\)\.add\('morning'\)\)/.test(card))
+}
 
 console.log(`today-checklist: ${checks - fails}/${checks} checks passed — a tick writes the day's row, the protocol is one Morning row, habits stay their own rows`)
 if (fails) process.exit(1)
