@@ -29,7 +29,23 @@ ok(!/fetch\(/.test(mp) && !/sleepQuality|ENERGY_LEVELS|TIME_OPTIONS/.test(mp), '
 ok(FIXED_MORNING.steps.map((s) => s.pillar).join() === `Prayer,Meditation,${GRATITUDE_PILLAR}`, 'the blocks are prayer, meditation and gratitude, in that order')
 ok(FIXED_MORNING.steps.every((s) => s.minutes >= 5 && s.minutes <= 10 && /5–10 min/.test(s.minutesLabel ?? '')), 'each block is 5 to 10 minutes')
 ok(gratitudeDone(['', ' family ', '']) && !gratitudeDone(['', '  ', '']), 'gratitude is done once one line has words in it')
-ok(/next\[gi\] = gratitudeDone\(gratitude\)/.test(mp), 'saving gratitude ticks its block by that rule')
+ok(/writeMorning\(gi >= 0 \? \{ \[gi\]: gratitudeDone\(gratitude\) \} : \{\}, true, 'gratitude'\)/.test(mp), 'saving gratitude ticks its block by that rule, worked out from the lines it sends')
+
+// ── each write names only its own block, and the row keeps the rest ─────────
+// Codex r1 on PR #142: a stale tab's first tick replaced the whole morning, and
+// a gratitude save put back flags another tab had changed. The row function
+// makes the entry only when there is none and sets only the named flags.
+const lib = read('src/lib/checkins.ts')
+const sql = read('supabase/migrations/20261216_checkin_morning_set.sql')
+ok(/rpc\('checkin_morning_set'/.test(lib) && !/patchCheckin|\.rpc\(|\.upsert\(/.test(mp), 'the morning writes only through checkin_morning_set')
+ok((mp.match(/await setMorning\(/g) ?? []).length === 1, 'from one writer')
+ok(/writeMorning\(\{ \[i\]: !completed\[i\] \}, gratitudeDirty\.current, 'tick'\)/.test(mp), 'a tick sends its own block\'s flag and no other, and the lines only if typed here')
+ok(/IF m IS NULL[\s\S]{0,400}\(m ->> 'date'\) IS DISTINCT FROM p_day[\s\S]{0,300}m := jsonb_build_object\(/.test(sql), 'the row makes the entry only when it holds none for this day')
+ok(/WHEN p_flags \? g::text THEN p_flags -> \(g::text\)\s*\n\s*WHEN jsonb_typeof\(m -> 'completed' -> g\) = 'boolean' THEN m -> 'completed' -> g/.test(sql), 'and keeps every flag the call did not name')
+ok(/IF p_gratitude IS NOT NULL THEN/.test(sql), 'and the lines unless the call sends them')
+ok(/setCompleted\(row\.completed\)/.test(mp) && !/setCompleted\(next\)/.test(mp), 'the screen paints the flags the row answered')
+ok(/const retryGratitude = \(\) => \{[\s\S]{0,200}commitGratitude\(\)/.test(mp), 'a gratitude Retry works the flag out again from the lines on screen')
+ok(/setEndAt\(/.test(mp) && /endAt - now/.test(mp) && !/s - 1\)/.test(mp), 'the timer reads the clock, it does not count callbacks')
 const card = read('src/components/TodayCard.tsx')
 const blocksAt = card.indexOf("slot === 'morning' && <MorningProtocol ")
 ok(blocksAt > 0 && blocksAt < card.indexOf('{g.habits.map(habitRow)}'), 'the Morning group renders the blocks, then the morning-slot habits')

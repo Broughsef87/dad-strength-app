@@ -5,7 +5,7 @@ import { Check, ChevronDown, ChevronUp } from 'lucide-react'
 import AmbientAudioPlayer from './AmbientAudioPlayer'
 import { createClient } from '../utils/supabase/client'
 import { localDay, localDayBefore, localDayWithCutoff } from '../utils/day'
-import { patchCheckin, usePaintGate, type CheckinPatch } from '../lib/checkins'
+import { setMorning, usePaintGate, type MorningRow } from '../lib/checkins'
 import { FIXED_MORNING, GRATITUDE_PILLAR, gratitudeDone, type MorningPlan } from '../lib/morning'
 
 // THE MORNING IS THREE FIXED BLOCKS (FOR-463, Andrew 2026-12-16): prayer,
@@ -13,18 +13,17 @@ import { FIXED_MORNING, GRATITUDE_PILLAR, gratitudeDone, type MorningPlan } from
 // and nothing asks how he slept first. The blocks are rows in the Today card's
 // Morning group; his morning-slot habits follow them as their own rows.
 
-// A tag names the path its writer owns.
-type SpiritTag = 'protocol' | 'tick' | 'gratitude'
+// A tag names the writer that failed.
+type SpiritTag = 'tick' | 'gratitude'
 
 // What each failed write is called on screen. Record<> rather than a lookup
 // with a fallback, so tsc refuses a tag with no label.
 const UNSAVED_LABEL: Record<SpiritTag, string> = {
-  protocol: 'Morning not saved',
   gratitude: 'Gratitude not saved',
   tick: 'That block did not save',
 }
 // The order they are shown in, so two failures do not swap places between renders.
-const UNSAVED_ORDER: readonly SpiritTag[] = ['protocol', 'gratitude', 'tick']
+const UNSAVED_ORDER: readonly SpiritTag[] = ['gratitude', 'tick']
 
 type Protocol = MorningPlan
 
@@ -44,12 +43,18 @@ function Tick({ on }: { on: boolean }) {
 
 /** A countdown for a block. Local to the screen; it writes nothing. */
 function BlockTimer() {
-  const [left, setLeft] = useState<number | null>(null)
+  // THE END TIME, NOT A COUNT OF CALLBACKS (Codex r1 P2): a phone throttles
+  // timers in a background tab, so counting ticks ran slow. What is left is
+  // always read off the clock.
+  const [endAt, setEndAt] = useState<number | null>(null)
+  const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
-    if (left === null || left <= 0) return
-    const t = setTimeout(() => setLeft((s) => (s === null ? null : s - 1)), 1000)
-    return () => clearTimeout(t)
-  }, [left])
+    if (endAt === null) return
+    const t = setInterval(() => setNow(Date.now()), 500)
+    return () => clearInterval(t)
+  }, [endAt])
+  const left = endAt === null ? null : Math.max(0, Math.ceil((endAt - now) / 1000))
+  const setLeft = (sec: number | null) => { setNow(Date.now()); setEndAt(sec === null ? null : Date.now() + sec * 1000) }
   const mm = left === null ? '' : `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`
   return (
     <div className="flex items-center gap-2" data-check="block-timer">
@@ -128,9 +133,10 @@ export default function MorningProtocol(
   // Gratitude entries: 3 text inputs
   const [gratitude, setGratitude] = useState(['', '', ''])
 
-  // The screen's own save failed: steps and gratitude take no sub-path writes
-  // until the whole entry's Retry lands (Codex v3 r1).
-  const protocolUnsaved = unsaved.includes('protocol')
+  // Gratitude typed here and not yet in the row. Only then does a tick carry
+  // the lines (a phone does not blur a field before a tap), so a tab that
+  // never touched them cannot write its empty copy over lines saved elsewhere.
+  const gratitudeDirty = useRef(false)
 
   useEffect(() => {
     // The row decides what is on this screen. The 4am-cutoff day can span two
@@ -172,105 +178,77 @@ export default function MorningProtocol(
   }, [readNonce])
 
   /**
-   * The whole morning entry. `{morning}` is a path, so it replaces what lives
-   * under it and nothing beside it. Only `generate` and the protocol's Retry
-   * write it, and only when this screen has read the row and found no entry
-   * for its day, or its own first write failed.
+   * THE ONE WRITER OF THE MORNING. It names only the blocks it changes and the
+   * row merges them (checkin_morning_set): the entry is made if the row has
+   * none for this day, and kept if it has. The screen then paints what the row
+   * answered, so a tab that was behind catches up on its next write. One write
+   * at a time; a second is refused, never queued.
    */
-  const morningEntry = (day: string, p: Protocol, c: boolean[], g: string[]) =>
-    ({ date: day, protocol: p, completed: c, gratitude: g })
-
-  /**
-   * Write some fields of this day's spirit_state. They land or they do not,
-   * and the screen says which. EACH CALLER NAMES THE PATHS IT OWNS, and the
-   * merge happens in the database (20261003_checkin_set_path.sql).
-   *
-   * A REFUSAL FOR NO ENTRY IS THE PROTOCOL'S FAILURE, not this writer's: the
-   * whole-entry Retry is the only write that can make one.
-   */
-  const patchSpirit = async (
-    day: string,
-    patches: CheckinPatch[],
-    as: SpiritTag = 'protocol',
+  const writeMorning = async (
+    flags: Record<number, boolean>,
+    withGratitude: boolean,
+    as: SpiritTag,
   ): Promise<boolean> => {
-    if (writingRef.current) return false
+    if (writingRef.current || readFailed) return false
+    // The day of the entry on screen, or the day the screen was read on: a
+    // block loaded at 3:50 and ticked at 4:10 belongs to the morning it was
+    // loaded on (Codex r4).
+    const day = entryDay ?? screenDay
+    const sent = withGratitude ? [...gratitude] : undefined
     setUnsaved((u) => u.filter((t) => t !== as))
     setWriting(true)
-    gate.claim()
-    const result = await patchCheckin('spirit_state', day, patches)
+    const claim = gate.claim()
+    const row: MorningRow | null = await setMorning(day, protocol, flags, sent)
     setWriting(false)
-    if (result !== 'landed') {
-      const tag: SpiritTag = result === 'no-entry' ? 'protocol' : as
-      setUnsaved((u) => (u.includes(tag) ? u : [...u, tag]))
+    if (!row) {
+      setUnsaved((u) => (u.includes(as) ? u : [...u, as]))
       return false
     }
-    // Every write here carries the gratitude on screen, so a gratitude failure
-    // still showing is no longer true once any of them lands (Codex v3 r4).
-    setUnsaved((u) => u.filter((t) => t !== 'gratitude'))
+    if (gate.mayPaint(claim)) {
+      setProtocol(row.protocol as unknown as Protocol)
+      setCompleted(row.completed)
+      setEntryDay(row.date)
+      if (sent) {
+        // The inputs are read-only while a write is in flight, so what was
+        // sent is what is on screen.
+        gratitudeDirty.current = false
+        setUnsaved((u) => u.filter((t) => t !== 'gratitude'))
+      } else if (!gratitudeDirty.current) {
+        setGratitude([0, 1, 2].map((k) => row.gratitude[k] ?? ''))
+      }
+    }
     onSaved?.()
     return true
   }
 
   /**
-   * THE DAY'S FIRST WRITE makes the entry: the fixed blocks, with whatever the
-   * first tap or the first gratitude line set. No model, no quota, no setup
-   * screen (FOR-463). It writes the whole entry because the database refuses a
-   * sub-path with no entry under it. The row first: nothing on screen moves
-   * until it lands.
-   */
-  const generate = async (c: boolean[], g: string[]) => {
-    if (writingRef.current || readFailed) return
-    const day = screenDay
-    if (!await patchSpirit(day, [{ path: ['morning'], value: morningEntry(day, protocol, c, g) }])) return
-    setEntryDay(day)
-    setCompleted(c)
-  }
-
-  /**
    * THE ROW FIRST. A block that did not reach the record was never ticked on
    * the screen, so there is nothing to roll back (Blaine's ruling, 2026-10-01).
-   * The tick carries the gratitude on screen too: tapping a button does not
-   * blur a text field on a phone (Codex v3 r4).
+   * It sends this block's flag and no other.
    */
   const toggleStep = async (i: number) => {
-    if (writingRef.current || protocolUnsaved) return
-    const next = [...completed]
-    next[i] = !next[i]
-    if (!entryDay) return void generate(next, gratitude)
-    if (!await patchSpirit(entryDay, [
-      { path: ['morning', 'completed'], value: next },
-      { path: ['morning', 'gratitude'], value: gratitude },
-    ], 'tick')) return
-    setCompleted(next)
+    if (writingRef.current) return
+    await writeMorning({ [i]: !completed[i] }, gratitudeDirty.current, 'tick')
   }
 
   const updateGratitude = (i: number, val: string) => {
     const next = [...gratitude]
     next[i] = val
+    gratitudeDirty.current = true
     setGratitude(next)
   }
   /**
    * WRITTEN ONCE, WHEN THE FIELD IS LEFT. Gratitude ticks itself: the block is
    * done once at least one line is saved (FOR-463), so the write carries the
-   * block's flag with the lines, in one statement.
+   * lines and that block's flag, worked out from the lines being sent.
    */
   const commitGratitude = () => {
-    if (writingRef.current || protocolUnsaved) return
+    if (writingRef.current) return
+    if (!gratitudeDirty.current) return
     const gi = protocol.steps.findIndex((s) => s.pillar === GRATITUDE_PILLAR)
-    const next = [...completed]
-    if (gi >= 0) next[gi] = gratitudeDone(gratitude)
-    if (!entryDay) {
-      // Nothing typed and nothing in the row: there is nothing to save.
-      if (!gratitudeDone(gratitude)) return
-      void generate(next, gratitude)
-      return
-    }
-    void (async () => {
-      if (await patchSpirit(entryDay, [
-        { path: ['morning', 'completed'], value: next },
-        { path: ['morning', 'gratitude'], value: gratitude },
-      ], 'gratitude')) setCompleted(next)
-    })()
+    // Nothing typed and nothing in the row: there is nothing to save.
+    if (!entryDay && !gratitudeDone(gratitude)) return
+    void writeMorning(gi >= 0 ? { [gi]: gratitudeDone(gratitude) } : {}, true, 'gratitude')
   }
 
   const doneCount = completed.filter(Boolean).length
@@ -281,18 +259,13 @@ export default function MorningProtocol(
     onProgress(reading || readFailed ? null : { done: doneCount, total: totalSteps })
   }, [onProgress, reading, readFailed, doneCount, totalSteps])
 
-  // RETRY WRITES THE SAME PATH THAT FAILED, read off the screen when pressed.
-  const retryOf = (tag: SpiritTag) => () => {
+  // A failed gratitude save retries the lines on the screen now, with the flag
+  // worked out again from them (Codex r1 P2). A failed tick has no Retry: the
+  // screen never moved, so tapping the block again is the retry.
+  const retryGratitude = () => {
     if (writingRef.current) return
-    if (tag === 'gratitude') {
-      if (protocolUnsaved) return
-      commitGratitude()
-      return
-    }
-    void (async () => {
-      const day = entryDay ?? screenDay
-      if (await patchSpirit(day, [{ path: ['morning'], value: morningEntry(day, protocol, completed, gratitude) }])) setEntryDay(day)
-    })()
+    gratitudeDirty.current = true
+    commitGratitude()
   }
 
   const unsavedRows = unsaved.length > 0 ? (
@@ -305,8 +278,8 @@ export default function MorningProtocol(
         </p>
         {/* A failed tick has nothing to retry: the screen never moved, so
             tapping the block again IS the retry. */}
-        {tag !== 'tick' && (
-          <button type="button" onClick={retryOf(tag)} disabled={writing || (tag === 'gratitude' && protocolUnsaved)} className="btn-ghost text-xs shrink-0 disabled:saturate-[.15]">
+        {tag === 'gratitude' && (
+          <button type="button" onClick={retryGratitude} disabled={writing} className="btn-ghost text-xs shrink-0 disabled:saturate-[.15]">
             Retry
           </button>
         )}
@@ -348,7 +321,7 @@ export default function MorningProtocol(
               <button
                 type="button"
                 onClick={() => { void toggleStep(i) }}
-                disabled={writing || protocolUnsaved}
+                disabled={writing}
                 aria-pressed={isDone}
                 className="flex-1 min-w-0 min-h-12 pl-3 pr-2 py-2 flex items-center gap-3 text-left disabled:saturate-[.15]"
               >
@@ -381,7 +354,7 @@ export default function MorningProtocol(
                           value={gratitude[j]}
                           onChange={e => updateGratitude(j, e.target.value)}
                           onBlur={commitGratitude}
-                          readOnly={writing || protocolUnsaved}
+                          readOnly={writing}
                           aria-label={`grateful for, line ${j + 1}`}
                           placeholder={j === 0 ? 'my family' : j === 1 ? 'my health' : 'this moment'}
                           className="flex-1 min-h-11 bg-background border border-border rounded-lg px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-brand transition-colors"

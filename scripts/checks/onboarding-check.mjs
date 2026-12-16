@@ -82,7 +82,7 @@ const bodyOf = (src, decl) => {
   const j = src.indexOf('\n  }', i)
   return j < 0 ? src.slice(i) : src.slice(i, j + 4)
 }
-const saveFns = ['  const patchSpirit = async (']
+const saveFns = ['  const writeMorning = async (']
   .map((d) => bodyOf(mp, d))
 ok('every MorningProtocol save path signals the parent',
   saveFns.length === 1 && saveFns.every((f) => f.length > 0 && /onSaved\?\.\(\)/.test(f)),
