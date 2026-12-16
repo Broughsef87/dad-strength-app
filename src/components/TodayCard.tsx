@@ -63,7 +63,18 @@ function DayRing({ arcs, pct }: { arcs: RingArc[]; pct: number }) {
   return (
     <svg width="120" height="120" viewBox="0 0 120 120" className="shrink-0" role="img" aria-label={`${pct}% of today done`} data-check="day-ring">
       {arcs.length === 0 && <circle cx={c} cy={c} r={r} fill="none" strokeWidth={12} className="stroke-muted" />}
-      {arcs.map(a => (
+      {arcs.map(a => a.end - a.start >= 360 ? (
+        // One group alone: an SVG arc cannot close on itself, so draw a circle
+        // turned to start at 12 o'clock (Codex r1 P2).
+        <g key={a.key} transform={`rotate(-90 ${c} ${c})`}>
+          <circle cx={c} cy={c} r={r} fill="none" strokeWidth={12} className="stroke-muted" />
+          {a.fill > 0 && (
+            <circle cx={c} cy={c} r={r} fill="none" strokeWidth={12} strokeLinecap="round" pathLength={1}
+              strokeDasharray={`${a.fill} 1`}
+              className="stroke-brand transition-[stroke-dasharray] duration-200 ease-out motion-reduce:transition-none" />
+          )}
+        </g>
+      ) : (
         <g key={a.key}>
           <path d={path(a.start, a.end)} fill="none" strokeWidth={12} strokeLinecap="round" className="stroke-muted" />
           {a.fill > 0 && (
@@ -106,6 +117,15 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
   const [trainedToday, setTrainedToday] = useState(false)
   /** Groups he opened after they folded as done. */
   const [unfolded, setUnfolded] = useState<Set<string>>(new Set())
+  // The clock the NOW tag, trial days and week strip read. Ticks each minute
+  // and on return to the tab, so a list left open moves with the day (Codex r1 P2).
+  const [now, setNow] = useState(() => new Date())
+  useEffect(() => {
+    const t = setInterval(() => setNow(new Date()), 60_000)
+    const onShow = () => { if (document.visibilityState === 'visible') setNow(new Date()) }
+    document.addEventListener('visibilitychange', onShow)
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', onShow) }
+  }, [])
 
   useEffect(() => { if (forceProtocol) { setProtocolOpen(true); setUnfolded(u => new Set(u).add('morning')) } }, [forceProtocol, openProtocolNonce])
   // The day these ticks belong to. A tab left open past midnight must not
@@ -120,14 +140,15 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
       if (!user) return
       const day = localMidnightIso(new Date())
       const [st, ck, wk, tr] = await Promise.all([
-        supabase.from('practice_stack').select('practice_id, slot, added_at, practice_practices(title, what, how_long)').is('removed_at', null).order('position'),
+        supabase.from('practice_stack').select('practice_id, slot, added_at, practice_practices(title, what, how_long, status)').is('removed_at', null).order('position'),
         supabase.from('practice_checkins').select('ref_id').eq('kind', 'habit_done').gte('created_at', day),
         supabase.from('practice_checkins').select('ref_id, created_at').eq('kind', 'habit_done').gte('created_at', weekStartIso(new Date())).lt('created_at', day),
         supabase.from('ares_session_logs').select('id').eq('user_id', user.id).eq('log_type', 'session_complete').gte('created_at', day).limit(1),
       ])
       if (st.error || ck.error) { setHabitsFailed(true); return }
-      setHabits(((st.data ?? []) as unknown as { practice_id: string; slot: Slot; added_at: string | null; practice_practices: { title: string; what: string | null; how_long: string | null } | null }[])
-        .map(r => ({ practiceId: r.practice_id, slot: r.slot, title: r.practice_practices?.title ?? 'habit', what: r.practice_practices?.what ?? null, howLong: r.practice_practices?.how_long ?? null, addedAt: r.added_at })))
+      setHabits(((st.data ?? []) as unknown as { practice_id: string; slot: Slot; added_at: string | null; practice_practices: { title: string; what: string | null; how_long: string | null; status: string | null } | null }[])
+        // A kept habit is past its trial, whatever day it is (Codex r1 P2).
+        .map(r => ({ practiceId: r.practice_id, slot: r.slot, title: r.practice_practices?.title ?? 'habit', what: r.practice_practices?.what ?? null, howLong: r.practice_practices?.how_long ?? null, addedAt: r.practice_practices?.status === 'kept' ? null : r.added_at })))
       // The strip and the training mark are decoration: a failed read shows empty dots, never an error.
       const byHabit = new Map<string, string[]>()
       for (const r of ((wk.error ? [] : wk.data) ?? []) as { ref_id: string | null; created_at: string }[]) {
@@ -174,7 +195,6 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
 
   const groups = todayGroups(habits, { training: trainingLine !== null })
   const protocolDone = !!progress && progress.total > 0 && progress.done === progress.total
-  const now = new Date()
   const current = nowSlot(now.getHours())
   const TRIAL = PRACTICE_DEFAULTS.trialDays
 

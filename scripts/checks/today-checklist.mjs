@@ -166,6 +166,9 @@ ok('every row is a 48px target', (card.match(/min-h-12/g) ?? []).length >= 3)
   ok('the strip read stops before today, so today has one source (the tick)', /gte\('created_at', weekStartIso\(new Date\(\)\)\)\.lt\('created_at', day\)/.test(card))
   ok('a group folded as done keeps the protocol mounted (hidden, not unmounted)', /<ul hidden=\{isFolded\(slot\)\}>/.test(card) && (card.match(/<MorningProtocol /g) ?? []).length === 1)
   ok('"Open Protocol" unfolds Morning as well as opening the row', /setProtocolOpen\(true\); setUnfolded\(u => new Set\(u\)\.add\('morning'\)\)/.test(card))
+  ok('a lone group draws a circle, since an SVG arc cannot close on itself (Codex r1)', /a\.end - a\.start >= 360 \?/.test(card) && /<circle cx=\{c\} cy=\{c\} r=\{r\}[^>]*pathLength=\{1\}/.test(card))
+  ok('a kept habit shows no trial day (Codex r1)', /addedAt: r\.practice_practices\?\.status === 'kept' \? null : r\.added_at/.test(card))
+  ok('the clock ticks, so NOW moves with the day on an open tab (Codex r1)', /setInterval\(\(\) => setNow\(new Date\(\)\), 60_000\)/.test(card))
 }
 
 console.log(`today-checklist: ${checks - fails}/${checks} checks passed — a tick writes the day's row, the protocol is one Morning row, habits stay their own rows`)
