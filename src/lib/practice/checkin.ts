@@ -1,0 +1,53 @@
+// Ticking a habit on the home Today list (FOR-455). A tick writes one
+// practice_checkins row (kind habit_done, ref_id = the practice) for the day;
+// an untick takes that day's row back out. The day starts at `since`, the dad's
+// local midnight as his phone reads it, so the list and the write agree on
+// what "today" is.
+//
+// practice_checkins has no delete policy (spec 3: dropped is a status, not a
+// delete). An untick is not a drop: it says "I didn't do this today after all",
+// and a row left behind would count a habit done that wasn't. So the untick
+// goes through the service-role client, scoped to this user, this habit and
+// this day, and nothing older than a day and a half can be reached.
+import type { SupabaseClient } from '@supabase/supabase-js'
+import type { ActionResult } from './actions'
+
+/** How far back `since` may reach: a local midnight is never more than ~26h ago. */
+export const MAX_DAY_MS = 36 * 60 * 60 * 1000
+
+/** `since` must be a real time, not in the future, and within the last day and a half. */
+export function validSince(since: string, now: Date): boolean {
+  const t = Date.parse(since)
+  if (Number.isNaN(t)) return false
+  return t <= now.getTime() && now.getTime() - t <= MAX_DAY_MS
+}
+
+export async function checkInHabit(
+  db: SupabaseClient, admin: SupabaseClient, userId: string,
+  practiceId: string, done: boolean, since: string, now: Date = new Date(),
+): Promise<ActionResult> {
+  if (!validSince(since, now)) return { ok: false, code: 'refused', message: 'That day has passed. Reload and try again.' }
+
+  // Only a habit in his live stack can be ticked.
+  const live = await db.from('practice_stack').select('id').eq('user_id', userId).eq('practice_id', practiceId).is('removed_at', null).limit(1)
+  if (live.error) return { ok: false, code: 'db', message: 'Couldn\'t save that. Try again.' }
+  if (!Array.isArray(live.data) || live.data.length === 0) return { ok: false, code: 'not_found', message: 'That habit is not in your stack any more.' }
+
+  const today = await db.from('practice_checkins').select('id')
+    .eq('user_id', userId).eq('kind', 'habit_done').eq('ref_id', practiceId).gte('created_at', since)
+  if (today.error) return { ok: false, code: 'db', message: 'Couldn\'t save that. Try again.' }
+  const rows = (today.data ?? []) as { id: string }[]
+
+  if (done) {
+    if (rows.length > 0) return { ok: true, message: 'Done for today.' }
+    const ins = await db.from('practice_checkins').insert({ user_id: userId, kind: 'habit_done', ref_id: practiceId }).select('id')
+    if (ins.error) return { ok: false, code: 'db', message: 'Couldn\'t save that. Try again.' }
+    return { ok: true, message: 'Done for today.' }
+  }
+
+  if (rows.length === 0) return { ok: true, message: 'Not done today.' }
+  const del = await admin.from('practice_checkins').delete()
+    .eq('user_id', userId).eq('kind', 'habit_done').eq('ref_id', practiceId).gte('created_at', since)
+  if (del.error) return { ok: false, code: 'db', message: 'Couldn\'t save that. Try again.' }
+  return { ok: true, message: 'Not done today.' }
+}

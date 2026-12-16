@@ -20,7 +20,11 @@ import { OBJECTIVES_SAVED } from '../lib/useClock'
 // back off the screen when it raced one, and left a failed draft's Retry able
 // to replace objectives saved from the other writer (Codex v3 r1). With one
 // writer the row is read ONCE, when the card mounts, and nothing re-reads it.
-export default function DailyObjectivesCard() {
+/**
+ * `bare` (FOR-455): rendered inside the home Today list's Anytime group, with no
+ * tile and no header of its own. Still the ONLY writer of objectives.
+ */
+export default function DailyObjectivesCard({ bare = false }: { bare?: boolean } = {}) {
   const [objectives, setObjectives] = useState<string[]>(['', '', ''])
   const [completed, setCompleted] = useState<boolean[]>([false, false, false])
   const [locked, setLocked] = useState(false)
@@ -258,7 +262,7 @@ export default function DailyObjectivesCard() {
   const hasObjectives = locked && filledObjectives.length > 0
 
   if (loading) {
-    return <div className="tile h-32" />
+    return <div className={bare ? 'h-12' : 'tile h-32'} aria-busy="true" />
   }
 
   // The read failed. The editor below would say there are no objectives, and
@@ -312,8 +316,8 @@ export default function DailyObjectivesCard() {
   ) : null
 
   return (
-    <div id="daily-objectives" className="tile p-5 relative overflow-hidden scroll-mt-24">
-      <div className="flex items-center justify-between mb-4 relative z-10">
+    <div id="daily-objectives" className={bare ? 'relative scroll-mt-24' : 'tile p-5 relative overflow-hidden scroll-mt-24'}>
+      {!bare && <div className="flex items-center justify-between mb-4 relative z-10">
         <div className="flex items-center gap-2">
           <div className="p-1.5 bg-brand/10 rounded-lg">
             <Target size={14} className="text-brand" />
@@ -325,7 +329,7 @@ export default function DailyObjectivesCard() {
             {doneCount} of {filledObjectives.length} done
           </span>
         )}
-      </div>
+      </div>}
 
       {fromLastNight}
 
@@ -374,14 +378,14 @@ export default function DailyObjectivesCard() {
           </button>
         </div>
       ) : (
-        <div className="space-y-2 relative z-10">
+        <div className={`${bare ? 'space-y-0' : 'space-y-2'} relative z-10`}>
           {filledObjectives.map((obj, i) => (
             <motion.button
               key={i}
               onClick={() => toggle(i)}
               disabled={saving}
               whileTap={{ scale: 0.98 }}
-              className="w-full flex items-center gap-3 text-left group disabled:saturate-[.15]"
+              className="w-full min-h-12 flex items-center gap-3 text-left group disabled:saturate-[.15]"
             >
               {completed[i]
                 ? <CheckCircle2 size={16} className="text-brand shrink-0" />

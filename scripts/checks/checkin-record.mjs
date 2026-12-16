@@ -120,7 +120,8 @@ for (const f of ['src/lib/checkinQueue.ts', 'src/lib/objectivesOutbox.ts', 'src/
 
 // The bounded re-read loop: the dashboard waited for the row to catch up with
 // the cache. With no cache there is nothing to wait for.
-const dash = ALL.get('src/app/dashboard/page.tsx')
+// FOR-455: the page plus the Today card it mounts.
+const dash = ALL.get('src/app/dashboard/page.tsx') + '\n' + ALL.get('src/components/TodayCard.tsx')
 assert(!/setTimeout/.test(dash), 'the dashboard has no timed re-read — a landed save is read once')
 assert(!/attempt\s*<\s*\d/.test(dash), 'the dashboard has no bounded retry loop')
 assert((dash.match(/useState\(0\)/g) ?? []).length === 1,
@@ -377,7 +378,7 @@ assert((mpCode.match(/patchCheckin\(/g) ?? []).length === 1 && /patchCheckin\('s
   'MorningProtocol calls the writer in exactly one place, for spirit_state')
 assert(/<a href="#daily-objectives"/.test(mp) && /<div id="daily-objectives"/.test(card),
   'the Goals step points at the card, and the card carries the anchor it points at')
-assert(!/refreshKey/.test(card.replace(/\/\/.*/g, '')) && /export default function DailyObjectivesCard\(\) \{/.test(card),
+assert(!/refreshKey/.test(card.replace(/\/\/.*/g, '')) && /export default function DailyObjectivesCard\(\{ bare = false \}: \{ bare\?: boolean \} = \{\}\) \{/.test(card),
   'the card takes no refresh signal at all')
 assert(/    load\(\)\n[\s\S]{0,300}\}, \[readNonce\]\)/.test(card) && (card.match(/setReadNonce\(/g) ?? []).length === 1,
   'and reads the row once on mount, and again only from the one Retry on a failed read')
@@ -438,7 +439,7 @@ assert(/\], 'tick'\)\) return\n    setCompleted\(next\)/.test(mp) && /if \(!awai
 assert((body(card, '  const toggle = async (i: number) => {').match(/setCompleted\(/g) ?? []).length === 1
   && (body(mp, '  const toggleStep = async (i: number) => {').match(/setCompleted\(/g) ?? []).length === 1,
   'and each tick handler paints in exactly one place')
-assert(/<DailyObjectivesCard \/>/.test(dash) && !/refreshKey/.test(dash), 'the dashboard feeds the card nothing')
+assert(/<DailyObjectivesCard (?:bare )?\/>/.test(dash) && !/refreshKey/.test(dash), 'the dashboard feeds the card nothing (layout only: bare)')
 const cardWriters = [...card.matchAll(/patchCheckin\('mind_state', (\w+),/g)].map((m) => m[1])
 // Three since 2026-12-02: the draft, the tick, and adding a line to a locked
 // list (Andrew: "a little + sign ... as many lines as someone wants"). The add
@@ -720,7 +721,7 @@ assert(/finally \{[\s\S]*?if \(gate\.mayPaint\(claim\)\) setLoading\(false\)\n  
   'the loading skeleton comes down in a finally, and only for the newest read')
 assert((cardLoad.match(/setLoading\(/g) ?? []).length === 1,
   'and nowhere else in the read — not on the no-user path, not on the discarded path')
-assert(/if \(loading\) \{\n    return <div className="tile h-32" \/>/.test(card),
+assert(/if \(loading\) \{\n    return <div className=\{bare \? 'h-12' : 'tile h-32'\} aria-busy="true" \/>/.test(card),
   'while it is up the card renders the skeleton alone, so no write can be started under it')
 
 const mpRead = mp.slice(mp.indexOf('    let cancelled = false'), mp.indexOf('    return () => { cancelled = true }'))

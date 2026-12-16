@@ -85,9 +85,16 @@ type Protocol = {
 const todayKey = () => localDayWithCutoff(4)
 
 export default function MorningProtocol(
-  { objectives = [], onSaved }:
+  { objectives = [], onSaved, onProgress }:
   {
     objectives?: string[]
+    /**
+     * FOR-455: the home Today list shows the protocol as one row with its
+     * progress. The row reads it from here, the one reader of the record, so
+     * there is no second copy of the protocol's state to drift. null while
+     * the record is unread or failed; total 0 when no protocol is built today.
+     */
+    onProgress?: (p: { done: number; total: number } | null) => void
     /**
      * A write of the PROTOCOL landed in the row. Siblings that read
      * either re-read the row here. One signal, because there is only one thing
@@ -456,6 +463,11 @@ export default function MorningProtocol(
   const doneCount = completed.filter(Boolean).length
   const totalSteps = protocol?.steps.length || 0
   const allDone = doneCount === totalSteps && totalSteps > 0
+
+  useEffect(() => {
+    if (!onProgress) return
+    onProgress(reading || readFailed ? null : { done: configured ? doneCount : 0, total: configured ? totalSteps : 0 })
+  }, [onProgress, reading, readFailed, configured, doneCount, totalSteps])
 
   /**
    * A write that did not land, said once and rendered in EVERY view.
