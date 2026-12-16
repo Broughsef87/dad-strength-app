@@ -1,23 +1,24 @@
 'use client'
 
 // THE TODAY LIST (FOR-455). One checklist on home for everything the day asks:
-// the morning protocol as one row, the training session, each habit from the
-// practice stack in its own slot, and the day's objectives under Anytime.
+// the three fixed morning blocks (FOR-463), the training session, each habit
+// from the practice stack in its own slot, and the day's objectives under Anytime.
 //
 // Every row reads its one source and nothing is copied:
-//   - the protocol row's progress comes from MorningProtocol itself (onProgress),
-//     the only reader of the record; the routine opens inline under the row
+//   - the morning blocks are MorningProtocol's own rows, and their count comes
+//     from it (onProgress), the only reader of the record
 //   - a habit tick writes that day's practice_checkins row through
 //     /api/practice/action (action 'checkin'), and its done state is read back
 //     from practice_checkins
 //   - objectives are DailyObjectivesCard, still their only writer
-// Morning habits are their own rows in Morning, never folded inside the
-// protocol (Whetstone's third criterion).
+// Morning habits are their own rows in Morning, after the blocks, never folded
+// inside them (Whetstone's third criterion).
 
 import { forwardRef, useCallback, useEffect, useState } from 'react'
 import { Check, ChevronDown, ChevronUp, Sunrise, Dumbbell, Laptop, Sunset, Moon, ListTodo } from 'lucide-react'
 import { createClient } from '../utils/supabase/client'
 import MorningProtocol from './MorningProtocol'
+import { FIXED_MORNING } from '../lib/morning'
 import DailyObjectivesCard from './DailyObjectivesCard'
 import { SLOTS, type Slot } from '../lib/practice/types'
 import { todayGroups, localMidnightIso, ringArcs, nowSlot, weekStrip, weekStartIso, trialDay, type TodayHabit, type RingArc } from '../lib/today'
@@ -109,7 +110,6 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
   const [habitsFailed, setHabitsFailed] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
   const [tickError, setTickError] = useState<string | null>(null)
-  const [protocolOpen, setProtocolOpen] = useState(false)
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
   const [todos, setTodos] = useState<{ done: number; total: number } | null>(null)
   /** Past check-ins per habit for the week strip (today's dot comes from doneIds). */
@@ -129,7 +129,7 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
     return () => { clearInterval(t); document.removeEventListener('visibilitychange', onShow) }
   }, [])
 
-  useEffect(() => { if (forceProtocol) { setProtocolOpen(true); setUnfolded(u => new Set(u).add('morning')) } }, [forceProtocol, openProtocolNonce])
+  useEffect(() => { if (forceProtocol) setUnfolded(u => new Set(u).add('morning')) }, [forceProtocol, openProtocolNonce])
   // The day these ticks belong to. A tab left open past midnight must not
   // show (or untick) yesterday's ticks as today's (Codex r1 P2).
   const [loadedFor, setLoadedFor] = useState<string | null>(null)
@@ -199,7 +199,6 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
   }
 
   const groups = todayGroups(habits, { training: trainingLine !== null })
-  const protocolDone = !!progress && progress.total > 0 && progress.done === progress.total
   const current = nowSlot(now.getHours())
   const TRIAL = PRACTICE_DEFAULTS.trialDays
 
@@ -210,7 +209,9 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
     const g = groups[slot]
     if (!g.show) continue
     let total = g.habits.length, done = g.habits.filter(h => doneIds.has(h.practiceId)).length
-    if (slot === 'morning') { total += 1; if (protocolDone) done += 1 }
+    // The blocks count while their record is read, so the group cannot fold
+    // as done before it has been read.
+    if (slot === 'morning') { total += progress?.total ?? FIXED_MORNING.steps.length; done += progress?.done ?? 0 }
     if (slot === 'training' && trainingLine !== null) { total += 1; if (trainedToday) done += 1 }
     tally[slot] = { total, done }
   }
@@ -309,34 +310,12 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
           const g = groups[slot]
           if (!g.show) return null
           return (
-            <div key={slot} className="relative pb-3" data-slot={slot}>
+            <div key={slot} ref={slot === 'morning' ? protocolRef : undefined} className="relative pb-3 scroll-mt-24" data-slot={slot}>
               {node(slot)}
               {header(slot, SLOT_LABEL[slot])}
               <ul hidden={isFolded(slot)}>
-                {slot === 'morning' && (
-                  <li>
-                    <div ref={protocolRef} className="scroll-mt-24">
-                    <button type="button" onClick={() => setProtocolOpen(o => !o)} aria-expanded={protocolOpen}
-                      className="w-full min-h-12 my-1 px-3 rounded-2xl bg-surface-2 flex items-center gap-3 text-left" data-check="protocol-row">
-                      <Tick on={protocolDone} />
-                      <span className="flex-1 min-w-0">
-                        <span className={`block text-sm leading-snug ${protocolDone ? 'line-through text-muted-foreground' : 'text-foreground'}`}>Morning protocol</span>
-                        <span className="block text-[12px] text-muted-foreground">
-                          {progress === null ? 'opens your morning routine'
-                            : progress.total === 0 ? 'build today\'s routine'
-                            : `${progress.done} of ${progress.total} steps`}
-                        </span>
-                      </span>
-                      {protocolOpen ? <ChevronUp size={16} className="text-muted-foreground shrink-0" /> : <ChevronDown size={16} className="text-muted-foreground shrink-0" />}
-                    </button>
-                    {/* Always mounted, so the row reads its progress from the
-                        routine's own read of the record. Hidden until opened. */}
-                    <div hidden={!protocolOpen} className="row-recessed p-4 mb-2">
-                      <MorningProtocol onSaved={onSaved} onProgress={setProgress} />
-                    </div>
-                    </div>
-                  </li>
-                )}
+                {/* The three fixed blocks, each its own row; the habits follow. */}
+                {slot === 'morning' && <MorningProtocol onSaved={onSaved} onProgress={setProgress} />}
                 {slot === 'training' && trainingLine !== null && (
                   <li>
                     <div className="my-1 p-3 rounded-2xl bg-surface-2 flex items-center gap-3" data-check="session-card">

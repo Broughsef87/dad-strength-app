@@ -224,11 +224,6 @@ function before(fn, first, second) {
 // shows two of these paths surviving each other on one row; what this check
 // adds is that the CLIENT names those same paths.
 const WRITERS = [
-  ['MorningProtocol generation', mp, '  const generate = async () => {', [['morning']]],
-  // The flags AND the gratitude on screen (v3 r4): a blur is not guaranteed
-  // before a tap, so the tick carries what can have been typed.
-  ['MorningProtocol step tick', mp, '  const toggleStep = async (i: number) => {', [['morning', 'completed'], ['morning', 'gratitude']]],
-  ['MorningProtocol gratitude', mp, '  const commitGratitude = () => {', [['morning', 'gratitude']]],
   ["the card's Goals write", card, '  const saveDraft = async () => {',
     [['date'], ['objectives'], ['completedObjectives'], ['lockedIn']]],
   // The PAIR, not one half of it: objectives and completedObjectives are
@@ -263,7 +258,7 @@ for (const [label, src, decl] of [['the card', card, '  const saveDraft = async 
 }
 // A whole-column write is refused by the function itself (a path must name a
 // key), so this says the client does not even try.
-assert(!/path:\s*\[\s*\]/.test(mp + card), 'no writer names an empty path')
+assert(!/path:\s*\[\s*\]/.test(card), 'no writer names an empty path')
 
 // AND THE DB PROOF EXERCISES THE PATHS THE CLIENT NAMES. The survival of two
 // writers on one row is proven in SQL against a throwaway Postgres
@@ -285,59 +280,25 @@ for (const path of ['{morning,completed}', '{morning,gratitude}', '{completedObj
 // `checkin_patch` now refuses a {morning,…} patch onto a row with no entry for
 // its own day (supabase/migrations/20261009_checkin_patch_requires_entry.sql,
 // proven by `npm run proof:checkin-entry`). The client must not try to know.
-assert(!/entryInRow/.test(mp.replace(/\/\/.*|\/\*[\s\S]*?\*\//g, '')),
-  'no code in the protocol caches whether the row holds the entry — comments may name the old design, code may not')
 assert(/const \[entryDay, setEntryDay\] = useState<string \| null>\(null\)/.test(mp),
   'the protocol holds the DAY of the protocol on screen, which is what is painted, not a belief about the row')
 // EVERY spirit write goes to that day, never to todayKey() recomputed at
 // write time — that recomputation is what crossed 4am under the screen.
-assert(/await patchCheckin\('spirit_state', day, patches\)/.test(mp),
-  'the one spirit writer writes to the day it is given')
-assert(!/patchCheckin\('spirit_state', todayKey\(\)/.test(mp),
-  'and never to todayKey() recomputed at the moment of the write')
-const spiritCalls = [...mp.matchAll(/patchSpirit\(([^,]+),/g)].map((m) => m[1].trim())
-assert(spiritCalls.length >= 5 && spiritCalls.every((a) => a === 'entryDay' || a === 'day'),
-  `every patchSpirit call names the protocol's own day — got ${spiritCalls.join(', ')}`)
 const loaderSrc = mp.slice(mp.indexOf('    let cancelled = false'), mp.indexOf('    return () => { cancelled = true }'))
 assert(/setEntryDay\(m\.date\)/.test(loaderSrc), 'the loader takes the day from the entry it painted')
 assert(/\.select\('date, spirit_state'\)/.test(loaderSrc), 'and reads each row\'s own date, so it can prefer the record row')
-const genSrc = body(mp, '  const generate = async () => {')
-assert(/const day = todayKey\(\)[\s\S]*setEntryDay\(day\)[\s\S]*patchSpirit\(day, \[\{ path: \['morning'\], value: morningEntry\(day,/.test(genSrc),
-  'generation computes the day ONCE, paints it, and writes the entry for that same day to that same row')
-assert(/setConfigured\(false\); setEntryDay\(null\);/.test(mp), 'Rebuild clears the day with the protocol it belonged to')
+// FOR-463: the first write of a morning makes the entry. The row first: the
+// day is taken once, written, and only a landed write marks the entry as there.
 // NO SILENT RETURN FOR GRATITUDE. Its only early return is a write already in
 // flight, and the inputs are read-only for exactly that span.
-const gratSrc = body(mp, '  const commitGratitude = () => {')
-assert(/if \(!protocol \|\| !entryDay \|\| writingRef\.current \|\| protocolUnsaved\) return/.test(gratSrc),
-  'gratitude on blur writes unless there is no protocol, a write is already in flight, or the protocol itself is not saved')
-assert((mp.match(/readOnly=\{writing \|\| protocolUnsaved\}/g) ?? []).length === 1 && /onBlur=\{commitGratitude\}\n\s*readOnly=\{writing \|\| protocolUnsaved\}/.test(mp),
-  'and the gratitude inputs are read-only for exactly those spans, so those early returns have nothing to lose')
 // A REFUSAL FOR NO ENTRY IS RAISED AS THE PROTOCOL'S FAILURE, whose Retry
 // writes the whole entry off the screen — the one write that can make it.
-assert(/const tag: SpiritTag = result === 'no-entry' \? 'protocol' : as/.test(mp),
-  "a no-entry refusal raises the protocol's failure, not the tick's or the gratitude's")
 
 // ── ONE SPIRIT WRITE AT A TIME (v3) ────────────────────────────────────────
 // Refused, never queued. This is what closes the two v2 known limits: an old
 // tick or an old protocol Retry cannot land after a Rebuild's new protocol,
 // because Rebuild cannot be pressed until it lands.
-assert(/const writingRef = useRef\(false\)/.test(mp) && /const setWriting = \(w: boolean\) => \{ writingRef\.current = w; setWritingState\(w\) \}/.test(mp),
-  'the in-flight flag is a ref the handlers read, kept in step with the state the render reads')
-assert(/if \(writingRef\.current\) return false\n/.test(body(mp, '  const patchSpirit = async (')),
-  'the spirit writer itself refuses a second write while one is in flight')
-for (const [label, decl] of [
-  ['the step tick', '  const toggleStep = async (i: number) => {'],
-  ['generation', '  const generate = async () => {'],
-  ['the Retry', '  const retryOf = (tag: SpiritTag) => () => {'],
-]) {
-  assert(/writingRef\.current(?: \|\| protocolUnsaved)?\) return/.test(body(mp, decl)), `${label} refuses while a write is in flight`)
-}
-const rebuild = mp.slice(mp.indexOf('          onClick={() => {\n            if (writingRef.current) return\n            setConfigured(false)'), mp.indexOf('          title="Rebuild"'))
-assert(rebuild.length > 0 && /\n          disabled=\{writing\}\n/.test(rebuild),
-  'Rebuild refuses, and is disabled, while a write is in flight')
-assert((mp.match(/disabled=\{writing \|\| protocolUnsaved\}/g) ?? []).length === 2, 'both step buttons are disabled while writing, and while the protocol is not saved')
-assert(/disabled=\{loading \|\| writing\}/.test(mp), 'Build is disabled while writing')
-assert(/onClick=\{retryOf\(tag\)\} disabled=\{writing \|\| /.test(mp), 'every Retry is disabled while writing')
+// FOR-463: there is no Rebuild and no Build button; the blocks are fixed.
 
 // ── A PROTOCOL THAT IS NOT SAVED TAKES NO TICKS AND NO GRATITUDE (v3 r1) ───
 // After a Rebuild whose save failed, the row still holds the PREVIOUS
@@ -345,26 +306,12 @@ assert(/onClick=\{retryOf\(tag\)\} disabled=\{writing \|\| /.test(mp), 'every Re
 // the new one and files it under the old. The tab knows its own save failed:
 // that is the 'protocol' failure on screen. Nothing is lost by refusing,
 // because the protocol's Retry writes the whole entry off the screen.
-assert(/const protocolUnsaved = unsaved\.includes\('protocol'\)/.test(mp),
-  "the protocol's own outstanding failure is read off the failure list, not kept as a second fact")
-assert(/if \(!protocol \|\| !entryDay \|\| writingRef\.current \|\| protocolUnsaved\) return/.test(body(mp, '  const toggleStep = async (i: number) => {')),
-  'a step tick refuses while the protocol itself is not saved')
 // The GRATITUDE Retry is a sub-path write, so it waits too (v3 r5); the
 // PROTOCOL Retry, the last statement of the handler, is the way out and is not
 // gated on it.
-const retrySrc = body(mp, '  const retryOf = (tag: SpiritTag) => () => {')
-const gratRetry = retrySrc.slice(retrySrc.indexOf("if (tag === 'gratitude') {"), retrySrc.indexOf('    void patchSpirit(entryDay, [{ path: [\'morning\'], value: morningEntry('))
-assert(gratRetry.length > 0 && /if \(protocolUnsaved\) return\n\s*void patchSpirit\(entryDay, \[\{ path: \['morning', 'gratitude'\], value: gratitude \}\], 'gratitude'\)/.test(gratRetry),
-  'the gratitude Retry refuses while the protocol is not saved, and otherwise sends the gratitude ON THE SCREEN to its own path')
-assert((retrySrc.match(/protocolUnsaved/g) ?? []).length === 1 && !/protocolUnsaved/.test(retrySrc.slice(retrySrc.indexOf(gratRetry) + gratRetry.length)),
-  "and the protocol's Retry is NOT gated on it — it is the way out")
-assert(/disabled=\{writing \|\| \(tag === 'gratitude' && protocolUnsaved\)\}/.test(mp),
-  'the gratitude Retry button is disabled for the same span, so the refusal is visible')
 // REBUILD RETIRES THE DISCARDED PROTOCOL'S FAILURES (v3 r1, P3). Every tag in
 // this component now belongs to the protocol on screen, so discarding it
 // clears them all — and that is the ONLY place the list is emptied.
-assert(/setUnsaved\(\[\]\)/.test(rebuild) && (mp.match(/setUnsaved\(\[\]\)/g) ?? []).length === 1,
-  'Rebuild clears the failures of the protocol it discards, and nothing else empties the list')
 
 // ── ONE WRITER OF THE OBJECTIVES (Andrew's ruling, 2026-10-11) ─────────────
 // The Goals step wrote mind_state and so did the card, so the card re-read the
@@ -375,10 +322,8 @@ assert(/setUnsaved\(\[\]\)/.test(rebuild) && (mp.match(/setUnsaved\(\[\]\)/g) ??
 const mpCode = mp.replace(/\{\/\*[\s\S]*?\*\/\}|\/\*[\s\S]*?\*\/|\/\/.*/g, '')
 assert(!/mind_state/.test(mpCode), 'no code in MorningProtocol names mind_state — it does not read or write objectives')
 assert(!/saveMindState|mindObjectives|mindSaved/.test(mp), "the Goals step's inputs, its save and its Saved state are gone")
-assert((mpCode.match(/patchCheckin\(/g) ?? []).length === 1 && /patchCheckin\('spirit_state', day, patches\)/.test(mpCode),
-  'MorningProtocol calls the writer in exactly one place, for spirit_state')
-assert(/<a href="#daily-objectives"/.test(mp) && /<div id="daily-objectives"/.test(card),
-  'the Goals step points at the card, and the card carries the anchor it points at')
+assert(!/Goals/.test(mpCode) && /<div id="daily-objectives"/.test(card),
+  'the morning has no Goals step (FOR-463), and the card keeps its anchor')
 assert(!/refreshKey/.test(card.replace(/\/\/.*/g, '')) && /export default function DailyObjectivesCard\(\{ bare = false(?:, onProgress)? \}: \{\s*bare\?: boolean/.test(card),
   'the card takes no refresh signal at all')
 assert(/    load\(\)\n[\s\S]{0,300}\}, \[readNonce\]\)/.test(card) && (card.match(/setReadNonce\(/g) ?? []).length === 1,
@@ -402,8 +347,8 @@ for (const [name, src, busy] of [['MorningProtocol', mp, 'setReading(true)'], ['
   assert(!/patchCheckin|patchSpirit|saveDraft|generate\(/.test(failedView), `${name}'s failed-read view offers nothing that writes`)
   assert((src.match(/setReadNonce\(/g) ?? []).length === 1, `${name} re-reads from that Retry and from nowhere else`)
 }
-assert(mp.indexOf('  if (readFailed) {') > mp.indexOf('  if (reading) {') && mp.indexOf('  if (readFailed) {') < mp.indexOf('  if (!configured) {'),
-  'the protocol shows a failed read BEFORE the setup form can render')
+assert(mp.indexOf('  if (readFailed) {') > mp.indexOf('  if (reading) {') && mp.indexOf('  if (readFailed) {') < mp.indexOf('      {protocol.steps.map('),
+  'the morning shows a failed read BEFORE any block that can write renders')
 assert(card.indexOf('  if (readFailed) {') > card.indexOf('  if (loading) {') && card.indexOf('  if (readFailed) {') < card.indexOf('  const unsavedBanner ='),
   'the card shows a failed read before its editor can render')
 assert(/\.maybeSingle\(\)/.test(card) && !/\.single\(\)/.test(card),
@@ -427,19 +372,12 @@ assert((body(card, '  const saveDraft = async () => {').match(/setLocked\(true\)
 // The protocol's whole-entry write and a tick both send the gratitude on
 // screen. A "gratitude not saved" banner left up after one of them lands says
 // something saved is lost.
-assert(/if \(as !== 'gratitude'\) setUnsaved\(\(u\) => u\.filter\(\(t\) => t !== 'gratitude'\)\)\n[\s\S]{0,200}onSaved\?\.\(\)\n    return true/.test(body(mp, '  const patchSpirit = async (')),
-  'a landed protocol write or tick retires an outstanding gratitude failure, after it lands and not before')
 
 // ── A FAILED TICK STOPS BEFORE IT PAINTS (v3 r2, P3) ───────────────────────
 // Source order alone (write before paint) is also satisfied by a handler that
 // paints after a FAILED write. The failure branch has to leave.
 assert(/if \(!row\) \{ setUnsaved\(\(u\) => \(u\.includes\('tick'\) \? u : \[\.\.\.u, 'tick'\]\)\); return \}\n    setObjectives\(row\.objectives\)\n    setCompleted\(row\.completed\)/.test(card),
   "the card's tick returns on a failed write, immediately before the only place it paints")
-assert(/\], 'tick'\)\) return\n    setCompleted\(next\)/.test(mp) && /if \(!await patchSpirit\(entryDay, \[\n/.test(body(mp, '  const toggleStep = async (i: number) => {')),
-  "the protocol's tick returns on a failed write, immediately before the only place it paints")
-assert((body(card, '  const toggle = async (i: number) => {').match(/setCompleted\(/g) ?? []).length === 1
-  && (body(mp, '  const toggleStep = async (i: number) => {').match(/setCompleted\(/g) ?? []).length === 1,
-  'and each tick handler paints in exactly one place')
 assert(/<DailyObjectivesCard (?:bare )?(?:onProgress=\{setTodos\} )?\/>/.test(dash) && !/refreshKey/.test(dash), 'the dashboard feeds the card nothing (layout only: bare)')
 const cardWriters = [...card.matchAll(/patchCheckin\('mind_state', (\w+),/g)].map((m) => m[1])
 // Three since 2026-12-02: the draft, the tick, and adding a line to a locked
@@ -494,7 +432,7 @@ assert(/if \(!locked \|\| saving \|\| !listDay\) return/.test(card) && !/const t
 // patchCheckin answers with a STRING now, and a string is always truthy — so
 // `if (!landed)` on its result would never fire, and tsc cannot see it. Every
 // caller compares with 'landed' or names the result.
-for (const [name, src] of [['MorningProtocol', mp], ['the objectives card', card]]) {
+for (const [name, src] of [['the objectives card', card]]) {
   const at = [...src.matchAll(/await patchCheckin\(/g)].map((m) => m.index)
   const bad = at.filter((i) => {
     const lead = src.slice(Math.max(0, i - 20), i)
@@ -521,10 +459,6 @@ assert(/export const NO_ENTRY = 'CK001'/.test(lib)
   && /ERRCODE = 'CK001'/.test(readSoft('supabase/migrations/20261009_checkin_patch_requires_entry.sql')),
   'the client and the migration name the same SQLSTATE for "no entry"')
 
-assert(/if \(result !== 'landed'\) \{[\s\S]{0,200}return false\n    \}/.test(mp),
-  'a spirit write that did not land answers false, so the caller cannot tick the screen')
-assert(!/onSaved\?\.\(\)[\s\S]{0,400}await patchCheckin\(/.test(mp),
-  'the save signal is never fired before the write')
 
 assert(/if \(!error\) return 'landed'\n    return error\.code === NO_ENTRY \? 'no-entry' : 'failed'/.test(lib),
   "the one writer answers on the function's own result, and tells a refusal for no entry from any other failure")
@@ -535,17 +469,12 @@ assert(/if \(!error\) return 'landed'\n    return error\.code === NO_ENTRY \? 'n
 // re-spec actually asks for is that the tick was never on the screen at all
 // (Blaine's ruling, 2026-10-01).
 const toggleFn = body(card, '  const toggle = async (i: number) => {')
-const stepFn = body(mp, '  const toggleStep = async (i: number) => {')
-assert(toggleFn.length > 0 && stepFn.length > 0, 'both tick handlers are found by name')
+assert(toggleFn.length > 0, 'the card tick handler is found by name')
 assert(before(toggleFn, 'await tickObjective(', 'setCompleted('),
   'the objectives card writes the row BEFORE the tick reaches the screen')
-assert(before(stepFn, 'await patchSpirit(', 'setCompleted('),
-  'the protocol writes the row BEFORE the step is ticked on the screen')
 assert(!/const before = completed/.test(card),
   'no snapshot of what the screen held — there is no paint to roll back to')
 assert(!/setCompleted\(before\)/.test(card), 'nothing rolls a paint back')
-assert(/if \(!locked \|\| saving \|\| !listDay\) return/.test(toggleFn) && /if \(!protocol \|\| !entryDay \|\| writingRef\.current \|\| protocolUnsaved\) return/.test(stepFn),
-  'a write in flight stops a second one starting, so two writes of this row never race')
 
 // A retry carries a TAG, never a payload. A captured closure holds the draft it
 // was made with, which is a queued intention the re-spec forbids — and Codex
@@ -561,10 +490,6 @@ for (const [name, src] of [['the objectives card', card], ['MorningProtocol', mp
 // hold a function, which is the guard a regex cannot be.
 assert(/useState<readonly \('draft' \| 'tick' \| 'add'\)\[\]>\(\[\]\)/.test(card),
   'the card names which writeS failed and its type cannot hold a closure')
-assert(/type SpiritTag = 'protocol' \| 'tick' \| 'gratitude'/.test(mp),
-  'the protocol has one tag per owned path')
-assert(/useState<readonly SpiritTag\[\]>\(\[\]\)/.test(mp),
-  'the protocol names which writeS failed and its type cannot hold a closure')
 // EACH WRITER CLEARS ONLY ITS OWN. This is the P1: a successful write on one
 // path cleared another writer's failure tag and its Retry, leaving a protocol
 // on screen that the row did not have and nothing saying so.
@@ -574,7 +499,7 @@ assert(/useState<readonly SpiritTag\[\]>\(\[\]\)/.test(mp),
 // `clears` is one more than `writers` for the protocol: the one writer clears
 // the tag it was called as, and a landed write that CARRIED the gratitude
 // retires the gratitude failure (asserted on its own below).
-for (const [name, src, writers, clears] of [['MorningProtocol', mp, 1, 2], ['the objectives card', card, 4, 5]]) {
+for (const [name, src, writers, clears] of [['the objectives card', card, 4, 5]]) {
   assert(!/setUnsaved\(null\)/.test(src), `${name} never clears every failure at once`)
   if (name !== 'MorningProtocol') assert(!/setUnsaved\(\[\]\)/.test(src), `${name} does not clear them all by assigning an empty list either`)
   assert((src.match(/setUnsaved\(\(u\) => u\.filter\(/g) ?? []).length === clears,
@@ -582,12 +507,9 @@ for (const [name, src, writers, clears] of [['MorningProtocol', mp, 1, 2], ['the
   assert((src.match(/setUnsaved\(\(u\) => \(u\.includes\(/g) ?? []).length === writers,
     `${name}'s writers each ADD their own tag on failure, leaving the others standing`)
 }
-assert(/setUnsaved\(\(u\) => u\.filter\(\(t\) => t !== as\)\)/.test(mp) && /setUnsaved\(\(u\) => \(u\.includes\(tag\) \? u : \[\.\.\.u, tag\]\)\)/.test(mp),
-  'the spirit writer clears the tag it was called as, and adds the tag that failed')
 // A failed tick has nothing to retry: the screen never moved, so the step is
 // still as the row has it and tapping it again IS the retry. Offering Retry
 // there saved the unchanged array and cleared the warning (Codex r2).
-assert(/\{tag !== 'tick' && \(/.test(mp), 'a failed tick is offered no Retry, in the protocol as in the card')
 // EVERY OUTSTANDING FAILURE IS SHOWN. One row could not carry two: a protocol
 // that did not save and a gratitude that did not save are different losses
 // with different retries, and showing one of them hid the other.
@@ -598,25 +520,12 @@ for (const [name, src] of [['MorningProtocol', mp], ['the objectives card', card
 }
 // In a FIXED order, so two failures do not swap places between renders and
 // move a Retry button under the user's finger.
-assert(/const UNSAVED_ORDER: readonly SpiritTag\[\] = \['protocol', 'gratitude', 'tick'\]/.test(mp),
-  'and in a fixed order rather than by when they failed')
-assert(/'That step did not save/.test(mp), 'a failed tick says to tap it again')
-assert(/patchSpirit\(entryDay, \[\n\s*\{ path: \['morning', 'completed'\], value: next \},\n\s*\{ path: \['morning', 'gratitude'\], value: gratitude \},\n\s*\], 'tick'\)/.test(mp),
-  'a tick tells the writer it was a tick, and sends only the completion flags')
 
 // ── A RETRY RE-SENDS THE PATH THAT FAILED (r3) ─────────────────────────────
 // One Retry that rewrote the whole entry would hand every failure back the
 // clobbering this round removes — the button would be the fourth whole-entry
 // writer. So there is a tag per owned path, and the Record type makes tsc
 // refuse a tag with no label rather than rendering `undefined`.
-const retry = body(mp, '  const retryOf = (tag: SpiritTag) => () => {')
-assert(retry.length > 0, 'the retry is found by name')
-assert(/tag === 'gratitude'[\s\S]{0,600}path: \['morning', 'gratitude'\]/.test(retry),
-  'a failed gratitude write is retried as a gratitude write, not as the whole entry')
-assert(/morningEntry\(entryDay, protocol, completed, gratitude\)/.test(retry),
-  'and only the protocol tag retries the whole morning entry, which is what it owns')
-assert(/const UNSAVED_LABEL: Record<SpiritTag, string>/.test(mp),
-  'every tag that shows a label has one, enforced by the type rather than by a regex')
 assert(/onClick=\{\(\) => \{ void saveDraft\(\) \}\}/.test(card),
   "the card's Retry re-runs the draft save, which reads the inputs as they are then")
 for (const [name, src] of [['MorningProtocol', mp], ['the objectives card', card]]) {
@@ -627,17 +536,14 @@ for (const [name, src] of [['MorningProtocol', mp], ['the objectives card', card
 // view. It used to sit inside the setup branch only, and generation sets
 // `configured` before saving — so after the first save no failure showed a
 // warning or a Retry anywhere (Codex r1, P1).
-const bannerDecl = mp.indexOf('const unsavedBanner = unsaved.length > 0 ?')
+const bannerDecl = mp.indexOf('const unsavedRows = unsaved.length > 0 ?')
 const firstReturn = mp.indexOf('  if (reading) {')
 assert(bannerDecl >= 0 && firstReturn >= 0 && bannerDecl < firstReturn,
-  'the protocol builds its unsaved banner before the first early return')
-assert((mp.match(/\{unsavedBanner[\s&}]/g) ?? []).length >= 2,
-  'the protocol renders that banner in more than one view')
-const activeView = mp.slice(mp.indexOf('  // ── Active protocol'))
-assert(activeView.includes('{unsavedBanner}'),
-  'the ACTIVE protocol view renders it — a failed save after generation is where it was invisible')
-assert(activeView.indexOf('{unsavedBanner}') < activeView.indexOf('allDone && !reviewOpen'),
-  'it renders above the done/expanded split, so the collapsed "morning done" state carries it too')
+  'the morning builds its unsaved rows before the first early return')
+// FOR-463: there is one view now, the block rows, and the failures sit above them.
+const blocksView = mp.slice(mp.lastIndexOf('  return (\n    <>'))
+assert(blocksView.indexOf('{unsavedRows}') >= 0 && blocksView.indexOf('{unsavedRows}') < blocksView.indexOf('{protocol.steps.map('),
+  'the block view renders every outstanding failure, above the blocks')
 
 // ── ONLY THE NEWEST OPERATION PAINTS (r3) ──────────────────────────────────
 // The last ordering question this ticket had left: a refresh that started
@@ -735,7 +641,6 @@ assert(before(mpRead, 'gate.mayPaint(claim)', 'setProtocol('),
 // Every write claims. A write never CHECKS: it paints what it just put in the
 // row, so there is no older value it could be painting over.
 for (const [label, src, decl] of [
-  ['the spirit writer', mp, '  const patchSpirit = async ('],
   ["the card's Goals write", card, '  const saveDraft = async () => {'],
   ["the card's objective tick", card, '  const toggle = async (i: number) => {'],
 ]) {

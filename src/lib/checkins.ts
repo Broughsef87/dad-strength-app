@@ -121,6 +121,49 @@ export async function tickObjective(date: string, index: number, text: string, d
   } catch { return null }
 }
 
+
+/** The morning entry as the row holds it after a set (FOR-463). */
+export type MorningRow = {
+  date: string
+  protocol: { steps: unknown[] } & Record<string, unknown>
+  completed: boolean[]
+  gratitude: string[]
+}
+
+/**
+ * SET SOME OF THE MORNING'S BLOCKS, IN THE ROW (FOR-463, Codex r1 on PR #142).
+ * `flags` names only the blocks this write changes ({0: true}); the row keeps
+ * every other flag as it holds it, so a tab with an older copy cannot put a
+ * flag back. The entry is made only if the row has none for this day, so a
+ * second tab's first tick cannot replace a morning the first tab saved.
+ * `gratitude` is written only when given. Returns the entry as the row now
+ * holds it; null = no answer (supabase/migrations/20261216_checkin_morning_set.sql).
+ */
+export async function setMorning(
+  date: string,
+  protocol: unknown,
+  flags: Record<number, boolean>,
+  gratitude?: string[],
+): Promise<MorningRow | null> {
+  try {
+    const { data, error } = await createClient().rpc('checkin_morning_set', {
+      p_date: date,
+      p_protocol: protocol,
+      p_flags: flags,
+      p_gratitude: gratitude ?? null,
+    })
+    if (error) return null
+    const m = data as MorningRow | null
+    if (!m || !Array.isArray(m.protocol?.steps) || !Array.isArray(m.completed)) return null
+    return {
+      date: String(m.date),
+      protocol: m.protocol,
+      completed: m.completed.map(Boolean),
+      gratitude: Array.isArray(m.gratitude) ? m.gratitude.map(String) : ['', '', ''],
+    }
+  } catch { return null }
+}
+
 /**
  * ONLY THE NEWEST OPERATION MAY PAINT.
  *

@@ -36,6 +36,8 @@ const SUITES = [
   ['daily practice actions (FOR-418, FOR-420)', 'practice-actions.mjs'],
   ['practice idea cards (FOR-418, FOR-455)', 'practice-card-labels.mjs'],
   ['home Today list (FOR-455)', 'today-checklist.mjs'],
+  // The morning is three fixed blocks, no model (FOR-463).
+  ['morning blocks (FOR-463)', 'morning-blocks.mjs'],
   ['daily practice pro gate (FOR-422)', 'practice-pro-gate.mjs'],
   ['fuel buyable amounts (FOR-439 H5)', 'fuel-buyable.mjs'],
   ['autoreg behaviour', 'autoreg-behaviour.mjs'],
@@ -88,7 +90,6 @@ const SUITES = [
   // The morning eval's scorers, proven without a model call, and the route
   // sending the one shared prompt — its own suite, so a revert of the eval or
   // the route cannot take the check with it (FOR-326).
-  ['morning eval scorers (FOR-326)', 'morning-eval-scorers.mjs'],
   // Platform Dad's rules (2026-10-31), its own suite.
   ['platform dad rules', 'platform-dad.mjs'],
   // Every source name resolves to one entry — its own suite, so a revert of the

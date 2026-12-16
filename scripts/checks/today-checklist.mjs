@@ -132,18 +132,15 @@ const route = readFileSync(new URL('../../src/app/api/practice/action/route.ts',
 ok('a habit tick posts action checkin with the day\'s start', /action: 'checkin', practiceId: h\.practiceId, done, since: localMidnightIso\(new Date\(\)\)/.test(card))
 ok('the route takes checkin and runs checkInHabit', /z\.literal\('checkin'\)/.test(route) && /checkInHabit\(supabase, createAdminClient\(\), user\.id/.test(route))
 ok('done state is read back from practice_checkins since local midnight', /from\('practice_checkins'\)\.select\('ref_id'\)\.eq\('kind', 'habit_done'\)\.gte\('created_at', day\)/.test(card) && /const day = localMidnightIso\(new Date\(\)\)/.test(card))
-ok('the protocol is ONE row, rendered once, in the morning group', (card.match(/<MorningProtocol /g) ?? []).length === 1 && /slot === 'morning' && \([\s\S]{0,200}data-check="protocol-row"|slot === 'morning' && \([\s\S]{0,400}protocol-row/.test(card))
-{ // The protocol row's <li> closes before the habit rows start: habits are never inside it.
-  const rowAt = card.indexOf('data-check="protocol-row"'), habitsAt = card.indexOf('{g.habits.map(habitRow)}')
-  const liClose = card.indexOf('</li>', card.indexOf('<MorningProtocol '))
-  ok('habit rows are siblings after the protocol row, never inside it', rowAt > 0 && /<MorningProtocol [^>]*\/>/.test(card) && liClose > rowAt && liClose < habitsAt)
-}
-ok('the routine stays mounted so the row reads its progress from it', /hidden=\{!protocolOpen\}/.test(card) && /onProgress=\{setProgress\}/.test(card))
+// FOR-463: the morning is three block rows MorningProtocol renders itself,
+// straight into the Morning list, and the habits follow as siblings.
+ok('the morning blocks render once, in the morning group', (card.match(/<MorningProtocol /g) ?? []).length === 1 && /slot === 'morning' && <MorningProtocol onSaved=\{onSaved\} onProgress=\{setProgress\} \/>/.test(card))
+ok('habit rows come after the blocks in the same list, never inside them', card.indexOf('<MorningProtocol ') > 0 && card.indexOf('<MorningProtocol ') < card.indexOf('{g.habits.map(habitRow)}'))
 ok('objectives sit under Anytime, through their one writer', /anytime[\s\S]{0,200}<DailyObjectivesCard bare (?:onProgress=\{setTodos\} )?\/>/.test(card))
 ok('the dashboard renders the Today card, and no second protocol or objectives card', /<TodayCard/.test(dash) && !/<MorningProtocol/.test(dash) && !/<DailyObjectivesCard/.test(dash))
 ok('a list loaded yesterday is re-read, never ticked (Codex r1)', /if \(loadedFor !== localMidnightIso\(new Date\(\)\)\) \{[^}]*await load\(\); return \}/.test(card) && /visibilitychange/.test(card))
-ok('every "Open Protocol" press reopens the row, not only the first', /\[forceProtocol, openProtocolNonce\]/.test(card) && /setOpenProtocolNonce\(n => n \+ 1\)/.test(dash))
-ok('every row is a 48px target', (card.match(/min-h-12/g) ?? []).length >= 3)
+ok('every "Open Protocol" press unfolds Morning again, not only the first', /\[forceProtocol, openProtocolNonce\]/.test(card) && /setOpenProtocolNonce\(n => n \+ 1\)/.test(dash))
+ok('every row is a 48px target', (card.match(/min-h-12/g) ?? []).length >= 2 && /min-h-12/.test(readFileSync(new URL('../../src/components/MorningProtocol.tsx', import.meta.url), 'utf8')))
 
 // ── The day ring, spine and week strip (FOR-455 "make it pop"). These RUN. ──
 {
@@ -165,7 +162,7 @@ ok('every row is a 48px target', (card.match(/min-h-12/g) ?? []).length >= 3)
   ok('the card draws the ring from ringArcs and the strip from weekStrip, today\'s dot from the tick state', /ringArcs\(/.test(card) && /weekStrip\(week\.get\(h\.practiceId\)/.test(card) && /days\[6\] = on/.test(card))
   ok('the strip read stops before today, so today has one source (the tick)', /gte\('created_at', weekStartIso\(new Date\(\)\)\)\.lt\('created_at', day\)/.test(card))
   ok('a group folded as done keeps the protocol mounted (hidden, not unmounted)', /<ul hidden=\{isFolded\(slot\)\}>/.test(card) && (card.match(/<MorningProtocol /g) ?? []).length === 1)
-  ok('"Open Protocol" unfolds Morning as well as opening the row', /setProtocolOpen\(true\); setUnfolded\(u => new Set\(u\)\.add\('morning'\)\)/.test(card))
+  ok('"Open Protocol" unfolds Morning, where the blocks are', /if \(forceProtocol\) setUnfolded\(u => new Set\(u\)\.add\('morning'\)\)/.test(card) && /ref=\{slot === 'morning' \? protocolRef : undefined\}/.test(card))
   ok('a lone group draws a circle, since an SVG arc cannot close on itself (Codex r1)', /a\.end - a\.start >= 360 \?/.test(card) && /<circle cx=\{c\} cy=\{c\} r=\{r\}[^>]*pathLength=\{1\}/.test(card))
   ok('a kept habit shows no trial day (Codex r1)', /addedAt: r\.practice_practices\?\.status === 'kept' \? null : r\.added_at/.test(card))
   ok('the clock ticks, so NOW moves with the day on an open tab (Codex r1)', /setInterval\(\(\) => setNow\(new Date\(\)\), 60_000\)/.test(card))
