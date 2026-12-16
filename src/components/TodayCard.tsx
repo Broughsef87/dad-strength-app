@@ -95,7 +95,7 @@ function WeekDots({ days }: { days: boolean[] }) {
   return (
     <span className="flex gap-1 shrink-0" aria-label={`${days.filter(Boolean).length} of the last 7 days`} data-check="week-dots">
       {days.map((on, i) => (
-        <span key={i} aria-hidden className={`h-[7px] w-[7px] rounded-full ${on ? 'bg-brand border border-brand-text' : i === 6 ? 'border-[1.5px] border-muted-foreground' : 'bg-muted'}`} />
+        <span key={i} aria-hidden className={`h-[7px] w-[7px] rounded-full ${on ? 'bg-brand border border-brand-text' : i === 6 ? 'border-2 border-muted-foreground' : 'border border-muted-foreground'}`} />
       ))}
     </span>
   )
