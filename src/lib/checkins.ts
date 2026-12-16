@@ -3,6 +3,7 @@
 import { useRef } from 'react'
 import { createClient } from '../utils/supabase/client'
 import { localDay } from '../utils/day'
+import { GRATITUDE_MAX } from './morning'
 
 /**
  * WRITE YOUR OWN FIELDS, NOT THE WHOLE ENTRY (FOR-231 v2, round 3).
@@ -150,7 +151,7 @@ export async function setMorning(
       p_date: date,
       p_protocol: protocol,
       p_flags: flags,
-      p_gratitude: gratitude ?? null,
+      p_gratitude: gratitude ? gratitude.map((l) => l.slice(0, GRATITUDE_MAX)) : null,
     })
     if (error) return null
     const m = data as MorningRow | null
