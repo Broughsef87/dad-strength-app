@@ -457,6 +457,7 @@ export default function Dashboard() {
               <TodayCard
                 ref={protocolRef}
                 trainingLine={activeProgram && registryProgram ? trainingAhead(activeProgram.name ?? null, training?.done ?? 0, training?.prescribed ?? 0) : null}
+                trainingWeek={activeProgram && registryProgram ? { week: ((Math.max(1, activeProgram.currentWeek) - 1) % registryProgram.macroWeeks) + 1, of: registryProgram.macroWeeks } : null}
                 onStartSession={startSession}
                 forceProtocol={forceProtocol}
                 openProtocolNonce={openProtocolNonce}

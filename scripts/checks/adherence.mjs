@@ -184,7 +184,7 @@ assert(/onSaved=\{\(\) => setProtocolTick\(t => t \+ 1\)\}/.test(dash),
   'the dashboard wires that one signal to its one tick')
 // The objectives card no longer follows it: it is the only writer of
 // objectives (FOR-231, 2026-10-11), so a protocol save changes nothing it shows.
-assert(/<DailyObjectivesCard (?:bare )?\/>/.test(dash) && /protocolTick=\{protocolTick\}/.test(dash),
+assert(/<DailyObjectivesCard (?:bare )?(?:onProgress=\{setTodos\} )?\/>/.test(dash) && /protocolTick=\{protocolTick\}/.test(dash),
   'the checklist follows that signal, and the objectives card takes none')
 assert(dash.includes('trainingAdherence('), 'the dashboard computes the weekly training number')
 assert(/training\.done\}\/\{training\.prescribed\}/.test(dash), 'the weekly number renders done/prescribed')

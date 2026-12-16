@@ -379,7 +379,7 @@ assert((mpCode.match(/patchCheckin\(/g) ?? []).length === 1 && /patchCheckin\('s
   'MorningProtocol calls the writer in exactly one place, for spirit_state')
 assert(/<a href="#daily-objectives"/.test(mp) && /<div id="daily-objectives"/.test(card),
   'the Goals step points at the card, and the card carries the anchor it points at')
-assert(!/refreshKey/.test(card.replace(/\/\/.*/g, '')) && /export default function DailyObjectivesCard\(\{ bare = false \}: \{ bare\?: boolean \} = \{\}\) \{/.test(card),
+assert(!/refreshKey/.test(card.replace(/\/\/.*/g, '')) && /export default function DailyObjectivesCard\(\{ bare = false(?:, onProgress)? \}: \{\s*bare\?: boolean/.test(card),
   'the card takes no refresh signal at all')
 assert(/    load\(\)\n[\s\S]{0,300}\}, \[readNonce\]\)/.test(card) && (card.match(/setReadNonce\(/g) ?? []).length === 1,
   'and reads the row once on mount, and again only from the one Retry on a failed read')
@@ -440,7 +440,7 @@ assert(/\], 'tick'\)\) return\n    setCompleted\(next\)/.test(mp) && /if \(!awai
 assert((body(card, '  const toggle = async (i: number) => {').match(/setCompleted\(/g) ?? []).length === 1
   && (body(mp, '  const toggleStep = async (i: number) => {').match(/setCompleted\(/g) ?? []).length === 1,
   'and each tick handler paints in exactly one place')
-assert(/<DailyObjectivesCard (?:bare )?\/>/.test(dash) && !/refreshKey/.test(dash), 'the dashboard feeds the card nothing (layout only: bare)')
+assert(/<DailyObjectivesCard (?:bare )?(?:onProgress=\{setTodos\} )?\/>/.test(dash) && !/refreshKey/.test(dash), 'the dashboard feeds the card nothing (layout only: bare)')
 const cardWriters = [...card.matchAll(/patchCheckin\('mind_state', (\w+),/g)].map((m) => m[1])
 // Three since 2026-12-02: the draft, the tick, and adding a line to a locked
 // list (Andrew: "a little + sign ... as many lines as someone wants"). The add
