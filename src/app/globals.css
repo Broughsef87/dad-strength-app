@@ -758,3 +758,8 @@
 .stroke-brand { stroke: hsl(var(--brand-text)); }
 /* ...but inside a solid volt fill, ink wins. */
 .bg-brand .text-brand, .pill-volt .text-brand { color: hsl(var(--brand-ink)); }
+
+/* Room under the floating bottom nav (FOR-455, Loupe H4): the nav's height, its
+   16px float, and the phone's safe-area inset, so the last row is never under it. */
+.pb-nav { padding-bottom: calc(5rem + 16px + env(safe-area-inset-bottom)); }
+html { scroll-padding-bottom: calc(5rem + 16px + env(safe-area-inset-bottom)); }

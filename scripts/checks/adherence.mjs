@@ -153,7 +153,9 @@ assert(doneKeys.join(',') === '2026-09-13,2026-09-10',
 // own suite, scripts/checks/checkin-record.mjs, and is deliberately NOT
 // asserted a second time here.
 // ── 3. the dashboard is wired, and the old loop is gone ─────────────────────
-const dash = readLF('../../src/app/dashboard/page.tsx')
+// FOR-455: the page plus the Today card it mounts, where the protocol and the
+// objectives card now render.
+const dash = readLF('../../src/app/dashboard/page.tsx') + '\n' + readLF('../../src/components/TodayCard.tsx')
 assert(!dash.includes('(i === 0 && diff <= 1)'), 'the consecutive-day loop is gone from the dashboard')
 assert(!dash.includes("from('workout_logs')"), 'the dashboard no longer reads workout_logs for a streak')
 assert(!/setStreak\(|const \[streak\b|\{streak\}/.test(dash), 'no streak state survives on the dashboard')
@@ -182,7 +184,7 @@ assert(/onSaved=\{\(\) => setProtocolTick\(t => t \+ 1\)\}/.test(dash),
   'the dashboard wires that one signal to its one tick')
 // The objectives card no longer follows it: it is the only writer of
 // objectives (FOR-231, 2026-10-11), so a protocol save changes nothing it shows.
-assert(/<DailyObjectivesCard \/>/.test(dash) && /protocolTick=\{protocolTick\}/.test(dash),
+assert(/<DailyObjectivesCard (?:bare )?\/>/.test(dash) && /protocolTick=\{protocolTick\}/.test(dash),
   'the checklist follows that signal, and the objectives card takes none')
 assert(dash.includes('trainingAdherence('), 'the dashboard computes the weekly training number')
 assert(/training\.done\}\/\{training\.prescribed\}/.test(dash), 'the weekly number renders done/prescribed')

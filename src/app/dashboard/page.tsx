@@ -18,12 +18,11 @@ import Logo from '../../components/Logo'
 import { useSubscription } from '../../contexts/SubscriptionContext'
 import UpgradeModal from '../../components/UpgradeModal'
 import FirstWeekChecklist from '../../components/FirstWeekChecklist'
-import MorningProtocol from '../../components/MorningProtocol'
+import TodayCard from '../../components/TodayCard'
 import WeekPulse from '../../components/WeekPulse'
 import MaxTrend from '../../components/MaxTrend'
 import RecoveryProtocol from '../../components/RecoveryProtocol'
 import ForgeLoader from '../../components/ForgeLoader'
-import DailyObjectivesCard from '../../components/DailyObjectivesCard'
 import EveningReview from '../../components/EveningReview'
 import OnAwakening from '../../components/OnAwakening'
 import { trainingAhead } from '../../lib/evening'
@@ -125,6 +124,7 @@ export default function Dashboard() {
   // below the fold does not keep that promise. So the flag scrolls to it.
   const protocolRef = useRef<HTMLDivElement | null>(null)
   const [forceProtocol, setForceProtocol] = useState(false)
+  const [openProtocolNonce, setOpenProtocolNonce] = useState(0)
   useEffect(() => {
     try {
       if (new URLSearchParams(window.location.search).get('protocol') === '1') {
@@ -143,7 +143,7 @@ export default function Dashboard() {
       behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
       block: 'start',
     })
-  }, [forceProtocol, loading])
+  }, [forceProtocol, openProtocolNonce, loading])
 
   // Time-of-day greeting — the header's whole job is to sound like a person.
   const greeting = () => {
@@ -343,8 +343,20 @@ export default function Dashboard() {
       }])
     : null
 
+  const startSession = () => {
+    if (activeProgram && registryProgram) {
+      // Server-derived done days → first SCHEDULED day neither done nor
+      // skipped. Walking 1..daysPerWeek sent Dad Strong users to a rest day.
+      const nextDay = nextOpenDay(registryProgram, activeProgram.currentWeek, zeusDoneDays, skippedThisWeek)
+      router.push(`/train/${activeProgram.slug}/${nextDay}`)
+    } else {
+      // No active program (or a retired legacy slug) → path select.
+      router.push('/build')
+    }
+  }
+
   return (
-    <div className="min-h-screen bg-background text-foreground pb-28 md:pb-8 relative">
+    <div className="min-h-screen bg-background text-foreground pb-nav md:pb-8 relative">
       {/* Upgrade success banner */}
       {upgradeSuccess && (
         <motion.div
@@ -431,22 +443,25 @@ export default function Dashboard() {
             <div className="space-y-6">
               <FirstWeekChecklist
                 onComplete={() => setChecklistDone(true)}
-                onOpenProtocol={() => setForceProtocol(true)}
+                onOpenProtocol={() => { setForceProtocol(true); setOpenProtocolNonce(n => n + 1) }}
                 protocolTick={protocolTick}
               />
-              {/* 4am to noon only. The day's first step, before the routine. */}
+              {/* 4am to noon only. The day's first step, before the list. */}
               <OnAwakening
                 trainingLine={trainingAhead(activeProgram?.name ?? null, training?.done ?? 0, training?.prescribed ?? 0)}
               />
-              <div ref={protocolRef}>
-                <MorningProtocol
-                  onSaved={() => setProtocolTick(t => t + 1)}
-                />
-              </div>
-              {/* The ONLY place objectives are set and ticked. The protocol's
-                  Goals step points here and writes nothing itself, so this card
-                  takes no refresh signal: nobody else changes what it shows. */}
-              <DailyObjectivesCard />
+              {/* FOR-455: one Today list. The protocol is one row in Morning
+                  that opens the routine inline; habits from the practice stack
+                  are their own rows by slot; objectives sit under Anytime and
+                  DailyObjectivesCard stays their only writer. */}
+              <TodayCard
+                ref={protocolRef}
+                trainingLine={activeProgram && registryProgram ? trainingAhead(activeProgram.name ?? null, training?.done ?? 0, training?.prescribed ?? 0) : null}
+                onStartSession={startSession}
+                forceProtocol={forceProtocol}
+                openProtocolNonce={openProtocolNonce}
+                onSaved={() => setProtocolTick(t => t + 1)}
+              />
               {/* 5pm to 4am only; renders nothing outside that window. */}
               <EveningReview />
             </div>
@@ -514,19 +529,7 @@ export default function Dashboard() {
 
               <div className="flex flex-col gap-2.5">
                 <button
-                  onClick={() => {
-                    const registryProgram = activeProgram ? getProgram(activeProgram.slug ?? '') : null
-                    if (activeProgram && registryProgram) {
-                      // Server-derived done days → first SCHEDULED day neither
-                      // done nor skipped. Walking 1..daysPerWeek sent Dad Strong
-                      // users to a rest day.
-                      const nextDay = nextOpenDay(registryProgram, activeProgram.currentWeek, zeusDoneDays, skippedThisWeek)
-                      router.push(`/train/${activeProgram.slug}/${nextDay}`)
-                    } else {
-                      // No active program (or a retired legacy slug) → path select.
-                      router.push('/build')
-                    }
-                  }}
+                  onClick={startSession}
                   className="pill-volt w-full flex items-center justify-center gap-2.5 py-3.5 text-sm lowercase transition-all"
                 >
                   <PlayCircle size={16} strokeWidth={2} />

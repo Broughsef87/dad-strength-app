@@ -23,7 +23,9 @@
 import { readFileSync } from 'node:fs'
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8')
-const dash = read('../../src/app/dashboard/page.tsx')
+// FOR-455: the protocol and objectives now mount inside the Today card on the
+// dashboard, so "the dashboard" here is the page plus the card it renders.
+const dash = read('../../src/app/dashboard/page.tsx') + '\n' + read('../../src/components/TodayCard.tsx')
 const list = read('../../src/components/FirstWeekChecklist.tsx')
 const manifest = JSON.parse(read('../../public/manifest.json'))
 
@@ -50,7 +52,8 @@ const mount = dash.match(/<MorningProtocol[\s\S]*?\/>/)
 ok('dashboard renders MorningProtocol unconditionally', mount != null)
 if (mount) {
   const before = dash.slice(0, dash.indexOf(mount[0]))
-  const openBraces = (before.match(/\{checklistDone|\{forceProtocol|checklistDone \?|forceProtocol \?/g) ?? [])
+  // A gate opens a JSX expression on the flag; a prop passing it down (=\{forceProtocol\}) is not one (FOR-455).
+  const openBraces = (before.match(/(?<!=)\{checklistDone|(?<!=)\{forceProtocol|checklistDone \?|forceProtocol \?/g) ?? [])
   ok('MorningProtocol is not behind a checklistDone/forceProtocol conditional',
     openBraces.length === 0,
     'found ' + JSON.stringify(openBraces) + ' before the mount; gating this on ' +
@@ -115,7 +118,7 @@ ok('the checklist watcher depends on the tick',
 // and it takes no signal. What must hold instead is that the Goals step sends
 // the athlete to it rather than saving anything itself.
 ok('the objectives card takes no refresh key',
-  !/refreshKey=/.test(dash) && /<DailyObjectivesCard \/>/.test(dash),
+  !/refreshKey=/.test(dash) && /<DailyObjectivesCard (?:bare )?\/>/.test(dash),
   'the card is fed a signal again — is there a second writer of objectives?')
 ok('the protocol Goals step hands off to the card',
   /href="#daily-objectives"/.test(mp) && /id="daily-objectives"/.test(read('../../src/components/DailyObjectivesCard.tsx')),

@@ -5,6 +5,8 @@ import { createClient } from '../../../../utils/supabase/server'
 import { checkRateLimit } from '../../../../lib/rateLimit'
 import { answerReview, keepBoth, removeHabit, setItemStatus, tryItem } from '../../../../lib/practice/actions'
 import { SLOTS, STATUSES } from '../../../../lib/practice/types'
+import { checkInHabit } from '../../../../lib/practice/checkin'
+import { createAdminClient } from '../../../../utils/supabase/admin'
 
 export const dynamic = 'force-dynamic'
 
@@ -16,6 +18,8 @@ const Body = z.discriminatedUnion('action', [
   z.object({ action: z.literal('remove'), practiceId: z.string().uuid(), drop: z.boolean() }),
   z.object({ action: z.literal('keep_both'), id: z.string().uuid(), other: z.string().uuid() }),
   z.object({ action: z.literal('answer'), reviewId: z.string().uuid(), answer: z.string().max(1000) }),
+  // FOR-455: tick or untick a habit on the home Today list.
+  z.object({ action: z.literal('checkin'), practiceId: z.string().uuid(), done: z.boolean(), since: z.string().datetime({ offset: true }) }),
 ])
 
 export async function POST(request: Request) {
@@ -37,6 +41,7 @@ export async function POST(request: Request) {
     : b.action === 'try' ? await tryItem(supabase, user.id, b.id, b.slot, b.swapOut)
     : b.action === 'remove' ? await removeHabit(supabase, user.id, b.practiceId, b.drop)
     : b.action === 'keep_both' ? await keepBoth(supabase, b.id, b.other)
+    : b.action === 'checkin' ? await checkInHabit(supabase, createAdminClient(), user.id, b.practiceId, b.done, b.since)
     : await answerReview(supabase, b.reviewId, b.answer)
 
   const status = result.ok ? 200 : result.code === 'not_found' ? 404 : result.code === 'db' ? 500 : 409
