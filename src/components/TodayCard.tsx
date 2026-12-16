@@ -28,6 +28,8 @@ interface Props {
   onStartSession: () => void
   /** Open the protocol row (the first-week checklist's "Open Protocol"). */
   forceProtocol: boolean
+  /** Bumped on every "Open Protocol" press, so a second press reopens a row he closed. */
+  openProtocolNonce: number
   /** A write of the protocol landed in the row (MorningProtocol's one signal). */
   onSaved: () => void
 }
@@ -44,7 +46,7 @@ function Tick({ on }: { on: boolean }) {
 }
 
 const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
-  { trainingLine, onStartSession, forceProtocol, onSaved }, protocolRef,
+  { trainingLine, onStartSession, forceProtocol, openProtocolNonce, onSaved }, protocolRef,
 ) {
   const [habits, setHabits] = useState<TodayHabit[]>([])
   const [doneIds, setDoneIds] = useState<Set<string>>(new Set())
@@ -54,7 +56,10 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
   const [protocolOpen, setProtocolOpen] = useState(false)
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
 
-  useEffect(() => { if (forceProtocol) setProtocolOpen(true) }, [forceProtocol])
+  useEffect(() => { if (forceProtocol) setProtocolOpen(true) }, [forceProtocol, openProtocolNonce])
+  // The day these ticks belong to. A tab left open past midnight must not
+  // show (or untick) yesterday's ticks as today's (Codex r1 P2).
+  const [loadedFor, setLoadedFor] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     setHabitsFailed(false)
@@ -62,20 +67,30 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
       const supabase = createClient()
       const { data: { user } } = await supabase.auth.getUser()
       if (!user) return
+      const day = localMidnightIso(new Date())
       const [st, ck] = await Promise.all([
         supabase.from('practice_stack').select('practice_id, slot, practice_practices(title, how_long)').is('removed_at', null).order('position'),
-        supabase.from('practice_checkins').select('ref_id').eq('kind', 'habit_done').gte('created_at', localMidnightIso(new Date())),
+        supabase.from('practice_checkins').select('ref_id').eq('kind', 'habit_done').gte('created_at', day),
       ])
       if (st.error || ck.error) { setHabitsFailed(true); return }
       setHabits(((st.data ?? []) as unknown as { practice_id: string; slot: Slot; practice_practices: { title: string; how_long: string | null } | null }[])
         .map(r => ({ practiceId: r.practice_id, slot: r.slot, title: r.practice_practices?.title ?? 'habit', howLong: r.practice_practices?.how_long ?? null })))
       setDoneIds(new Set(((ck.data ?? []) as { ref_id: string | null }[]).map(r => r.ref_id).filter((x): x is string => !!x)))
+      setLoadedFor(day)
     } catch { setHabitsFailed(true) }
   }, [])
   useEffect(() => { void load() }, [load])
+  // Coming back to the tab on a new day re-reads the list.
+  useEffect(() => {
+    const onShow = () => { if (document.visibilityState === 'visible' && loadedFor && loadedFor !== localMidnightIso(new Date())) void load() }
+    document.addEventListener('visibilitychange', onShow)
+    return () => document.removeEventListener('visibilitychange', onShow)
+  }, [load, loadedFor])
 
   const tick = async (h: TodayHabit) => {
     if (busy) return
+    // The list is from yesterday: re-read it rather than tick a day that has passed.
+    if (loadedFor !== localMidnightIso(new Date())) { setTickError('A new day started. Your list is fresh now.'); await load(); return }
     const done = !doneIds.has(h.practiceId)
     setBusy(h.practiceId)
     setTickError(null)

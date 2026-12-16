@@ -124,7 +124,8 @@ for (const f of ['src/lib/checkinQueue.ts', 'src/lib/objectivesOutbox.ts', 'src/
 const dash = ALL.get('src/app/dashboard/page.tsx') + '\n' + ALL.get('src/components/TodayCard.tsx')
 assert(!/setTimeout/.test(dash), 'the dashboard has no timed re-read — a landed save is read once')
 assert(!/attempt\s*<\s*\d/.test(dash), 'the dashboard has no bounded retry loop')
-assert((dash.match(/useState\(0\)/g) ?? []).length === 1,
+// FOR-455: openProtocolNonce counts "Open Protocol" presses, not saves, so it is not a second save signal.
+assert((dash.replace(/const \[openProtocolNonce, setOpenProtocolNonce\] = useState\(0\)/, '').match(/useState\(0\)/g) ?? []).length === 1,
   'the dashboard carries ONE save signal, not a general one plus a protocol-only one')
 
 const guards = SRC.filter((p) => ALL.get(p).includes('beforeunload'))

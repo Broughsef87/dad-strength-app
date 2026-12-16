@@ -121,7 +121,7 @@ const dash = readFileSync(new URL('../../src/app/dashboard/page.tsx', import.met
 const route = readFileSync(new URL('../../src/app/api/practice/action/route.ts', import.meta.url), 'utf8')
 ok('a habit tick posts action checkin with the day\'s start', /action: 'checkin', practiceId: h\.practiceId, done, since: localMidnightIso\(new Date\(\)\)/.test(card))
 ok('the route takes checkin and runs checkInHabit', /z\.literal\('checkin'\)/.test(route) && /checkInHabit\(supabase, createAdminClient\(\), user\.id/.test(route))
-ok('done state is read back from practice_checkins since local midnight', /from\('practice_checkins'\)\.select\('ref_id'\)\.eq\('kind', 'habit_done'\)\.gte\('created_at', localMidnightIso/.test(card))
+ok('done state is read back from practice_checkins since local midnight', /from\('practice_checkins'\)\.select\('ref_id'\)\.eq\('kind', 'habit_done'\)\.gte\('created_at', day\)/.test(card) && /const day = localMidnightIso\(new Date\(\)\)/.test(card))
 ok('the protocol is ONE row, rendered once, in the morning group', (card.match(/<MorningProtocol /g) ?? []).length === 1 && /slot === 'morning' && \([\s\S]{0,200}data-check="protocol-row"|slot === 'morning' && \([\s\S]{0,400}protocol-row/.test(card))
 { // The protocol row's <li> closes before the habit rows start: habits are never inside it.
   const rowAt = card.indexOf('data-check="protocol-row"'), habitsAt = card.indexOf('{g.habits.map(habitRow)}')
@@ -131,6 +131,8 @@ ok('the protocol is ONE row, rendered once, in the morning group', (card.match(/
 ok('the routine stays mounted so the row reads its progress from it', /hidden=\{!protocolOpen\}/.test(card) && /onProgress=\{setProgress\}/.test(card))
 ok('objectives sit under Anytime, through their one writer', /anytime[\s\S]{0,200}<DailyObjectivesCard bare \/>/.test(card))
 ok('the dashboard renders the Today card, and no second protocol or objectives card', /<TodayCard/.test(dash) && !/<MorningProtocol/.test(dash) && !/<DailyObjectivesCard/.test(dash))
+ok('a list loaded yesterday is re-read, never ticked (Codex r1)', /if \(loadedFor !== localMidnightIso\(new Date\(\)\)\) \{[^}]*await load\(\); return \}/.test(card) && /visibilitychange/.test(card))
+ok('every "Open Protocol" press reopens the row, not only the first', /\[forceProtocol, openProtocolNonce\]/.test(card) && /setOpenProtocolNonce\(n => n \+ 1\)/.test(dash))
 ok('every row is a 48px target', (card.match(/min-h-12/g) ?? []).length >= 3)
 
 console.log(`today-checklist: ${checks - fails}/${checks} checks passed — a tick writes the day's row, the protocol is one Morning row, habits stay their own rows`)

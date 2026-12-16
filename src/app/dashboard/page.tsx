@@ -124,6 +124,7 @@ export default function Dashboard() {
   // below the fold does not keep that promise. So the flag scrolls to it.
   const protocolRef = useRef<HTMLDivElement | null>(null)
   const [forceProtocol, setForceProtocol] = useState(false)
+  const [openProtocolNonce, setOpenProtocolNonce] = useState(0)
   useEffect(() => {
     try {
       if (new URLSearchParams(window.location.search).get('protocol') === '1') {
@@ -142,7 +143,7 @@ export default function Dashboard() {
       behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
       block: 'start',
     })
-  }, [forceProtocol, loading])
+  }, [forceProtocol, openProtocolNonce, loading])
 
   // Time-of-day greeting — the header's whole job is to sound like a person.
   const greeting = () => {
@@ -442,7 +443,7 @@ export default function Dashboard() {
             <div className="space-y-6">
               <FirstWeekChecklist
                 onComplete={() => setChecklistDone(true)}
-                onOpenProtocol={() => setForceProtocol(true)}
+                onOpenProtocol={() => { setForceProtocol(true); setOpenProtocolNonce(n => n + 1) }}
                 protocolTick={protocolTick}
               />
               {/* 4am to noon only. The day's first step, before the list. */}
@@ -458,6 +459,7 @@ export default function Dashboard() {
                 trainingLine={activeProgram && registryProgram ? trainingAhead(activeProgram.name ?? null, training?.done ?? 0, training?.prescribed ?? 0) : null}
                 onStartSession={startSession}
                 forceProtocol={forceProtocol}
+                openProtocolNonce={openProtocolNonce}
                 onSaved={() => setProtocolTick(t => t + 1)}
               />
               {/* 5pm to 4am only; renders nothing outside that window. */}

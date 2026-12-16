@@ -408,7 +408,8 @@ export default function PracticePage() {
                       {notes && (
                         <div className="mt-3 space-y-2" data-check="full-notes">
                           {i.creator && <p className="text-[12px] text-muted-foreground">{i.creator}</p>}
-                          {i.core_ideas.length > 1 && (
+                          {i.practice_what && <p className="text-sm leading-relaxed"><span className="font-medium">Practice:</span> {i.practice_what}</p>}
+                          {i.core_ideas.length > 0 && (
                             <ul className="space-y-1.5">{i.core_ideas.map((idea, n) => <li key={n} className="text-sm leading-relaxed">{idea}</li>)}</ul>
                           )}
                           {(i.practice_when || i.practice_how_long) && <p className="data-mono">{[i.practice_when, i.practice_how_long].filter(Boolean).join(' · ')}</p>}
