@@ -167,6 +167,9 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
     document.addEventListener('visibilitychange', onShow)
     return () => document.removeEventListener('visibilitychange', onShow)
   }, [load, loadedFor])
+  // The clock crossed midnight on an open tab: re-read, so yesterday's ticks
+  // and session never count toward today (Codex r2).
+  useEffect(() => { if (loadedFor && loadedFor !== localMidnightIso(now)) void load() }, [now, loadedFor, load])
 
   const tick = async (h: TodayHabit) => {
     if (busy) return
@@ -279,7 +282,7 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
             {allDone}<span className="text-muted-foreground text-[0.55em]">/{allTotal}</span>
           </p>
           <p className="text-[13px] text-muted-foreground mt-2">
-            {allTotal === 0 ? 'nothing on today yet' : left === 0 ? 'all done today' : <>done · <span className="text-foreground font-medium">{left} to go</span></>}
+            {allTotal === 0 ? (todos === null ? 'reading your day' : 'nothing on today yet') : left === 0 ? (todos === null ? 'done · reading your to-dos' : 'all done today') : <>done · <span className="text-foreground font-medium">{left} to go</span></>}
           </p>
         </div>
         <DayRing arcs={arcs} pct={pct} />

@@ -169,6 +169,9 @@ ok('every row is a 48px target', (card.match(/min-h-12/g) ?? []).length >= 3)
   ok('a lone group draws a circle, since an SVG arc cannot close on itself (Codex r1)', /a\.end - a\.start >= 360 \?/.test(card) && /<circle cx=\{c\} cy=\{c\} r=\{r\}[^>]*pathLength=\{1\}/.test(card))
   ok('a kept habit shows no trial day (Codex r1)', /addedAt: r\.practice_practices\?\.status === 'kept' \? null : r\.added_at/.test(card))
   ok('the clock ticks, so NOW moves with the day on an open tab (Codex r1)', /setInterval\(\(\) => setNow\(new Date\(\)\), 60_000\)/.test(card))
+  ok('ring: a thin arc beside a big one never reverses (1 protocol vs 36 to-dos, Codex r2)', ringArcs([{ key: 'm', total: 1, done: 0 }, { key: 'a', total: 36, done: 0 }]).every(a => a.end > a.start))
+  ok('a tab open across midnight re-reads the day (Codex r2)', /useEffect\(\(\) => \{ if \(loadedFor && loadedFor !== localMidnightIso\(now\)\) void load\(\) \}, \[now, loadedFor, load\]\)/.test(card))
+  ok('to-dos not yet read never make the day "all done" (Codex r2)', /left === 0 \? \(todos === null \? 'done · reading your to-dos' : 'all done today'\)/.test(card))
 }
 
 console.log(`today-checklist: ${checks - fails}/${checks} checks passed — a tick writes the day's row, the protocol is one Morning row, habits stay their own rows`)

@@ -42,7 +42,9 @@ export function ringArcs(parts: RingPart[], gap = 10): RingArc[] {
   let at = 0
   return live.map(p => {
     const span = (p.total / total) * 360
-    const arc = { key: p.key, start: at + g / 2, end: at + span - g / 2, fill: Math.min(1, Math.max(0, p.done / p.total)) }
+    // A gap never takes more than half a thin arc, so an arc never reverses (Codex r2).
+    const gg = Math.min(g, span / 2)
+    const arc = { key: p.key, start: at + gg / 2, end: at + span - gg / 2, fill: Math.min(1, Math.max(0, p.done / p.total)) }
     at += span
     return arc
   })
