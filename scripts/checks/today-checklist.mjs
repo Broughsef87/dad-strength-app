@@ -43,6 +43,7 @@ function fakeDb(state, { canDelete = false, failOn = null } = {}) {
         eq(k, v) { filters.push(r => r[k] === v); return b },
         is(k, v) { filters.push(r => (r[k] ?? null) === v); return b },
         gte(k, v) { filters.push(r => Date.parse(r[k]) >= Date.parse(v)); return b },
+        lt(k, v) { filters.push(r => Date.parse(r[k]) < Date.parse(v)); return b },
         limit(n) { lim = n; return b },
         then(res, rej) { return Promise.resolve(run()).then(res, rej) },
       }
@@ -102,11 +103,20 @@ const todays = (s) => s.practice_checkins.filter(r => r.kind === 'habit_done' &&
   ok('an untick through a client that cannot delete fails loudly, never "saved"', !denied.ok && todays(s).length === 1)
 }
 
+{ // A request held across midnight keeps yesterday's start: it must not reach today's tick (Codex r2).
+  const s = fresh(), db = fakeDb(s), admin = fakeDb(s, { canDelete: true })
+  const yStart = new Date(Date.parse(since) - 24 * 3600_000).toISOString()
+  s.practice_checkins.push({ id: 'today', user_id: UID, kind: 'habit_done', ref_id: P1, created_at: new Date(Date.parse(since) + 60_000).toISOString() })
+  const late = new Date(Date.parse(since) + 120_000)
+  const r = await checkInHabit(db, admin, UID, P1, false, yStart, late)
+  ok('a late untick with yesterday\'s start removes yesterday\'s tick only, never today\'s', r.ok && s.practice_checkins.some(x => x.id === 'today') && !s.practice_checkins.some(x => x.id === 'old'))
+}
+
 // ── 3. grouping: protocol row in Morning, habits their own rows ───────────
 {
   const hs = [
-    { practiceId: 'a', slot: 'morning', title: 'Cold shower', howLong: null },
-    { practiceId: 'b', slot: 'evening', title: 'Read 10 pages', howLong: '10 minutes' },
+    { practiceId: 'a', slot: 'morning', title: 'Cold shower', what: null, howLong: null },
+    { practiceId: 'b', slot: 'evening', title: 'Read 10 pages', what: 'Read before bed', howLong: '10 minutes' },
   ]
   const g = todayGroups(hs, { training: false })
   ok('morning always shows (it holds the protocol row)', g.morning.show && todayGroups([], { training: false }).morning.show)

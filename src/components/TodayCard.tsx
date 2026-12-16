@@ -69,12 +69,12 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
       if (!user) return
       const day = localMidnightIso(new Date())
       const [st, ck] = await Promise.all([
-        supabase.from('practice_stack').select('practice_id, slot, practice_practices(title, how_long)').is('removed_at', null).order('position'),
+        supabase.from('practice_stack').select('practice_id, slot, practice_practices(title, what, how_long)').is('removed_at', null).order('position'),
         supabase.from('practice_checkins').select('ref_id').eq('kind', 'habit_done').gte('created_at', day),
       ])
       if (st.error || ck.error) { setHabitsFailed(true); return }
-      setHabits(((st.data ?? []) as unknown as { practice_id: string; slot: Slot; practice_practices: { title: string; how_long: string | null } | null }[])
-        .map(r => ({ practiceId: r.practice_id, slot: r.slot, title: r.practice_practices?.title ?? 'habit', howLong: r.practice_practices?.how_long ?? null })))
+      setHabits(((st.data ?? []) as unknown as { practice_id: string; slot: Slot; practice_practices: { title: string; what: string | null; how_long: string | null } | null }[])
+        .map(r => ({ practiceId: r.practice_id, slot: r.slot, title: r.practice_practices?.title ?? 'habit', what: r.practice_practices?.what ?? null, howLong: r.practice_practices?.how_long ?? null })))
       setDoneIds(new Set(((ck.data ?? []) as { ref_id: string | null }[]).map(r => r.ref_id).filter((x): x is string => !!x)))
       setLoadedFor(day)
     } catch { setHabitsFailed(true) }
@@ -124,7 +124,7 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
           <Tick on={on} />
           <span className="flex-1 min-w-0">
             <span className={`block text-sm leading-snug ${on ? 'line-through text-muted-foreground' : 'text-foreground'}`}>{h.title}</span>
-            {h.howLong && <span className="block text-[12px] text-muted-foreground">{h.howLong}</span>}
+            {(h.what || h.howLong) && <span className="block text-[12px] text-muted-foreground">{[h.what, h.howLong].filter(Boolean).join(' · ')}</span>}
           </span>
           <span className="eyebrow-mono-sm eyebrow-mono shrink-0">habit</span>
         </button>

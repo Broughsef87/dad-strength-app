@@ -243,7 +243,7 @@ export default function PracticePage() {
                       </div>
                       <p className="text-sm font-medium mt-0.5">{h.practice_practices?.title}</p>
                       <p className="text-[12px] text-muted-foreground">
-                        {[h.practice_practices?.when, h.practice_practices?.how_long].filter(Boolean).join(' · ')}
+                        {[h.practice_practices?.what, h.practice_practices?.when, h.practice_practices?.how_long].filter(Boolean).join(' · ')}
                       </p>
                       <div className="flex gap-2 mt-2">
                         <button type="button" className="pill-quiet text-xs px-4 min-h-12" disabled={busy !== null}

@@ -4,7 +4,7 @@
 // slot and is rendered after these by the card.
 import { SLOTS, type Slot } from './practice/types'
 
-export interface TodayHabit { practiceId: string; slot: Slot; title: string; howLong: string | null }
+export interface TodayHabit { practiceId: string; slot: Slot; title: string; what: string | null; howLong: string | null }
 
 export type TodayGroups = Record<Slot, { show: boolean; habits: TodayHabit[] }>
 

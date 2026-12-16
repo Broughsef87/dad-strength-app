@@ -29,12 +29,16 @@ export async function checkInHabit(
   if (!validSince(since, now)) return { ok: false, code: 'refused', message: 'That day has passed. Reload and try again.' }
 
   // Only a habit in his live stack can be ticked.
+  // The day ends a day after it starts (Codex r2): a request held across
+  // midnight with yesterday's start must not reach today's tick.
+  const until = new Date(Date.parse(since) + 24 * 60 * 60 * 1000).toISOString()
+
   const live = await db.from('practice_stack').select('id').eq('user_id', userId).eq('practice_id', practiceId).is('removed_at', null).limit(1)
   if (live.error) return { ok: false, code: 'db', message: 'Couldn\'t save that. Try again.' }
   if (!Array.isArray(live.data) || live.data.length === 0) return { ok: false, code: 'not_found', message: 'That habit is not in your stack any more.' }
 
   const today = await db.from('practice_checkins').select('id')
-    .eq('user_id', userId).eq('kind', 'habit_done').eq('ref_id', practiceId).gte('created_at', since)
+    .eq('user_id', userId).eq('kind', 'habit_done').eq('ref_id', practiceId).gte('created_at', since).lt('created_at', until)
   if (today.error) return { ok: false, code: 'db', message: 'Couldn\'t save that. Try again.' }
   const rows = (today.data ?? []) as { id: string }[]
 
@@ -47,7 +51,7 @@ export async function checkInHabit(
 
   if (rows.length === 0) return { ok: true, message: 'Not done today.' }
   const del = await admin.from('practice_checkins').delete()
-    .eq('user_id', userId).eq('kind', 'habit_done').eq('ref_id', practiceId).gte('created_at', since)
+    .eq('user_id', userId).eq('kind', 'habit_done').eq('ref_id', practiceId).gte('created_at', since).lt('created_at', until)
   if (del.error) return { ok: false, code: 'db', message: 'Couldn\'t save that. Try again.' }
   return { ok: true, message: 'Not done today.' }
 }
