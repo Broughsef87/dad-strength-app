@@ -120,9 +120,11 @@ ok('the checklist watcher depends on the tick',
 ok('the objectives card takes no refresh key',
   !/refreshKey=/.test(dash) && /<DailyObjectivesCard (?:bare )?(?:onProgress=\{setTodos\} )?\/>/.test(dash),
   'the card is fed a signal again — is there a second writer of objectives?')
-ok('the protocol Goals step hands off to the card',
-  /href="#daily-objectives"/.test(mp) && /id="daily-objectives"/.test(read('../../src/components/DailyObjectivesCard.tsx')),
-  'the Goals step has no way to reach the only place objectives are set')
+// FOR-463: the morning is three fixed blocks and has no Goals step. The
+// card is reached as the Anytime group of the same Today list.
+ok('the morning has no Goals step, so nothing in it can write objectives',
+  !/Goals/.test(mp) && /id="daily-objectives"/.test(read('../../src/components/DailyObjectivesCard.tsx')),
+  'a Goals step came back into the morning')
 
 // -- 2d. objectives must be settable without AI -----------------------------
 // The protocol's Goals step sits behind `if (!configured)`, which is only true

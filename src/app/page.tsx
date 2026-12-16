@@ -262,9 +262,8 @@ export default function Home() {
               a morning routine before the house wakes up
             </h2>
             <p className="mt-3 text-[15px] font-light leading-[1.65] text-muted-foreground">
-              tell it how you slept, how you feel and how many minutes you have, and it splits them
-              across prayer, meditation, reading and your goals for the day. this is the one part of
-              the app written by ai. your training never is.
+              prayer, meditation and gratitude, five to ten minutes each, the same every morning.
+              then the habits you chose for the morning, each ticked off on its own line.
             </p>
           </div>
           <div className="tile p-5.5 sm:p-8">

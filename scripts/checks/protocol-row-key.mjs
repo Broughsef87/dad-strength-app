@@ -41,8 +41,10 @@ assert(/await patchCheckin\('spirit_state', day, patches\)/.test(mp),
   'the spirit write is keyed on the day it is given')
 assert(/const morningEntry = \(day: string, p: Protocol, c: boolean\[\], g: string\[\]\) =>\s*\(\{ date: day,/.test(mp),
   'and the entry carries that same day — the same value as the row key')
-assert(/const day = todayKey\(\)/.test(mp.slice(mp.indexOf('  const generate = async () => {'))),
-  'and generation takes that day from todayKey(), the 4am-cutoff day')
+// FOR-463: the first write of a morning files under the day the screen read,
+// which the loader took from todayKey(), the 4am-cutoff day.
+assert(/const day = screenDay\n/.test(mp.slice(mp.indexOf('  const generate = async ('))) && /const day = todayKey\(\)\n\s*setScreenDay\(day\)/.test(mp),
+  'and the first write takes that day from the screen, which took it from todayKey(), the 4am-cutoff day')
 assert(!/patchCheckin\('spirit_state', localDay\(\)/.test(mp), 'the spirit row is not keyed on the calendar day')
 const fn = readLF('../../supabase/migrations/20261003_checkin_set_path.sql')
 assert(/ON CONFLICT \(user_id, date\) DO UPDATE/.test(fn),
@@ -99,7 +101,7 @@ assert(/const today = localDay\(\)[\s\S]{0,1800}patchCheckin\('mind_state', toda
   'objectives still write mind_state under the calendar day')
 // Not vacuous: one call names one column, and the column is an argument now,
 // so a writer reaching into the other one would read as plainly as this does.
-const spiritFn = mp.slice(mp.indexOf('  const patchSpirit = async ('), mp.indexOf('  const generate = async () => {'))
+const spiritFn = mp.slice(mp.indexOf('  const patchSpirit = async ('), mp.indexOf('  const generate = async ('))
 assert(spiritFn.length > 0 && /'spirit_state'/.test(spiritFn) && !/mind_state/.test(spiritFn),
   'the spirit writer names spirit_state and never mind_state')
 assert(!/patchCheckin\('mind_state'/.test(mp) && /'mind_state'/.test(card) && !/spirit_state/.test(card),

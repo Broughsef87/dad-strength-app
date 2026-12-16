@@ -35,9 +35,9 @@ const ITEMS: ChecklistItem[] = [
   },
   {
     key: 'morning_protocol',
-    label: 'Run your morning protocol',
-    description: 'Start the day with intention. Just once.',
-    cta: 'Open Protocol',
+    label: 'Do your morning blocks',
+    description: 'Prayer, meditation, gratitude. Tick one to start. Just once.',
+    cta: 'Open Morning',
     href: '/dashboard?protocol=1',
     icon: Sun,
   },
