@@ -172,6 +172,8 @@ ok('every row is a 48px target', (card.match(/min-h-12/g) ?? []).length >= 3)
   ok('ring: a thin arc beside a big one never reverses (1 protocol vs 36 to-dos, Codex r2)', ringArcs([{ key: 'm', total: 1, done: 0 }, { key: 'a', total: 36, done: 0 }]).every(a => a.end > a.start))
   ok('a tab open across midnight re-reads the day (Codex r2)', /useEffect\(\(\) => \{ if \(loadedFor && loadedFor !== localMidnightIso\(now\)\) void load\(\) \}, \[now, loadedFor, load\]\)/.test(card))
   ok('to-dos not yet read never make the day "all done" (Codex r2)', /left === 0 \? \(todos === null \? 'done · reading your to-dos' : 'all done today'\)/.test(card))
+  ok('the card follows the theme: no forced dark class (Andrew 12-15)', !/className="dark /.test(card) && /data-check="today-card"/.test(card))
+  ok('a habit row shows its title and one short line; the full practice opens from its own button', /line-clamp-2/.test(card) && /truncate/.test(card) && /data-check="habit-more"/.test(card) && /\{open && full && <p/.test(card))
 }
 
 console.log(`today-checklist: ${checks - fails}/${checks} checks passed — a tick writes the day's row, the protocol is one Morning row, habits stay their own rows`)

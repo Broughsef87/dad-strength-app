@@ -95,7 +95,7 @@ function WeekDots({ days }: { days: boolean[] }) {
   return (
     <span className="flex gap-1 shrink-0" aria-label={`${days.filter(Boolean).length} of the last 7 days`} data-check="week-dots">
       {days.map((on, i) => (
-        <span key={i} aria-hidden className={`h-[7px] w-[7px] rounded-full ${on ? 'bg-brand' : i === 6 ? 'border-[1.5px] border-muted-foreground' : 'bg-muted'}`} />
+        <span key={i} aria-hidden className={`h-[7px] w-[7px] rounded-full ${on ? 'bg-brand border border-brand-text' : i === 6 ? 'border-2 border-muted-foreground' : 'border border-muted-foreground'}`} />
       ))}
     </span>
   )
@@ -117,6 +117,8 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
   const [trainedToday, setTrainedToday] = useState(false)
   /** Groups he opened after they folded as done. */
   const [unfolded, setUnfolded] = useState<Set<string>>(new Set())
+  /** Habit rows whose full practice is open. */
+  const [openHabits, setOpenHabits] = useState<Set<string>>(new Set())
   // The clock the NOW tag, trial days and week strip read. Ticks each minute
   // and on return to the tab, so a list left open moves with the day (Codex r1 P2).
   const [now, setNow] = useState(() => new Date())
@@ -227,21 +229,36 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
     const days = weekStrip(week.get(h.practiceId) ?? [], now)
     days[6] = on
     const trial = h.addedAt ? trialDay(h.addedAt, now, TRIAL) : null
-    const sub = trial !== null ? `trying · day ${trial} of ${TRIAL}` : [h.what, h.howLong].filter(Boolean).join(' · ')
+    // Title plus one short line; the full practice opens under the row (Andrew 12-15).
+    const short = trial !== null ? `trying · day ${trial} of ${TRIAL}` : (h.howLong || h.what || '')
+    const full = [h.what, h.howLong].filter(Boolean).join(' · ')
+    const open = openHabits.has(h.practiceId)
     return (
-      <li key={h.practiceId}>
-        <button type="button" onClick={() => tick(h)} disabled={busy !== null} aria-pressed={on}
-          className="w-full min-h-12 my-1 px-3 rounded-2xl bg-surface-3 flex items-center gap-3 text-left disabled:saturate-[.15]">
-          <Tick on={on} />
-          <span className="flex-1 min-w-0">
-            <span className={`block text-sm leading-snug ${on ? 'line-through text-muted-foreground' : 'text-foreground'}`}>{h.title}</span>
-            {sub && <span className={`block text-[12px] text-muted-foreground ${trial !== null ? 'font-mono' : ''}`}>{sub}</span>}
-          </span>
-          <WeekDots days={days} />
-        </button>
+      <li key={h.practiceId} className="my-1 rounded-2xl bg-surface-2">
+        <div className="flex items-center">
+          <button type="button" onClick={() => tick(h)} disabled={busy !== null} aria-pressed={on}
+            className="flex-1 min-w-0 min-h-12 pl-3 pr-2 py-2 flex items-center gap-3 text-left disabled:saturate-[.15]">
+            <Tick on={on} />
+            <span className="flex-1 min-w-0">
+              <span className={`block text-sm leading-snug line-clamp-2 ${on ? 'line-through text-muted-foreground' : 'text-foreground'}`}>{h.title}</span>
+              {short && <span className={`block text-[12px] text-muted-foreground truncate ${trial !== null ? 'font-mono' : ''}`}>{short}</span>}
+              {/* Under the text, so a 320px screen keeps the title readable (Codex). */}
+              <span className="block mt-1.5"><WeekDots days={days} /></span>
+            </span>
+          </button>
+          {full ? (
+            <button type="button" aria-expanded={open} aria-label={open ? 'Hide details' : 'Show details'} data-check="habit-more"
+              onClick={() => setOpenHabits(o => { const n = new Set(o); if (n.has(h.practiceId)) n.delete(h.practiceId); else n.add(h.practiceId); return n })}
+              className="h-12 w-11 shrink-0 flex items-center justify-center text-muted-foreground">
+              {open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+            </button>
+          ) : <span className="w-3 shrink-0" />}
+        </div>
+        {open && full && <p className="pl-12 pr-4 pb-3 text-[12px] leading-relaxed text-muted-foreground">{full}</p>}
       </li>
     )
   }
+
 
   /** A node on the spine: volt when the group is done, outlined when it is now. */
   const node = (k: Slot | 'anytime') => {
@@ -250,7 +267,7 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
     const isNow = k === current
     return (
       <span aria-hidden className={`absolute -left-11 top-0 h-9 w-9 rounded-full flex items-center justify-center border-2 ${
-        done ? 'bg-brand border-brand text-brand-ink' : isNow ? 'bg-surface-3 border-brand text-foreground' : 'bg-surface-3 border-muted text-muted-foreground'}`}>
+        done ? 'bg-brand border-brand text-brand-ink' : isNow ? 'bg-surface-2 border-brand text-foreground' : 'bg-surface-2 border-muted text-muted-foreground'}`}>
         <Icon size={16} strokeWidth={2.2} />
       </span>
     )
@@ -272,9 +289,8 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
   }
 
   return (
-    // The one graphite slab on a chalk page (FOR-455): `.dark` re-resolves the
-    // tokens inside the card, so every class below is the app's own.
-    <section className="dark bg-background text-foreground rounded-3xl p-5 border border-border shadow-[var(--shadow-tile-lg)]" aria-label="today" data-check="today-card">
+    // Follows the app's theme: chalk tile by day, graphite by night (Andrew 12-15).
+    <section className="tile-lg rounded-3xl p-5" aria-label="today" data-check="today-card">
       <div className="flex items-center justify-between gap-3">
         <div>
           <p className="eyebrow-mono">today · {now.toLocaleDateString('en-US', { weekday: 'short' }).toLowerCase()}</p>
@@ -301,7 +317,7 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
                   <li>
                     <div ref={protocolRef} className="scroll-mt-24">
                     <button type="button" onClick={() => setProtocolOpen(o => !o)} aria-expanded={protocolOpen}
-                      className="w-full min-h-12 my-1 px-3 rounded-2xl bg-surface-3 flex items-center gap-3 text-left" data-check="protocol-row">
+                      className="w-full min-h-12 my-1 px-3 rounded-2xl bg-surface-2 flex items-center gap-3 text-left" data-check="protocol-row">
                       <Tick on={protocolDone} />
                       <span className="flex-1 min-w-0">
                         <span className={`block text-sm leading-snug ${protocolDone ? 'line-through text-muted-foreground' : 'text-foreground'}`}>Morning protocol</span>
@@ -323,7 +339,7 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
                 )}
                 {slot === 'training' && trainingLine !== null && (
                   <li>
-                    <div className="my-1 p-3 rounded-2xl bg-surface-3 flex items-center gap-3" data-check="session-card">
+                    <div className="my-1 p-3 rounded-2xl bg-surface-2 flex items-center gap-3" data-check="session-card">
                       <span className="flex-1 min-w-0">
                         <span className={`block text-[15px] font-medium leading-snug ${trainedToday ? 'line-through text-muted-foreground' : 'text-foreground'}`}>Training session</span>
                         <span className="block text-[12px] text-muted-foreground">{trainedToday ? 'done today' : trainingLine}</span>
