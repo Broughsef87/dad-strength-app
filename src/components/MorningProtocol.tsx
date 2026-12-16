@@ -6,7 +6,7 @@ import AmbientAudioPlayer from './AmbientAudioPlayer'
 import { createClient } from '../utils/supabase/client'
 import { localDay, localDayBefore, localDayWithCutoff } from '../utils/day'
 import { setMorning, usePaintGate, type MorningRow } from '../lib/checkins'
-import { FIXED_MORNING, GRATITUDE_PILLAR, gratitudeDone, type MorningPlan } from '../lib/morning'
+import { FIXED_MORNING, GRATITUDE_MAX, GRATITUDE_PILLAR, gratitudeDone, type MorningPlan } from '../lib/morning'
 
 // THE MORNING IS THREE FIXED BLOCKS (FOR-463, Andrew 2026-12-16): prayer,
 // meditation and gratitude, 5 to 10 minutes each. No model writes it any more
@@ -228,7 +228,12 @@ export default function MorningProtocol(
    */
   const toggleStep = async (i: number) => {
     if (writingRef.current) return
-    await writeMorning({ [i]: !completed[i] }, gratitudeDirty.current, 'tick')
+    const flags: Record<number, boolean> = { [i]: !completed[i] }
+    // Lines typed here go with the tick, and so does the flag they earn, or a
+    // saved line would leave Gratitude unticked (Codex r2 on PR #142).
+    const gi = protocol.steps.findIndex((s) => s.pillar === GRATITUDE_PILLAR)
+    if (gratitudeDirty.current && gi >= 0 && gi !== i) flags[gi] = gratitudeDone(gratitude)
+    await writeMorning(flags, gratitudeDirty.current, 'tick')
   }
 
   const updateGratitude = (i: number, val: string) => {
@@ -355,6 +360,7 @@ export default function MorningProtocol(
                           onChange={e => updateGratitude(j, e.target.value)}
                           onBlur={commitGratitude}
                           readOnly={writing}
+                          maxLength={GRATITUDE_MAX}
                           aria-label={`grateful for, line ${j + 1}`}
                           placeholder={j === 0 ? 'my family' : j === 1 ? 'my health' : 'this moment'}
                           className="flex-1 min-h-11 bg-background border border-border rounded-lg px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-brand transition-colors"

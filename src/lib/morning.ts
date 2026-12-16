@@ -27,6 +27,9 @@ export interface MorningPlan {
   closingWord: string
 }
 
+/** The longest gratitude line the row takes (checkin_morning_set refuses more). */
+export const GRATITUDE_MAX = 500
+
 export const GRATITUDE_PILLAR = 'Gratitude'
 
 export const FIXED_MORNING: MorningPlan = {
