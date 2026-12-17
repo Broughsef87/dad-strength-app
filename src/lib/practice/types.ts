@@ -16,6 +16,15 @@ export type SourceType = (typeof SOURCE_TYPES)[number]
 export const SLOTS = ['morning', 'training', 'work', 'evening', 'night'] as const
 export type Slot = (typeof SLOTS)[number]
 
+/**
+ * What each slot is called on screen. The key stays `training` (it is stored
+ * in practice_stack.slot); the name is "midday" because the group holds the
+ * training session and the other midday habits (Andrew, 2026-12-17).
+ */
+export const SLOT_LABEL: Record<Slot, string> = {
+  morning: 'morning', training: 'midday', work: 'work', evening: 'evening', night: 'night',
+}
+
 /** Who is asking for a change. The model is never an actor that can apply one. */
 export type Actor = 'dad' | 'review' | 'system' | 'model'
 

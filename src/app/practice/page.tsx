@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import BottomNav from '../../components/BottomNav'
 import PremiumGate from '../../components/PremiumGate'
 import { createClient } from '../../utils/supabase/client'
-import { SLOTS, STATUSES, TOPICS, type Slot, type Status, type Topic } from '../../lib/practice/types'
+import { SLOTS, SLOT_LABEL, STATUSES, TOPICS, type Slot, type Status, type Topic } from '../../lib/practice/types'
 import { localDate } from '../../lib/practice/schedule'
 import { PRACTICE_DEFAULTS } from '../../lib/practice/config'
 
@@ -238,7 +238,7 @@ export default function PracticePage() {
                   {stack.map(h => (
                     <li key={h.id} className="row-recessed p-3">
                       <div className="flex items-center justify-between gap-2">
-                        <p className="eyebrow-mono-sm eyebrow-mono">{h.slot}</p>
+                        <p className="eyebrow-mono-sm eyebrow-mono">{SLOT_LABEL[h.slot]}</p>
                         {(h.practice_practices?.status ?? 'trying') === 'trying' ? <span className="chip-live chip-live-sm">trying</span> : <span className="eyebrow-mono-sm eyebrow-mono">{h.practice_practices?.status}</span>}
                       </div>
                       <p className="text-sm font-medium mt-0.5">{h.practice_practices?.title}</p>
@@ -431,7 +431,7 @@ export default function PracticePage() {
                           <div className="flex flex-wrap gap-2 mt-2">
                             {SLOTS.map(sl => (
                               <button key={sl} type="button" className="pill-quiet text-xs px-4 min-h-12 capitalize" disabled={busy !== null}
-                                onClick={() => startTry(key, i.id, sl)}>{sl}</button>
+                                onClick={() => startTry(key, i.id, sl)}>{SLOT_LABEL[sl]}</button>
                             ))}
                           </div>
                           <p className="text-[12px] text-muted-foreground mt-2">

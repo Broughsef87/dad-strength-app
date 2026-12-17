@@ -50,10 +50,14 @@ export function ringArcs(parts: RingPart[], gap = 10): RingArc[] {
   })
 }
 
-/** The time group the clock is in now. Training has no clock time, so it is never "now". */
+/**
+ * The time group the clock is in now. The `training` slot is shown as
+ * "midday" (Andrew, 2026-12-17): the session and the midday habits, 11 to 2.
+ */
 export function nowSlot(hour: number): Slot {
   if (hour >= 4 && hour < 11) return 'morning'
-  if (hour >= 11 && hour < 17) return 'work'
+  if (hour >= 11 && hour < 14) return 'training'
+  if (hour >= 14 && hour < 17) return 'work'
   if (hour >= 17 && hour < 21) return 'evening'
   return 'night'
 }
