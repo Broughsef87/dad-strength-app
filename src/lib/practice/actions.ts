@@ -5,7 +5,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { config, type PracticeConfig } from './config'
 import { canTransition } from './status'
 import { statusAfterRemoval, tryAdd, type StackHabit } from './stack'
-import { SLOTS, type ReadState, type Slot, type Status } from './types'
+import { SLOTS, SLOT_LABEL, type ReadState, type Slot, type Status } from './types'
 
 export type ActionResult =
   | { ok: true; message: string }
@@ -192,7 +192,7 @@ export async function tryItem(
     return okPractice ? refused('That item changed while you were adding it. Try again.') : dbFail
   }
   await db.from('practice_stack_events').insert({ user_id: userId, practice_id: practiceId, kind: 'add', actor: 'dad' })
-  return { ok: true, message: `Added to your ${slot} habits for a ${cfg.trialDays}-day trial.` }
+  return { ok: true, message: `Added to your ${SLOT_LABEL[slot]} habits for a ${cfg.trialDays}-day trial.` }
 }
 
 /** Take a habit out of the stack. Its item goes back to the inbox unless he dropped it. */

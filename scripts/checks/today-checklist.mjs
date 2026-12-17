@@ -8,6 +8,7 @@
 import { readFileSync } from 'node:fs'
 const { checkInHabit, validSince, MAX_DAY_MS } = await import('../../src/lib/practice/checkin.ts')
 const { todayGroups, localMidnightIso, ringArcs, nowSlot, weekStrip, weekStartIso, trialDay } = await import('../../src/lib/today.ts')
+const { SLOT_LABEL } = await import('../../src/lib/practice/types.ts')
 
 let checks = 0, fails = 0
 const ok = (label, cond) => { checks++; if (!cond) { fails++; console.log(`FAIL  ${label}`) } }
@@ -151,7 +152,8 @@ ok('every row is a 48px target', (card.match(/min-h-12/g) ?? []).length >= 2 && 
   ok('ring: arcs run in order and never overlap', arcs.every((a, i) => i === 0 || a.start > arcs[i - 1].end) && arcs.at(-1).end <= 360)
   ok('ring: nothing on today draws no arcs', ringArcs([{ key: 'a', total: 0, done: 0 }]).length === 0)
   ok('ring: a lone group closes the full circle with no gap', (() => { const [a] = ringArcs([{ key: 'a', total: 3, done: 1 }]); return a.start === 0 && a.end === 360 })())
-  ok('now: 6am morning, 1pm work, 7pm evening, 11pm and 2am night', nowSlot(6) === 'morning' && nowSlot(13) === 'work' && nowSlot(19) === 'evening' && nowSlot(23) === 'night' && nowSlot(2) === 'night')
+  ok('now: 6am morning, noon midday, 3pm work, 7pm evening, 11pm and 2am night', nowSlot(6) === 'morning' && nowSlot(12) === 'training' && nowSlot(15) === 'work' && nowSlot(19) === 'evening' && nowSlot(23) === 'night' && nowSlot(2) === 'night')
+  ok('the training slot is called midday on screen, and the Today card and the practice picker read the one label', SLOT_LABEL.training === 'midday' && /SLOT_LABEL as SLOT_NAMES/.test(readFileSync(new URL('../../src/components/TodayCard.tsx', import.meta.url), 'utf8')) && /\{SLOT_LABEL\[sl\]\}/.test(readFileSync(new URL('../../src/app/practice/page.tsx', import.meta.url), 'utf8')))
   const now = new Date(2026, 11, 15, 19, 0)
   const at = (d, h = 8) => new Date(2026, 11, d, h).toISOString()
   const strip = weekStrip([at(9), at(14), at(14, 22), at(15)], now)

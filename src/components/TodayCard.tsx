@@ -15,12 +15,12 @@
 // inside them (Whetstone's third criterion).
 
 import { forwardRef, useCallback, useEffect, useState } from 'react'
-import { Check, ChevronDown, ChevronUp, Sunrise, Dumbbell, Laptop, Sunset, Moon, ListTodo } from 'lucide-react'
+import { Check, ChevronDown, ChevronUp, Sunrise, Sun, Laptop, Sunset, Moon, ListTodo } from 'lucide-react'
 import { createClient } from '../utils/supabase/client'
 import MorningProtocol from './MorningProtocol'
 import { FIXED_MORNING } from '../lib/morning'
 import DailyObjectivesCard from './DailyObjectivesCard'
-import { SLOTS, type Slot } from '../lib/practice/types'
+import { SLOTS, SLOT_LABEL as SLOT_NAMES, type Slot } from '../lib/practice/types'
 import { todayGroups, localMidnightIso, ringArcs, nowSlot, weekStrip, weekStartIso, trialDay, type TodayHabit, type RingArc } from '../lib/today'
 import { PRACTICE_DEFAULTS } from '../lib/practice/config'
 
@@ -39,7 +39,7 @@ interface Props {
 }
 
 const SLOT_LABEL: Record<Slot | 'anytime', string> = {
-  morning: 'morning', training: 'training', work: 'work', evening: 'evening', night: 'night', anytime: 'anytime',
+  ...SLOT_NAMES, anytime: 'anytime',
 }
 
 /** The tick: a 24px ring, filled ink-on-brand when done. The row around it is the 48px target. */
@@ -50,7 +50,7 @@ function Tick({ on }: { on: boolean }) {
 }
 
 const GLYPH: Record<Slot | 'anytime', typeof Sunrise> = {
-  morning: Sunrise, training: Dumbbell, work: Laptop, evening: Sunset, night: Moon, anytime: ListTodo,
+  morning: Sunrise, training: Sun, work: Laptop, evening: Sunset, night: Moon, anytime: ListTodo,
 }
 
 /** The day ring: one arc per group, volt where done. Drawn from ringArcs, nothing else. */
