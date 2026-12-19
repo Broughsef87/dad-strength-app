@@ -91,6 +91,17 @@ begin
   insert into public.workout_logs
     (id, user_id, generated_workout_id, exercise_name, set_number, weight_lbs, reps, completed, notes, created_at)
     values (mark, uid, w.id, p_label, 0, 0, 0, true, info::text, now());
+  else
+    -- An older finish may have saved the sentinel but not its streak shim.
+    -- Repair the shim on retry, as the old upsert did (Codex r2 P2).
+    insert into public.workout_logs
+      (id, user_id, generated_workout_id, exercise_name, set_number, weight_lbs, reps, completed, notes, created_at)
+      select mark, uid, w.id, p_label, 0, 0, 0, true,
+             jsonb_build_object('program', w.program_slug, 'week', w.week_number, 'day', w.day_number)::text, now()
+      where not exists (
+        select 1 from public.workout_logs
+        where user_id = uid and generated_workout_id = w.id and set_number = 0
+      );
   end if;
 
   -- Same rule as weekFinished, evaluated under the lock with this finish.

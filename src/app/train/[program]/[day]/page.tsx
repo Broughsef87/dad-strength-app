@@ -286,12 +286,15 @@ async function fetchPriorMisses(
 // record that build over what it was actually trained under (Codex r1).
 async function fetchSessionLogs(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  supabase: any, generatedWorkoutId: string,
+  supabase: any, generatedWorkoutId: string, userId: string,
 ): Promise<{ logs: SessionLogRow[]; error: { code?: string; message?: string } | null }> {
   const { data, error } = await supabase
     .from('ares_session_logs')
     .select('id, created_at, block_name, log_type, set_number, weight_lbs, reps, rpe, lights, slot, completed, completed_at, notes, metcon_time_seconds, metcon_rounds')
     .eq('generated_workout_id', generatedWorkoutId)
+    // Logs can be community-readable; only the signed-in user's own rows
+    // may decide completion or audible state (Codex r2 P1).
+    .eq('user_id', userId)
   return { logs: (data ?? []) as SessionLogRow[], error: error ?? null }
 }
 
@@ -1555,7 +1558,7 @@ export default function TrainingDayPage() {
       // every way a row is found, so none of them draws a session differently.
       const adopt = async (id: string, wd: Record<string, unknown>) => {
         workoutDataRef.current = wd
-        const read = await fetchSessionLogs(supabase, id)
+        const read = await fetchSessionLogs(supabase, id, userId as string)
         halt()
         // Not knowing is not "untrained". Nothing is drawn, recorded or
         // written until this session's logs can be read (Codex r1).
