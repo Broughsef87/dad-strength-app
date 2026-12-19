@@ -3,9 +3,12 @@
 //   1. ticking a habit on Today writes that day's practice_checkins row
 //   2. (the idea card's one button: practice-card-labels.mjs)
 //   3. the protocol is one row in Morning; Morning habits stay their own rows
-// The tick rule and the grouping RUN here against an in-memory database; the
-// card is a signed-in client component, so its wiring is read from source.
+// Exercise the tick rule against an in-memory database and render the card
+// before sign-in. Check the signed-in event wiring in source.
 import { readFileSync } from 'node:fs'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import todayModule from '../../src/components/TodayCard.tsx'
 const { checkInHabit, validSince, MAX_DAY_MS } = await import('../../src/lib/practice/checkin.ts')
 const { todayGroups, localMidnightIso, ringArcs, nowSlot, weekStrip, weekStartIso, trialDay } = await import('../../src/lib/today.ts')
 const { SLOT_LABEL } = await import('../../src/lib/practice/types.ts')
@@ -130,6 +133,34 @@ const todays = (s) => s.practice_checkins.filter(r => r.kind === 'habit_done' &&
 const card = readFileSync(new URL('../../src/components/TodayCard.tsx', import.meta.url), 'utf8')
 const dash = readFileSync(new URL('../../src/app/dashboard/page.tsx', import.meta.url), 'utf8')
 const route = readFileSync(new URL('../../src/app/api/practice/action/route.ts', import.meta.url), 'utf8')
+
+// FOR-494: adding a program to the same day only adds an opener. Before
+// effects run, there are no habits, so this also exercises empty Midday.
+{
+  const TodayCard = todayModule.default ?? todayModule
+  const render = trainingLine => renderToStaticMarkup(createElement(TodayCard, {
+    trainingLine, trainingWeek: { week: 2, of: 8 }, session: null,
+  }))
+  const plain = render(null), program = render('Dad Strong · session 2 of 5 this week')
+  const midday = program.split('data-slot="training"')[1]?.split('data-slot="anytime"')[0] ?? ''
+  const head = midday.match(/data-check="group-head">([\s\S]*?)<\/button>/)?.[1] ?? ''
+  const count = html => html.match(/data-check="today-count">([\s\S]*?)<\/p>/)?.[1]
+  const ring = html => html.match(/data-check="day-ring">([\s\S]*?)<\/svg>/)?.[1]
+  ok('a program adds no item to the day total', count(plain) && count(plain) === count(program))
+  ok('a program adds no arc to the day ring', ring(plain) && ring(plain) === ring(program))
+  ok('Midday with only a program shows no count, completion or fold',
+    head.includes('midday') && !/\d+\/\d+|✓/.test(head) && !/aria-expanded|<ul hidden/.test(midday))
+  ok('the opener, program line and week bar stay outside the folding habits',
+    /data-check="session-card"[\s\S]*Dad Strong · session 2 of 5 this week[\s\S]*week 2 of 8[\s\S]*width:25%[\s\S]*data-check="session-row"[\s\S]*<ul/.test(midday))
+  ok('the workout button and both audible actions stay reachable when Midday folds',
+    /onClick=\{onStartSession\}[\s\S]*<AudibleAction undo=[\s\S]*<AudibleAction session=[\s\S]*<ul hidden=\{isFolded\(slot\)\}>/.test(card) &&
+    !/setUnfolded\(.*\.add\('training'\)/.test(card))
+  const tally = card.slice(card.indexOf('const tally:'), card.indexOf('const arcs ='))
+  ok('only checked habit IDs count at Midday, even after a workout or audible',
+    tally.includes('g.habits.filter(h => doneIds.has(h.practiceId)).length') &&
+    !/trainedToday|trainingLine|completions|audible/.test(tally))
+}
+
 ok('a habit tick posts action checkin with the day\'s start', /action: 'checkin', practiceId: h\.practiceId, done, since: localMidnightIso\(new Date\(\)\)/.test(card))
 ok('the route takes checkin and runs checkInHabit', /z\.literal\('checkin'\)/.test(route) && /checkInHabit\(supabase, createAdminClient\(\), user\.id/.test(route))
 ok('done state is read back from practice_checkins since local midnight', /from\('practice_checkins'\)\.select\('ref_id'\)\.eq\('kind', 'habit_done'\)\.gte\('created_at', day\)/.test(card) && /const day = localMidnightIso\(new Date\(\)\)/.test(card))
@@ -175,5 +206,5 @@ ok('every row is a 48px target', (card.match(/min-h-12/g) ?? []).length >= 2 && 
   ok('a habit row shows its title and one short line; the full practice opens from its own button', /line-clamp-2/.test(card) && /truncate/.test(card) && /data-check="habit-more"/.test(card) && /\{open && full && <p/.test(card))
 }
 
-console.log(`today-checklist: ${checks - fails}/${checks} checks passed — a tick writes the day's row, the protocol is one Morning row, habits stay their own rows`)
+console.log(`today-checklist: ${checks - fails}/${checks} checks passed — habit ticks, morning blocks and uncounted workout opener`)
 if (fails) process.exit(1)
