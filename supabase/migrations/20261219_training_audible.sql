@@ -14,6 +14,7 @@ begin
 end;
 $$;
 
+drop trigger if exists clear_audible_advance on public.user_programs;
 create trigger clear_audible_advance
 before update of current_week, program_slug, started_at on public.user_programs
 for each row execute function public.clear_audible_advance();
