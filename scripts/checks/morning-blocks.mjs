@@ -4,6 +4,7 @@
 // as their own rows. No model writes it. Its own file, so a revert of the
 // feature cannot take this check with it.
 import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { FIXED_MORNING, GRATITUDE_PILLAR, gratitudeDone } from '../../src/lib/morning.ts'
 import { protocolCompleteDays } from '../../src/lib/adherence.ts'
@@ -11,7 +12,7 @@ import { protocolCompleteDays } from '../../src/lib/adherence.ts'
 let checks = 0
 const fails = []
 const ok = (cond, msg) => { checks++; if (!cond) fails.push(msg) }
-const root = new URL('../../', import.meta.url).pathname
+const root = fileURLToPath(new URL('../../', import.meta.url))
 const read = (p) => readFileSync(join(root, p), 'utf8')
 
 // ── no model call is left in the morning ────────────────────────────────────

@@ -232,7 +232,11 @@ export default function SchedulePage() {
       const list = await editPrefList(supabase, slug, runStartedAtRef.current, 'skipped_days', { week: currentWeek, day }, true)
       if (list == null) { window.alert('could not skip that day. try again.'); await load(); return }
       prefsRef.current = { ...prefsRef.current, skipped_days: list }
-      await advanceWeekIfDone(supabase, user.id, slug, program)
+      try {
+        await advanceWeekIfDone(supabase, user.id, slug, program)
+      } catch (e) {
+        window.alert(e instanceof Error ? e.message : 'Could not advance your week.')
+      }
       await load()
     } finally {
       setSkipping(false)

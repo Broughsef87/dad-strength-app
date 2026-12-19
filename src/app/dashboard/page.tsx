@@ -1,7 +1,7 @@
 'use client'
 
 import { createClient } from '../../utils/supabase/client'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   PlayCircle,
@@ -27,9 +27,9 @@ import EveningReview from '../../components/EveningReview'
 import OnAwakening from '../../components/OnAwakening'
 import { trainingAhead } from '../../lib/evening'
 import { getProgram } from '../../lib/programs'
-import { runStartedAt } from '../../lib/programs/run'
+import { RUN_EPOCH } from '../../lib/programs/run'
 import { scheduledDayNumbers, scheduledDoneDays, sessionsThisWeek } from '../../lib/programs/schedule'
-import { nextOpenDay, skippedDays } from '../../lib/programs/advance'
+import { fetchDoneDays, nextOpenDay, skippedDays } from '../../lib/programs/advance'
 import {
   rollingDays, protocolCompleteDays, trainingAdherence,
   type RollingDays, type MorningState,
@@ -91,6 +91,7 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true)
   const [workout, setWorkout] = useState<WorkoutData | null>(null)
   const [showUpgrade, setShowUpgrade] = useState(false)
+  const [programError, setProgramError] = useState(false)
   const [activeProgram, setActiveProgram] = useState<ActiveProgramData | null>(null)
   // Zeus progression from user_programs (done_days is int[], current_week is int).
   // Source of truth — replaces the old per-device dad-strength-week-progress-*
@@ -171,6 +172,59 @@ export default function Dashboard() {
     }
   }, [])
 
+  const loadProgram = useCallback(async (userId: string) => {
+    // Load active program from user_programs (Greek god system)
+    const { data: dbProgram, error } = await supabase
+      .from('user_programs')
+      .select('*')
+      .eq('user_id', userId)
+      .eq('status', 'active')
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle()
+
+    if (error) throw new Error(error.message)
+    if (dbProgram) {
+      const dbSlug: string = dbProgram.program_slug ?? dbProgram.slug ?? ''
+      const programName = dbSlug
+        .replace(/-\d+$/, '')
+        .replace(/-/g, ' ')
+        .replace(/\b\w/g, (c: string) => c.toUpperCase())
+      const registryProgram = getProgram(dbSlug)
+      const programData = {
+        slug: dbSlug,
+        name: registryProgram?.name ?? programName,
+        startedAt: dbProgram.started_at,
+        currentWeek: dbProgram.current_week,
+        daysCount: registryProgram?.daysPerWeek ?? parseInt(dbSlug.split('-').pop() ?? '4'),
+        dayNames: [],
+        trainingAge: dbProgram.preferences?.trainingAge ?? '',
+        primaryGoal: dbProgram.preferences?.primaryGoal ?? '',
+        equipment: dbProgram.equipment ?? {},
+      }
+      const done = registryProgram
+        ? await fetchDoneDays(supabase, userId, dbSlug, dbProgram.current_week ?? 1, dbProgram.started_at ?? RUN_EPOCH)
+        : []
+      setZeusDoneDays(done)
+      setSkippedThisWeek(skippedDays(dbProgram.preferences, dbProgram.current_week ?? 1))
+      setActiveProgram(programData)
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('dad-strength-active-program', JSON.stringify(programData))
+      }
+    }
+  }, [supabase])
+
+  const trainingSaved = async () => {
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user) throw new Error('Sign in again.')
+    try {
+      await loadProgram(user.id)
+    } catch (e) {
+      setProgramError(true)
+      throw e
+    }
+  }
+
   useEffect(() => {
     const loadDashboard = async () => {
       const { data: { user } } = await supabase.auth.getUser()
@@ -222,67 +276,10 @@ export default function Dashboard() {
         await supabase.from('user_profiles').upsert({ id: user.id }, { onConflict: 'id' })
       }
 
-      // Load active program from user_programs (Greek god system)
-      const { data: dbProgram } = await supabase
-        .from('user_programs')
-        .select('*')
-        .eq('user_id', user.id)
-        .eq('status', 'active')
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle()
-
-      if (dbProgram) {
-        const dbSlug: string = dbProgram.program_slug ?? dbProgram.slug ?? ''
-        const programName = dbSlug
-          .replace(/-\d+$/, '')
-          .replace(/-/g, ' ')
-          .replace(/\b\w/g, (c: string) => c.toUpperCase())
-        const registryProgram = getProgram(dbSlug)
-        const programData = {
-          slug: dbSlug,
-          name: registryProgram?.name ?? programName,
-          startedAt: dbProgram.started_at,
-          currentWeek: dbProgram.current_week,
-          daysCount: registryProgram?.daysPerWeek ?? parseInt(dbSlug.split('-').pop() ?? '4'),
-          dayNames: [],
-          trainingAge: dbProgram.preferences?.trainingAge ?? '',
-          primaryGoal: dbProgram.preferences?.primaryGoal ?? '',
-          equipment: dbProgram.equipment ?? {},
-        }
-        setSkippedThisWeek(skippedDays(dbProgram.preferences, dbProgram.current_week ?? 1))
-        setActiveProgram(programData)
-        // Registry programs derive done_days from session_complete sentinel
-        // rows — canonical, consistent across devices.
-        if (registryProgram) {
-          const currentWeek = dbProgram.current_week ?? 1
-          const { data: weekWorkouts } = await supabase
-            .from('generated_workouts')
-            .select('id')
-            .eq('user_id', user.id)
-            .eq('program_slug', dbSlug)
-            .eq('week_number', currentWeek)
-            // this run only — an earlier attempt's sentinels are history, not progress
-            .gte('created_at', await runStartedAt(supabase, user.id, dbSlug))
-          const ids: string[] = (weekWorkouts ?? []).map((w: { id: string }) => w.id)
-          if (ids.length > 0) {
-            const { data: completionRows } = await supabase
-              .from('ares_session_logs')
-              .select('day_number')
-              .eq('user_id', user.id)
-              .in('generated_workout_id', ids)
-              .eq('log_type', 'session_complete')
-            const done = [...new Set(
-              (completionRows ?? []).map((l: { day_number: number }) => l.day_number),
-            )] as number[]
-            setZeusDoneDays(done.sort())
-          } else {
-            setZeusDoneDays([])
-          }
-        }
-        if (typeof window !== 'undefined') {
-          localStorage.setItem('dad-strength-active-program', JSON.stringify(programData))
-        }
+      try {
+        await loadProgram(user.id)
+      } catch {
+        setProgramError(true)
       }
 
       const activeWorkoutId = typeof window !== 'undefined' ? localStorage.getItem('activeWorkoutId') : null
@@ -303,7 +300,7 @@ export default function Dashboard() {
       setLoading(false)
     }
     loadDashboard()
-  }, [router])
+  }, [router, loadProgram])
 
   // A save has landed, so the number is re-read. Once: the row already holds
   // the change before the signal fires, so there is nothing to wait for and no
@@ -343,12 +340,14 @@ export default function Dashboard() {
       }])
     : null
 
+  const nextSession = activeProgram && registryProgram ? {
+    program: registryProgram, week: activeProgram.currentWeek, startedAt: activeProgram.startedAt ?? null,
+    day: nextOpenDay(registryProgram, activeProgram.currentWeek, zeusDoneDays, skippedThisWeek),
+  } : null
+
   const startSession = () => {
-    if (activeProgram && registryProgram) {
-      // Server-derived done days → first SCHEDULED day neither done nor
-      // skipped. Walking 1..daysPerWeek sent Dad Strong users to a rest day.
-      const nextDay = nextOpenDay(registryProgram, activeProgram.currentWeek, zeusDoneDays, skippedThisWeek)
-      router.push(`/train/${activeProgram.slug}/${nextDay}`)
+    if (nextSession) {
+      router.push(`/train/${nextSession.program.slug}/${nextSession.day}`)
     } else {
       // No active program (or a retired legacy slug) → path select.
       router.push('/build')
@@ -442,6 +441,7 @@ export default function Dashboard() {
           <motion.div variants={fadeUp} custom={-0.5}>
             <div className="space-y-6">
               <FirstWeekChecklist
+                key={JSON.stringify([activeProgram?.slug, activeProgram?.currentWeek, zeusDoneDays])}
                 onComplete={() => setChecklistDone(true)}
                 onOpenProtocol={() => { setForceProtocol(true); setOpenProtocolNonce(n => n + 1) }}
                 protocolTick={protocolTick}
@@ -454,11 +454,18 @@ export default function Dashboard() {
                   that opens the routine inline; habits from the practice stack
                   are their own rows by slot; objectives sit under Anytime and
                   DailyObjectivesCard stays their only writer. */}
+              {programError && (
+                <p role="alert" className="text-sm text-status-danger-ink">
+                  Could not read your program. <button type="button" className="min-h-11 px-3 underline" onClick={() => window.location.reload()}>Refresh</button>
+                </p>
+              )}
               <TodayCard
                 ref={protocolRef}
                 trainingLine={activeProgram && registryProgram ? trainingAhead(activeProgram.name ?? null, training?.done ?? 0, training?.prescribed ?? 0) : null}
                 trainingWeek={activeProgram && registryProgram ? { week: ((Math.max(1, activeProgram.currentWeek) - 1) % registryProgram.macroWeeks) + 1, of: registryProgram.macroWeeks } : null}
                 onStartSession={startSession}
+                session={!programError && nextSession && !zeusDoneDays.includes(nextSession.day) && !skippedThisWeek.includes(nextSession.day) ? nextSession : null}
+                onTrainingSaved={trainingSaved}
                 forceProtocol={forceProtocol}
                 openProtocolNonce={openProtocolNonce}
                 onSaved={() => setProtocolTick(t => t + 1)}

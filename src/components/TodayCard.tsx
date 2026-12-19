@@ -17,6 +17,8 @@
 import { forwardRef, useCallback, useEffect, useState } from 'react'
 import { Check, ChevronDown, ChevronUp, Sunrise, Sun, Laptop, Sunset, Moon, ListTodo } from 'lucide-react'
 import { createClient } from '../utils/supabase/client'
+import AudibleAction from './AudibleAction'
+import { isAudible, type Completion, type Session } from '../lib/programs/completion'
 import MorningProtocol from './MorningProtocol'
 import { FIXED_MORNING } from '../lib/morning'
 import DailyObjectivesCard from './DailyObjectivesCard'
@@ -30,6 +32,8 @@ interface Props {
   /** Where the program's cycle is: week x of y, or null with no program. */
   trainingWeek?: { week: number; of: number } | null
   onStartSession: () => void
+  session: Session | null
+  onTrainingSaved: () => Promise<void>
   /** Open the protocol row (the first-week checklist's "Open Protocol"). */
   forceProtocol: boolean
   /** Bumped on every "Open Protocol" press, so a second press reopens a row he closed. */
@@ -103,7 +107,7 @@ function WeekDots({ days }: { days: boolean[] }) {
 }
 
 const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
-  { trainingLine, trainingWeek = null, onStartSession, forceProtocol, openProtocolNonce, onSaved }, protocolRef,
+  { trainingLine, trainingWeek = null, onStartSession, session, onTrainingSaved, forceProtocol, openProtocolNonce, onSaved }, protocolRef,
 ) {
   const [habits, setHabits] = useState<TodayHabit[]>([])
   const [doneIds, setDoneIds] = useState<Set<string>>(new Set())
@@ -114,7 +118,9 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
   const [todos, setTodos] = useState<{ done: number; total: number } | null>(null)
   /** Past check-ins per habit for the week strip (today's dot comes from doneIds). */
   const [week, setWeek] = useState<Map<string, string[]>>(new Map())
-  const [trainedToday, setTrainedToday] = useState(false)
+  const [completions, setCompletions] = useState<Completion[] | null>(null)
+  const trainedToday = !!completions?.length
+  const audible = completions?.find(isAudible)
   /** Groups he opened after they folded as done. */
   const [unfolded, setUnfolded] = useState<Set<string>>(new Set())
   /** Habit rows whose full practice is open. */
@@ -145,19 +151,20 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
         supabase.from('practice_stack').select('practice_id, slot, added_at, practice_practices(title, what, how_long, status)').is('removed_at', null).order('position'),
         supabase.from('practice_checkins').select('ref_id').eq('kind', 'habit_done').gte('created_at', day),
         supabase.from('practice_checkins').select('ref_id, created_at').eq('kind', 'habit_done').gte('created_at', weekStartIso(new Date())).lt('created_at', day),
-        supabase.from('ares_session_logs').select('id').eq('user_id', user.id).eq('log_type', 'session_complete').gte('created_at', day).limit(1),
+        supabase.from('ares_session_logs').select('id, notes, log_type, created_at').eq('user_id', user.id).eq('log_type', 'session_complete').gte('created_at', day).order('created_at', { ascending: false }),
       ])
-      if (st.error || ck.error) { setHabitsFailed(true); return }
+      setCompletions(tr.error ? null : tr.data ?? [])
+      if (st.error || ck.error || tr.error) { setHabitsFailed(true); return }
       setHabits(((st.data ?? []) as unknown as { practice_id: string; slot: Slot; added_at: string | null; practice_practices: { title: string; what: string | null; how_long: string | null; status: string | null } | null }[])
         // A kept habit is past its trial, whatever day it is (Codex r1 P2).
         .map(r => ({ practiceId: r.practice_id, slot: r.slot, title: r.practice_practices?.title ?? 'habit', what: r.practice_practices?.what ?? null, howLong: r.practice_practices?.how_long ?? null, addedAt: r.practice_practices?.status === 'kept' ? null : r.added_at })))
-      // The strip and the training mark are decoration: a failed read shows empty dots, never an error.
+      // The strip is decoration: a failed read shows empty dots, never an error.
       const byHabit = new Map<string, string[]>()
       for (const r of ((wk.error ? [] : wk.data) ?? []) as { ref_id: string | null; created_at: string }[]) {
         if (r.ref_id) byHabit.set(r.ref_id, [...(byHabit.get(r.ref_id) ?? []), r.created_at])
       }
       setWeek(byHabit)
-      setTrainedToday(!tr.error && (tr.data ?? []).length > 0)
+      if (tr.data?.some(isAudible)) setUnfolded(u => new Set(u).add('training'))
       setDoneIds(new Set(((ck.data ?? []) as { ref_id: string | null }[]).map(r => r.ref_id).filter((x): x is string => !!x)))
       setLoadedFor(day)
     } catch { setHabitsFailed(true) }
@@ -172,6 +179,11 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
   // The clock crossed midnight on an open tab: re-read, so yesterday's ticks
   // and session never count toward today (Codex r2).
   useEffect(() => { if (loadedFor && loadedFor !== localMidnightIso(now)) void load() }, [now, loadedFor, load])
+
+  const refreshTraining = () => {
+    setCompletions(null)
+    void onTrainingSaved().then(load).catch(() => setHabitsFailed(true))
+  }
 
   const tick = async (h: TodayHabit) => {
     if (busy) return
@@ -318,10 +330,11 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
                 {slot === 'morning' && <MorningProtocol onSaved={onSaved} onProgress={setProgress} />}
                 {slot === 'training' && trainingLine !== null && (
                   <li>
-                    <div className="my-1 p-3 rounded-2xl bg-surface-2 flex items-center gap-3" data-check="session-card">
-                      <span className="flex-1 min-w-0">
+                    <div className="my-1 p-3 rounded-2xl bg-surface-2 flex flex-wrap items-center gap-3" data-check="session-card">
+                      <span className="flex-1 basis-40 min-w-0">
                         <span className={`block text-[15px] font-medium leading-snug ${trainedToday ? 'line-through text-muted-foreground' : 'text-foreground'}`}>Training session</span>
-                        <span className="block text-[12px] text-muted-foreground">{trainedToday ? 'done today' : trainingLine}</span>
+                        <span className="block text-[12px] text-muted-foreground">{audible ? 'audible · done today' : trainedToday ? 'done today' : trainingLine}</span>
+                        {audible && <span className="block text-[12px] text-muted-foreground">Next · {trainingLine}</span>}
                         {trainingWeek && (
                           <span className="block mt-2">
                             <span className="eyebrow-mono-sm eyebrow-mono">week {trainingWeek.week} of {trainingWeek.of}</span>
@@ -331,8 +344,12 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
                           </span>
                         )}
                       </span>
-                      <button type="button" onClick={onStartSession} data-check="session-row"
-                        className="pill-volt min-h-12 px-5 text-sm font-semibold shrink-0">{trainedToday ? 'open' : 'start'}</button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button type="button" disabled={completions === null && !habitsFailed} onClick={onStartSession} data-check="session-row"
+                          className="pill-volt min-h-12 px-5 text-sm font-semibold shrink-0">{trainedToday ? 'open' : 'start'}</button>
+                        {audible ? <AudibleAction undo={audible} onSaved={refreshTraining} />
+                          : session && completions && !trainedToday && <AudibleAction session={session} onSaved={refreshTraining} />}
+                      </div>
                     </div>
                   </li>
                 )}
@@ -351,7 +368,7 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
       </div>
       {habitsFailed && (
         <div className="status-msg danger text-[12px] mt-2 flex items-center justify-between gap-3">
-          <span>Could not load your habits. Nothing has been changed.</span>
+          <span>Could not load your day.</span>
           <button type="button" className="btn-ghost text-xs shrink-0" onClick={() => void load()}>Retry</button>
         </div>
       )}
