@@ -34,6 +34,7 @@ declare
   info jsonb;
   done integer[];
   skipped jsonb;
+  refinish boolean := false;
 begin
   select * into prog from public.user_programs
     where user_id = uid and status = 'active' and started_at is not distinct from p_started_at
@@ -71,10 +72,12 @@ begin
     if p_audible is null and exists (
       select 1 from public.ares_session_logs where user_id = uid and generated_workout_id = w.id
         and log_type = 'session_complete' and notes is distinct from 'audible:v1'
-    ) then return; end if;
-    raise exception 'This session is already done. Refresh to see it.';
+    ) then refinish := true;  -- a retried finish still rechecks week advancement below
+    else raise exception 'This session is already done. Refresh to see it.';
+    end if;
   end if;
 
+  if not refinish then
   insert into public.ares_session_logs
     (id, user_id, generated_workout_id, week_number, day_number, log_type, block_name,
      completed, completed_at, created_at, notes)
@@ -88,6 +91,7 @@ begin
   insert into public.workout_logs
     (id, user_id, generated_workout_id, exercise_name, set_number, weight_lbs, reps, completed, notes, created_at)
     values (mark, uid, w.id, p_label, 0, 0, 0, true, info::text, now());
+  end if;
 
   -- Same rule as weekFinished, evaluated under the lock with this finish.
   if prog.current_week = w.week_number and not exists (
