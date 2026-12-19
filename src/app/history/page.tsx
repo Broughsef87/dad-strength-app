@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { ChevronLeft, Dumbbell, Calendar, ChevronDown, ChevronUp } from 'lucide-react'
 import BottomNav from '../../components/BottomNav'
+import { audibleDetails, isAudible, type Audible, type Completion } from '../../lib/programs/completion'
 import { rpeToRir } from '../../lib/programs/effort'
 
 // ── Types ──────────────────────────────────────────────────────────────────────
@@ -45,6 +46,8 @@ type SessionLog = {
 
 type SessionSummary = {
   workout: GeneratedWorkout
+  audible: Audible | null
+  finishedAt?: string
   logs: SessionLog[]
   completedSets: number
   totalVolume: number
@@ -97,6 +100,7 @@ export default function History() {
   const router = useRouter()
 
   const [sessions, setSessions] = useState<SessionSummary[]>([])
+  const [noteError, setNoteError] = useState(false)
   const [loading, setLoading] = useState(true)
   const [expandedWeeks, setExpandedWeeks] = useState<Set<number>>(new Set())
   const [expandedSessions, setExpandedSessions] = useState<Set<string>>(new Set())
@@ -131,40 +135,43 @@ export default function History() {
 
       const workoutIds = allWorkouts.map((w) => w.id)
 
-      // 2. Fetch the real set data for those sessions
-      const { data: logs, error: lErr } = await supabase
-        .from('ares_session_logs')
-        .select('id, generated_workout_id, log_type, block_name, set_number, weight_lbs, reps, rpe, rir_actual, completed, peak_weight_lbs, skill_duration_minutes, distance_meters, duration_seconds, metcon_format, metcon_time_seconds, metcon_rounds, created_at')
-        .eq('user_id', user.id)
-        .in('generated_workout_id', workoutIds)
-        .order('created_at', { ascending: true })
-
-      if (lErr) {
-        console.error('Error fetching ares_session_logs:', lErr)
+      // Read completions separately. A full page of sets must never push
+      // the newest audible out of the result, or vice versa.
+      const [sets, marks] = await Promise.all([
+        supabase.from('ares_session_logs')
+          .select('id, generated_workout_id, log_type, block_name, set_number, weight_lbs, reps, rpe, rir_actual, completed, peak_weight_lbs, skill_duration_minutes, distance_meters, duration_seconds, metcon_format, metcon_time_seconds, metcon_rounds, created_at')
+          .eq('user_id', user.id).in('generated_workout_id', workoutIds)
+          .neq('log_type', 'session_complete').order('created_at', { ascending: false }),
+        supabase.from('ares_session_logs')
+          .select('id, generated_workout_id, log_type, notes, created_at')
+          .eq('user_id', user.id).in('generated_workout_id', workoutIds)
+          .eq('log_type', 'session_complete'),
+      ])
+      if (sets.error || marks.error) {
+        console.error('Error fetching session history:', sets.error ?? marks.error)
         setLoading(false)
         return
       }
 
-      const allLogs: SessionLog[] = logs ?? []
-
-      // 3. Group logs by workout id. The session_complete marker is kept OUT
-      // of the per-set arrays (it has no weight/reps and would skew counts)
-      // but tracked separately: a session finished without logging individual
-      // blocks — every outside day, and any gym day you just tap done — has
-      // ONLY that marker. Dropping it here made those sessions disappear from
-      // the log entirely, even though the streak still counted them.
       const logsByWorkoutId: Record<string, SessionLog[]> = {}
-      const completedWorkoutIds = new Set<string>()
-      for (const log of allLogs) {
+      for (const log of sets.data.slice().reverse()) {
         if (!log.generated_workout_id) continue
-        if (log.log_type === 'session_complete') {
-          completedWorkoutIds.add(log.generated_workout_id)
-          continue
+        const rows = logsByWorkoutId[log.generated_workout_id] ??= []
+        rows.push(log)
+      }
+      const completions = new Map<string, Completion>()
+      for (const row of marks.data) completions.set(row.generated_workout_id, row)
+
+      const audibleIds = [...completions.values()].filter(isAudible).map(l => l.id)
+      const details = new Map<string, Audible>()
+      if (audibleIds.length) {
+        const { data, error } = await supabase.from('workout_logs')
+          .select('id, notes').eq('user_id', user.id).in('id', audibleIds).eq('set_number', 0)
+        if (error) setNoteError(true)
+        for (const row of data ?? []) {
+          const detail = audibleDetails(row.notes)
+          if (detail) details.set(row.id, detail)
         }
-        if (!logsByWorkoutId[log.generated_workout_id]) {
-          logsByWorkoutId[log.generated_workout_id] = []
-        }
-        logsByWorkoutId[log.generated_workout_id].push(log)
       }
 
       // 4. Build sessions — only include workouts with at least 1 completed log
@@ -173,12 +180,15 @@ export default function History() {
         const wLogs = (logsByWorkoutId[workout.id] ?? []).filter((l) => l.completed !== false)
         // A session you marked done still belongs in the log, even with no
         // sets behind it — it just shows zero volume, which is the truth.
-        if (wLogs.length === 0 && !completedWorkoutIds.has(workout.id)) continue
+        const completion = completions.get(workout.id)
+        if (wLogs.length === 0 && !completion) continue
+        const audible = completion && isAudible(completion)
+          ? details.get(completion.id) ?? { note: '', minutes: null } : null
 
         const completedSets = wLogs.filter(isSetLike).length
         const totalVolume = wLogs.reduce((sum, l) => sum + setVolume(l), 0)
 
-        built.push({ workout, logs: wLogs, completedSets, totalVolume })
+        built.push({ workout, logs: wLogs, completedSets, totalVolume, audible, finishedAt: completion?.created_at })
       }
 
       setSessions(built)
@@ -258,6 +268,7 @@ export default function History() {
       </header>
 
       <main className="p-4 space-y-4 max-w-md mx-auto pb-28">
+        {noteError && <p className="text-sm text-status-danger-ink" role="alert">Could not load audible notes. Refresh to try again.</p>}
         {/* Empty state */}
         {sessions.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-20 px-6 text-center">
@@ -335,9 +346,9 @@ export default function History() {
                   {isWeekExpanded && (
                     <div className="space-y-2 pl-2">
                       {weekSessions.map((session) => {
-                        const { workout, logs, completedSets, totalVolume } = session
+                        const { workout, logs, completedSets, totalVolume, audible } = session
                         const isExpanded = expandedSessions.has(workout.id)
-                        const dateLabel = new Date(logs[0]?.created_at ?? workout.generated_at).toLocaleDateString('en-US', {
+                        const dateLabel = new Date(session.finishedAt ?? logs[0]?.created_at ?? workout.generated_at).toLocaleDateString('en-US', {
                           weekday: 'short',
                           month: 'short',
                           day: 'numeric',
@@ -357,25 +368,33 @@ export default function History() {
                           >
                             {/* Session header */}
                             <button
+                              disabled={!logs.length}
                               onClick={() => toggleSession(workout.id)}
                               className="w-full flex items-center justify-between p-4 hover:bg-muted/50 transition-all"
                             >
-                              <div className="flex items-center gap-3 text-left">
+                              <div className="flex min-w-0 items-center gap-3 text-left">
                                 <div className="h-10 w-10 rounded-xl bg-brand/10 flex items-center justify-center flex-shrink-0">
                                   <Dumbbell size={16} className="text-brand" />
                                 </div>
-                                <div>
+                                <div className="min-w-0">
                                   <p className="font-black text-sm tracking-tight">
                                     Day {workout.day_number}
                                     {workout.day_name ? ` — ${workout.day_name}` : ''}
                                   </p>
+                                  {audible && (
+                                    <p className="text-sm text-foreground break-words">
+                                      <strong className="text-brand-text">audible</strong>
+                                      {audible.note && ` · ${audible.note}`}
+                                      {audible.minutes && ` · ${audible.minutes} min`}
+                                    </p>
+                                  )}
                                   <div className="flex items-center gap-2 mt-0.5">
                                     <span className="text-[10px] font-bold text-muted-foreground lowercase flex items-center gap-1">
                                       <Calendar size={9} /> {dateLabel}
                                     </span>
-                                    <span className="text-[10px] font-bold text-brand lowercase">
+                                    {(!audible || completedSets > 0) && <span className="text-[10px] font-bold text-brand lowercase">
                                       {completedSets} sets
-                                    </span>
+                                    </span>}
                                     {totalVolume > 0 && (
                                       <span className="text-[10px] font-bold text-muted-foreground lowercase">
                                         {totalVolume >= 1000
@@ -388,7 +407,7 @@ export default function History() {
                                 </div>
                               </div>
                               <div className="text-muted-foreground flex-shrink-0">
-                                {isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                                {logs.length > 0 && (isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />)}
                               </div>
                             </button>
 

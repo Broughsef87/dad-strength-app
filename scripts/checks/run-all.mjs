@@ -43,6 +43,7 @@ const SUITES = [
   ['autoreg behaviour', 'autoreg-behaviour.mjs'],
   ['autoreg ratchet', 'autoreg-ratchet.mjs'],
   ['autoreg carry', 'autoreg-carry.mjs'],
+  ['audible (FOR-493)', 'audible.mjs'],
   ['session lookup', 'session-lookup.mjs'],
   ['training analytics', 'analytics-check.mjs'],
   ['onboarding reachability', 'onboarding-check.mjs'],

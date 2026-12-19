@@ -217,7 +217,7 @@ const asTrained = (v, key) => {
 {
   const pg = readLF('src/app/train/[program]/[day]/page.tsx')
   const adopt = (() => { const at = pg.indexOf('const adopt = async (id: string, wd: Record<string, unknown>) => {'); return at < 0 ? '' : pg.slice(at, pg.indexOf('\n      }\n', at)) })()
-  assert(/const read = await fetchSessionLogs\(supabase, id\)[\s\S]*logs = read\.logs[\s\S]*drawn = sessionPlan\(built, wd\.plan, logs, isRecorded\(wd\)\)\.plan/.test(adopt),
+  assert(/const read = await fetchSessionLogs\(supabase, id(, [^)]*)?\)[\s\S]*logs = read\.logs[\s\S]*drawn = sessionPlan\(built, wd\.plan, logs, isRecorded\(wd\)\)\.plan/.test(adopt),
     'a found row is drawn through sessionPlan, with its logs read FIRST and whether its plan is a record — the rule needs both')
   // Not knowing is not "untrained" (Codex r1).
   const readFails = adopt.indexOf('if (read.error) throw'), firstDraw = adopt.indexOf('drawn = sessionPlan'), firstWrite = adopt.indexOf('.update(')

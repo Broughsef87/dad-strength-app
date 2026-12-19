@@ -1,7 +1,8 @@
-// When the program's week moves on. The ONE place that decides it, for both
-// finishing a session (the day page) and skipping a day (the schedule page).
+// A week advances when all scheduled days are done or skipped. The finish
+// transaction applies this rule under lock to the same scheduledDayNumbers.
+// Skips and clients awaiting the migration use advanceWeekIfDone directly.
 
-import { runStartedAt } from './run'
+import { RUN_EPOCH, runStartedAt } from './run'
 import { scheduledDayNumbers, scheduledDoneDays, sessionsThisWeek } from './schedule'
 import type { ProgramConfig } from './types'
 
@@ -46,21 +47,23 @@ export function weekFinished(program: ProgramConfig, week: number, done: number[
   return accounted.length >= sessionsThisWeek(program, week)
 }
 
-export async function fetchDoneDays(supabase: Db, userId: string, slug: string, weekNumber: number): Promise<number[]> {
-  const { data: workouts } = await supabase
+export async function fetchDoneDays(supabase: Db, userId: string, slug: string, weekNumber: number, runStart?: string): Promise<number[]> {
+  const { data: workouts, error: workoutError } = await supabase
     .from('generated_workouts')
     .select('id')
     .eq('user_id', userId).eq('program_slug', slug).eq('week_number', weekNumber)
     // this run only — see src/lib/programs/run.ts
-    .gte('created_at', await runStartedAt(supabase, userId, slug))
+    .gte('created_at', runStart ?? await runStartedAt(supabase, userId, slug))
+  if (workoutError) throw new Error(workoutError.message)
   const ids: string[] = (workouts ?? []).map((w: { id: string }) => w.id)
   if (!ids.length) return []
 
-  const { data: rows } = await supabase
+  const { data: rows, error } = await supabase
     .from('ares_session_logs')
     .select('day_number')
     .eq('user_id', userId).in('generated_workout_id', ids)
     .eq('log_type', 'session_complete')
+  if (error) throw new Error(error.message)
   return [...new Set((rows ?? []).map((r: { day_number: number }) => r.day_number))].sort() as number[]
 }
 
@@ -78,16 +81,20 @@ export async function fetchDoneDays(supabase: Db, userId: string, slug: string, 
  * cannot move it two weeks.
  */
 export async function advanceWeekIfDone(supabase: Db, userId: string, slug: string, program: ProgramConfig): Promise<void> {
-  const { data: prog } = await supabase
+  const { data: prog, error } = await supabase
     .from('user_programs')
-    .select('current_week, preferences')
+    .select('current_week, preferences, started_at')
     .eq('user_id', userId).eq('program_slug', slug).eq('status', 'active')
     .maybeSingle()
-  const week: number = prog?.current_week ?? 1
-  const done = await fetchDoneDays(supabase, userId, slug, week)
+  if (error) throw new Error(error.message)
+  if (!prog) return
+  const week: number = prog.current_week ?? 1
+  const done = await fetchDoneDays(supabase, userId, slug, week, prog.started_at ?? RUN_EPOCH)
   if (!weekFinished(program, week, done, skippedDays(prog?.preferences, week))) return
-  await supabase
+  const update = supabase
     .from('user_programs')
     .update({ current_week: week + 1 })
     .eq('user_id', userId).eq('program_slug', slug).eq('status', 'active').eq('current_week', week)
+  const result = await (prog.started_at ? update.eq('started_at', prog.started_at) : update.is('started_at', null))
+  if (result.error) throw new Error(result.error.message)
 }

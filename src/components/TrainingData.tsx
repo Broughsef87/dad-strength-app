@@ -42,10 +42,17 @@ export default function TrainingData() {
   const load = useCallback(async () => {
     if (!user) { setLoaded(true); return }
 
-    const [{ data: rows }, { data: maxRows }, { data: prog }] = await Promise.all([
+    const [{ data: rows }, { data: marks }, { data: maxRows }, { data: prog }] = await Promise.all([
       supabase.from('ares_session_logs')
         .select('block_name, slot, weight_lbs, reps, completed, completed_at, week_number, day_number, log_type')
-        .eq('user_id', user.id)
+        .eq('user_id', user.id).neq('log_type', 'session_complete')
+        .order('week_number', { ascending: true })
+        .limit(5000),
+      // Completions count toward adherence only. Keeping them out of
+      // the capped set query also prevents them from displacing real sets.
+      supabase.from('ares_session_logs')
+        .select('block_name, completed, completed_at, week_number, day_number, log_type')
+        .eq('user_id', user.id).eq('log_type', 'session_complete')
         .order('week_number', { ascending: true })
         .limit(5000),
       supabase.from('user_maxes').select('lift_key, value_lbs').eq('user_id', user.id),
@@ -78,7 +85,7 @@ export default function TrainingData() {
     // and quietly inflated the rate for all of them. The row is already loaded
     // here; it just was not being asked for the slug.
     const active = getProgram((prog?.program_slug as string | null) ?? '')
-    setAdh(adherence(setRows, { daysPerWeek: active?.daysPerWeek ?? 4 }))
+    setAdh(adherence([...setRows, ...(marks ?? [])] as SetRow[], { daysPerWeek: active?.daysPerWeek ?? 4 }))
     setLoaded(true)
   }, [user, supabase])
 

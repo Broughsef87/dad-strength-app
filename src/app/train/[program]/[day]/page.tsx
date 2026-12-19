@@ -30,11 +30,12 @@ import DeloadAsk from '../../../../components/DeloadAsk'
 import KneeScore from '../../../../components/KneeScore'
 import { parseKneeScores, type KneeScores } from '../../../../lib/programs/kneeGate'
 import ExerciseVideoButton from '../../../../components/workout/ExerciseVideoButton'
-import { findOrCreateSession } from '../../../../lib/sessionLookup'
+import AudibleAction from '../../../../components/AudibleAction'
+import { finishSession, getOrCreateWorkout, isAudible, type Completion } from '../../../../lib/programs/completion'
 import { doubleProgression, loadTargets as toLoadTargets } from '../../../../lib/programs/progression'
 import { EXERCISE_LIBRARY, CATEGORY_LABELS, ExerciseCategory, searchLibrary, normalizeExerciseName } from '../../../../lib/programs/exerciseLibrary'
-import { runStartedAt } from '../../../../lib/programs/run'
-import { advanceWeekIfDone, fetchDoneDays } from '../../../../lib/programs/advance'
+import { RUN_EPOCH, runStartedAt } from '../../../../lib/programs/run'
+import { fetchDoneDays, skippedDays } from '../../../../lib/programs/advance'
 import { withSetCount } from '../../../../lib/programs/setPlan'
 import { BAR, plateString } from '../../../../lib/plates'
 import { TIME_CONSTRAINED_MAX_SETS } from '../../../../lib/programs/timeConstrained'
@@ -46,6 +47,8 @@ import { isCompletable, scheduledDayNumbers, scheduledDoneDays, sessionsThisWeek
 // ── Types ──────────────────────────────────────────────────────────────────────
 
 interface SessionLogRow {
+  id: string
+  created_at: string
   block_name: string
   log_type: string
   set_number: number | null
@@ -202,7 +205,7 @@ const prescriptionInputs = (p: { deloadWeeks: number[]; jumpRampRestarts: number
 async function fetchProgramState(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   supabase: any, userId: string, slug: string,
-): Promise<{ week: number; deloadWeeks: number[]; deloadDismissed: number[]; jumpRampRestarts: number[]; kneeScores: KneeScores; startedAt: string | null }> {
+): Promise<{ week: number; skipped: number[]; deloadWeeks: number[]; deloadDismissed: number[]; jumpRampRestarts: number[]; kneeScores: KneeScores; startedAt: string | null }> {
   const { data: prog, error } = await supabase
     .from('user_programs')
     .select('current_week, preferences, started_at')
@@ -222,6 +225,7 @@ async function fetchProgramState(
     // The run the knee check saves into: a restart changes it (FOR-359).
     startedAt: typeof prog?.started_at === 'string' ? prog.started_at : null,
     week: prog?.current_week ?? 1,
+    skipped: skippedDays(prog?.preferences, prog?.current_week ?? 1),
     deloadWeeks: Array.isArray(dw) ? dw.filter((n: unknown) => typeof n === 'number') : [],
     // Weeks the miss-trend deload question was answered "not yet" (FOR-337).
     deloadDismissed: Array.isArray(prog?.preferences?.deload_dismissed)
@@ -282,12 +286,15 @@ async function fetchPriorMisses(
 // record that build over what it was actually trained under (Codex r1).
 async function fetchSessionLogs(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  supabase: any, generatedWorkoutId: string,
+  supabase: any, generatedWorkoutId: string, userId: string,
 ): Promise<{ logs: SessionLogRow[]; error: { code?: string; message?: string } | null }> {
   const { data, error } = await supabase
     .from('ares_session_logs')
-    .select('block_name, log_type, set_number, weight_lbs, reps, rpe, lights, slot, completed, completed_at, notes, metcon_time_seconds, metcon_rounds')
+    .select('id, created_at, block_name, log_type, set_number, weight_lbs, reps, rpe, lights, slot, completed, completed_at, notes, metcon_time_seconds, metcon_rounds')
     .eq('generated_workout_id', generatedWorkoutId)
+    // Logs can be community-readable; only the signed-in user's own rows
+    // may decide completion or audible state (Codex r2 P1).
+    .eq('user_id', userId)
   return { logs: (data ?? []) as SessionLogRow[], error: error ?? null }
 }
 
@@ -1307,6 +1314,9 @@ export default function TrainingDayPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [sessionComplete, setSessionComplete] = useState(false)
+  const [finishing, setFinishing] = useState(false)
+  const [canAudible, setCanAudible] = useState(false)
+  const [audible, setAudible] = useState<Completion | null>(null)
   const [timeCrunch, setTimeCrunch] = useState(false)
   // Set the moment any write that shapes this session begins on this page — a
   // log, a swap, a set-count or exercise edit, completion — so the time crunch
@@ -1444,21 +1454,18 @@ export default function TrainingDayPage() {
       // When this run of the program began. Everything below that asks 'how far
       // along am I' is scoped to it — a find-or-create that ignores it adopts the
       // previous attempt's row, and its completion sentinel with it.
-      const runStart = await runStartedAt(supabase, userId, slug)
-      let timeConstrained = shortParam === '1'
-      if (shortParam !== '1' && shortParam !== '0') {
-        const { data: modeRows } = await supabase
-          .from('generated_workouts')
-          .select('workout_data')
-          .eq('user_id', userId).eq('program_slug', slug)
-          .eq('week_number', weekNumber).eq('day_number', dayNumber)
-          .gte('created_at', runStart)
-          .order('created_at', { ascending: true }).limit(1)
-        timeConstrained = (modeRows?.[0]?.workout_data as { timeConstrained?: unknown } | undefined)?.timeConstrained === true
-      }
+      const runStart = progState.startedAt ?? RUN_EPOCH
+      const { data: rows } = await supabase
+        .from('generated_workouts')
+        .select('id, workout_data')
+        .eq('user_id', userId).eq('program_slug', slug)
+        .eq('week_number', weekNumber).eq('day_number', dayNumber)
+        .gte('created_at', runStart)
+        .order('created_at', { ascending: true }).limit(1)
+        .throwOnError()
+      const timeConstrained = shortParam === '1' || (shortParam !== '0' && rows?.[0]?.workout_data?.timeConstrained === true)
       setTimeCrunch(timeConstrained)
-      const doneDays = await fetchDoneDays(supabase, userId, slug, weekNumber)
-      if (doneDays.includes(dayNumber)) setSessionComplete(true)
+      const doneDays = await fetchDoneDays(supabase, userId, slug, weekNumber, runStart)
 
       // Autoregulation: bounded % deltas from last week's actual weights + RPE.
       // Skipped when LAST week was a flagged deload — its light loads and easy
@@ -1551,7 +1558,7 @@ export default function TrainingDayPage() {
       // every way a row is found, so none of them draws a session differently.
       const adopt = async (id: string, wd: Record<string, unknown>) => {
         workoutDataRef.current = wd
-        const read = await fetchSessionLogs(supabase, id)
+        const read = await fetchSessionLogs(supabase, id, userId as string)
         halt()
         // Not knowing is not "untrained". Nothing is drawn, recorded or
         // written until this session's logs can be read (Codex r1).
@@ -1583,93 +1590,33 @@ export default function TrainingDayPage() {
         placed = true
       }
 
-      // Find-or-create the generated_workouts row for log linkage. Two loads
-      // of this page in the same moment both found nothing and both inserted:
-      // Andrew's week 6 and 7 Mondays each have two rows 1-25 ms apart, his
-      // sets split across them, and autoreg reads only the first, so a 385
-      // single on the second was never seen. The lookup is shared while one
-      // is in flight, so the second load waits for the first one's row.
-      const sessionKey = `${userId}|${slug}|${weekNumber}|${dayNumber}|${runStart}`
-      const { value: found, shared } = await findOrCreateSession(
-        sessionKey,
-        async () => {
-          const { data: rows } = await supabase
-            .from('generated_workouts')
-            .select('id, workout_data')
-            .eq('user_id', userId).eq('program_slug', slug)
-            .eq('week_number', weekNumber).eq('day_number', dayNumber)
-            .gte('created_at', runStart)
-            .order('created_at', { ascending: true }).limit(1)
-          if (rows?.[0]?.id) return { rows, saved: null, insertError: null, wd: null }
-          const { data: saved, error: insertError } = await supabase
-            .from('generated_workouts')
-            .insert({
-              user_id: userId,
-              program_slug: slug,
-              week_number: weekNumber,
-              day_number: dayNumber,
-              workout_data: fresh,
-              exercises: [],
-            })
-            .select('id').single()
-          return { rows: null, saved, insertError, wd: fresh }
-        },
-      )
-      const { saved, insertError } = found
-      // A row another load just created is an existing row to this one: it
-      // was built from THAT load's options (time crunch, say), so it is
-      // adopted like any other, never shown as this load's own build.
-      // A newer load of this session started while this one waited: it will
-      // adopt the row and draw the screen. This one stops here, before it can
-      // write a plan or show one over the newer load's.
-      halt()
-      const rows = found.rows ?? (shared && saved
-        ? [{ id: saved.id, workout_data: structuredClone(found.wd) }]
-        : null)
-
-      let workoutId: string | null = rows?.[0]?.id ?? null
-      if (workoutId) {
-        // Session overrides (added/removed sets + exercises) live on the row.
-        const wd = (rows?.[0]?.workout_data ?? {}) as Record<string, unknown>
-        // Rows written before adjustments were stored get backfilled once, so
-        // next week's autoreg has a truthful reference instead of the raw table.
+      let workoutId: string
+      if (rows?.[0]) {
+        workoutId = rows[0].id
+        const wd = (rows[0].workout_data ?? {}) as Record<string, unknown>
+        // Rows predating adjustments get their reference backfilled once.
         if (wd.adjustments == null) {
           wd.adjustments = adjustments
-          await supabase.from('generated_workouts')
+          halt()
+          const result = await supabase.from('generated_workouts')
             .update({ workout_data: wd }).eq('id', workoutId)
           halt()
+          if (result.error) throw new Error(result.error.message)
         }
-        // A TRAINED session is drawn from what it was trained under, not from
-        // whatever buildDay returns today — a program change must not rewrite
-        // what a past session prescribed, nor strand the sets logged against
-        // it. An untrained one is built fresh and keeps taking corrections
-        // (FOR-248, src/lib/programs/sessionPlan.ts).
         await adopt(workoutId, wd)
+      } else {
+        const { row, created } = await getOrCreateWorkout(supabase, userId, {
+          program, week: weekNumber, day: dayNumber, startedAt: progState.startedAt,
+        }, {
+          workout_data: fresh,
+        })
+        halt()
+        workoutId = row.id
+        // Another tab or the Today card may have created the row while
+        // this load built its plan. Adopt that row and its logs first.
+        if (!created) await adopt(workoutId, row.workout_data ?? {})
       }
-      if (!workoutId) {
-        if (saved) workoutId = saved.id
-        else if ((insertError as { code?: string } | null)?.code === '23505') {
-          // Another device or tab created this session's row first. The
-          // database refuses a second row per session per run
-          // (20261026_one_session_row_per_run.sql) exactly so that this path
-          // runs: adopt THIS RUN's row — the earliest, the one every other
-          // reader (autoreg, done-days) already picks. Ordering by id, as this
-          // used to, picked a random row once more than one existed.
-          const { data: again } = await supabase
-            .from('generated_workouts').select('id, workout_data')
-            .eq('user_id', userId).eq('program_slug', slug)
-            .eq('week_number', weekNumber).eq('day_number', dayNumber)
-            .gte('created_at', runStart)
-            .order('created_at', { ascending: true }).limit(1)
-          halt()
-          workoutId = again?.[0]?.id ?? null
-          if (workoutId) await adopt(workoutId, (again?.[0]?.workout_data ?? {}) as Record<string, unknown>)
-        } else if (insertError) {
-          throw new Error(`Could not persist workout: ${insertError.message}`)
-        }
-      }
-      // No existing row adopted: a new one (born recorded, with the plan it
-      // shows), or none at all — drawn from the build either way.
+      // A newly inserted row already holds the exact plan we built.
       if (!placed) {
         workoutDataRef.current = fresh
         basePlanRef.current = built
@@ -1677,6 +1624,11 @@ export default function TrainingDayPage() {
         setPlan(built)
       }
       workoutIdRef.current = workoutId
+      const completion = logs.find(l => l.log_type === 'session_complete')
+      const done = !!completion || doneDays.includes(dayNumber)
+      setSessionComplete(done)
+      setCanAudible(!done && progState.week === weekNumber && !progState.skipped.includes(dayNumber))
+      setAudible(completion && isAudible(completion) ? completion : null)
       setSessionLogs(logs)
       {
         const seed: Record<string, Array<number | null>> = {}
@@ -1753,6 +1705,7 @@ export default function TrainingDayPage() {
   type SbRes = { error?: { code?: string; message?: string } | null }
   const report = (tag: string, res: SbRes | null | undefined) => {
     if (res?.error) {
+      if (logErrTimer.current) clearTimeout(logErrTimer.current)
       console.error(`[train-log] ${tag} FAILED:`, res.error)
       setLogWriteError(`Save failed on ${tag}: ${res.error.message ?? res.error.code ?? 'unknown'}`)
     } else {
@@ -1888,40 +1841,19 @@ export default function TrainingDayPage() {
   }
 
   const completeSession = async () => {
-    if (!user || !workoutIdRef.current || !program) return
+    if (!user || !workoutIdRef.current || !program || !plan || !isCompletable(plan) || finishing) return
     setStarted(true)
-    // A rest day cannot be finished. It prescribes nothing, so a sentinel
-    // written here is a session that never happened — which is exactly how
-    // Dad Strong's week used to advance, on its rendered-but-empty Wednesday
-    // and Friday. The gate lives HERE rather than on the button because no
-    // rest day is listed anywhere any more, but /train/<slug>/<a rest day> is still
-    // a URL anyone can type.
-    if (plan && !isCompletable(plan)) return
-    // The completion record IS the session being done — the week advances off
-    // it. Its write was unchecked: a failure still showed the cleared screen
-    // while nothing was recorded, and the day came back undone next visit.
-    const sentinel = await upsertLogs({
-      ...baseRow(),
-      log_type: 'session_complete',
-      block_name: '__session_complete__',
-      set_number: null,
-      completed: true,
-      completed_at: new Date().toISOString(),
-    })
-    if (sentinel.error) {
-      report('finishing the session', sentinel)
+    setFinishing(true)
+    try {
+      await finishSession(supabase, user.id, {
+        program, week: weekRef.current, day: dayNumber, startedAt: loadedRunStart,
+      }, { workoutId: workoutIdRef.current, upsert: upsertLogs })
+      setCanAudible(false)
+    } catch (e) {
+      setFinishing(false)
+      report('finishing the session', { error: { message: e instanceof Error ? e.message : 'Try again.' } })
       return
     }
-    await advanceWeekIfDone(supabase, user.id, slug, program)
-    // Streak shim so dashboard streak sees this session.
-    await supabase.from('workout_logs').upsert({
-      user_id: user.id,
-      generated_workout_id: workoutIdRef.current,
-      exercise_name: `${program.name} · Week ${weekRef.current} · Day ${dayNumber}`,
-      set_number: 0, weight_lbs: 0, reps: 0, completed: true,
-      notes: JSON.stringify({ program: slug, week: weekRef.current, day: dayNumber }),
-      created_at: new Date().toISOString(),
-    }, { onConflict: 'user_id,generated_workout_id,exercise_name,set_number' })
 
     // Session debrief — computed fresh from the DB so it matches what saved.
     try {
@@ -1954,6 +1886,7 @@ export default function TrainingDayPage() {
     } catch { /* debrief is decoration — never block the CLEARED screen */ }
 
     setSessionComplete(true)
+    setFinishing(false)
   }
 
   // Swap an exercise (subName) or revert to the original (null). Persists to
@@ -2127,13 +2060,25 @@ export default function TrainingDayPage() {
   const nextScheduledDay =
     scheduledDayNumbers(program, weekRef.current).find(d => d > dayNumber) ?? null
 
+  // Pin the just-finished week while re-reading the mark. On the final
+  // session the current week has already moved on.
+  const refreshCompletion = () => {
+    const url = new URL(window.location.href)
+    url.searchParams.set('week', String(weekRef.current))
+    window.history.replaceState(window.history.state, '', url)
+    setSessionSummary(null)
+    setLoading(true)
+    void loadDay()
+  }
+
   if (sessionComplete) {
     return (
       <div className="min-h-screen bg-background flex flex-col items-center justify-center gap-8 p-6 text-center">
         {/* The beat: a number you earned, then the quiet confirmation. */}
         <div className="flex flex-col items-center gap-3">
           <p className="stat-num text-[72px]">done.</p>
-          <span className="chip-live text-sm px-4 py-2">session complete</span>
+          <span className="chip-live text-sm px-4 py-2">{audible ? 'audible' : 'session complete'}</span>
+          {audible && <AudibleAction undo={audible} onSaved={refreshCompletion} />}
         </div>
 
         {sessionSummary && (sessionSummary.sets > 0 || sessionSummary.prs.length > 0) && (
@@ -2200,7 +2145,7 @@ export default function TrainingDayPage() {
           <p className="eyebrow-mono mt-2">week progress</p>
         </div>
         <div className="flex flex-col gap-3 w-full max-w-xs">
-          {nextScheduledDay != null && (
+          {!audible && nextScheduledDay != null && (
             <button onClick={() => { setSessionComplete(false); setLoading(true); router.push(`/train/${slug}/${nextScheduledDay}`) }}
               className="pill-volt w-full py-3.5 text-sm lowercase transition-opacity">
               next session →
@@ -2208,10 +2153,10 @@ export default function TrainingDayPage() {
           )}
           {/* Completed sessions stay reviewable — logs, swaps, and edits all
               still work; re-completing an already-counted day is harmless. */}
-          <button onClick={() => setSessionComplete(false)}
+          {!audible && <button onClick={() => setSessionComplete(false)}
             className="pill-quiet w-full py-2.5 text-sm lowercase hover:text-foreground transition-colors">
             review / edit session
-          </button>
+          </button>}
           <button onClick={() => router.push('/dashboard')}
             className="w-full py-2.5 text-sm lowercase text-muted-foreground hover:text-foreground transition-colors">
             back home
@@ -2269,6 +2214,15 @@ export default function TrainingDayPage() {
 
       <main className="max-w-lg mx-auto px-4 pt-5 space-y-4">
         <p className="text-xs text-muted-foreground italic border-l-2 border-border pl-3">{plan.sessionIntent}</p>
+        {canAudible && isCompletable(plan) && (
+          <div className="flex gap-3">
+            <a href="#session-blocks" className="pill-volt flex flex-1 items-center justify-center min-h-12 text-sm">
+              {started || isTrained(sessionLogs) ? 'resume' : 'start'}
+            </a>
+            <AudibleAction session={{ program, week: weekRef.current, day: dayNumber, startedAt: loadedRunStart }}
+              disabled={finishing} onSaved={refreshCompletion} />
+          </div>
+        )}
 
         {/* Time crunch: offered on a gym day until anything is logged. After
             that the session is drawn from what it was trained under, so a
@@ -2344,6 +2298,7 @@ export default function TrainingDayPage() {
           </div>
         )}
 
+        <div id="session-blocks" className="scroll-mt-24" />
         {(() => {
           const logsFor = (it: { name: string; slot: string }) => sessionLogs.filter(l => ownsLog(it, l))
           const firstLog = (name: string) => sessionLogs.find(l => l.block_name === name)
@@ -2446,7 +2401,7 @@ export default function TrainingDayPage() {
           <MaxesCard maxDefs={program.requiredMaxes} current={maxes} onSave={saveMaxes} />
         )}
 
-        <button onClick={() => void completeSession()}
+        <button disabled={finishing || !isCompletable(plan)} onClick={() => void completeSession()}
           className="pill-volt w-full py-4 text-sm lowercase transition-opacity flex items-center justify-center gap-2.5">
           <Trophy size={16} />
           finish session

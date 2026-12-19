@@ -5,6 +5,7 @@ import { createClient } from '../utils/supabase/client'
 import { motion, AnimatePresence } from 'framer-motion'
 import { CheckCircle2, X, Dumbbell, Target, Sun } from 'lucide-react'
 import { useRouter } from 'next/navigation'
+import { audibleDetails, isToday } from '../lib/programs/completion'
 import { localDay, localDayBefore } from '../utils/day'
 
 interface ChecklistItem {
@@ -66,6 +67,7 @@ export default function FirstWeekChecklist(
   const router = useRouter()
   const supabase = createClient()
   const [state, setState] = useState<ChecklistState>(DEFAULT_STATE)
+  const [reversibleWorkout, setReversibleWorkout] = useState(false)
   const [visible, setVisible] = useState(false)
   const [userId, setUserId] = useState<string | null>(null)
 
@@ -122,12 +124,16 @@ export default function FirstWeekChecklist(
     const check = async () => {
       const { data } = await supabase
         .from('workout_logs')
-        .select('id')
+        .select('notes, created_at')
         .eq('user_id', userId)
         .eq('completed', true)
+        .order('created_at', { ascending: true })
         .limit(1)
         .maybeSingle()
-      if (data) updateItem('first_workout', true)
+      // A first audible can disappear today. Show the tick, but don't
+      // permanently dismiss the checklist until the undo window closes.
+      if (data && audibleDetails(data.notes) && isToday(data.created_at)) setReversibleWorkout(true)
+      else if (data) updateItem('first_workout', true)
     }
     check()
   }, [userId])
@@ -246,7 +252,8 @@ export default function FirstWeekChecklist(
     // morning_protocol: verified against the row when a pillar is completed
   }
 
-  const doneCount = [state.first_workout, state.set_mission, state.morning_protocol].filter(Boolean).length
+  const firstWorkout = state.first_workout || reversibleWorkout
+  const doneCount = [firstWorkout, state.set_mission, state.morning_protocol].filter(Boolean).length
 
   if (!visible) return null
 
@@ -286,7 +293,7 @@ export default function FirstWeekChecklist(
         <div className="divide-y divide-border/40">
           {ITEMS.map((item) => {
             const Icon = item.icon
-            const done = state[item.key as keyof ChecklistState] as boolean
+            const done = item.key === 'first_workout' ? firstWorkout : state[item.key as keyof ChecklistState] as boolean
             return (
               <div key={item.key} className={`flex items-center gap-4 px-5 py-3.5 ${done ? 'opacity-50' : ''}`}>
                 <div className={`p-1.5 rounded-lg shrink-0 ${done ? 'bg-brand/10' : 'bg-muted'}`}>

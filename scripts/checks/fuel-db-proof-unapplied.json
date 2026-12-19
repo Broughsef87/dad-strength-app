@@ -192,6 +192,10 @@
     {
       "file": "20261216_checkin_morning_set.sql",
       "reason": "not a Fuel migration — it names no fuel_ table; it adds the morning's row function (FOR-463), checked in scripts/checks/morning-blocks.mjs and run against production in a rolled-back transaction"
+    },
+    {
+      "file": "20261219_training_audible.sql",
+      "reason": "Training session completion and undo touch only program and workout tables (FOR-493)."
     }
   ]
 }
