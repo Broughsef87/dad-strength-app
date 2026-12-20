@@ -83,6 +83,9 @@ export default function BuildPage() {
       const { error: progErr } = await supabase.from('user_programs').upsert({
         user_id: user.id,
         program_slug: selected.slug,
+        // Left for the database clock. A phone clock that runs fast would
+        // otherwise stamp started_at after the first workout's created_at,
+        // and that workout would fall outside the run.
         started_at: new Date().toISOString(),
         current_week: 1,
         status: 'active',

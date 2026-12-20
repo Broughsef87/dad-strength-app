@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import Stripe from 'stripe'
 import { createClient } from '../../../utils/supabase/server'
 import { createAdminClient } from '../../../utils/supabase/admin'
+import { hasPro } from '../../../lib/proStatus'
 
 export const dynamic = 'force-dynamic'
 
@@ -41,12 +42,13 @@ export async function POST(req: NextRequest) {
     // Get or create Stripe customer
     const { data: profile } = await supabase
       .from('user_profiles')
-      .select('stripe_customer_id, subscription_tier, founder_pass')
+      .select('stripe_customer_id, subscription_tier, subscription_status, grace_until, founder_pass')
       .eq('id', user.id)
       .maybeSingle()
 
-    // Block if already premium
-    if (profile?.founder_pass || profile?.subscription_tier === 'pro') {
+    // Block only while Pro is actually unlocked. A stored tier of pro after
+    // grace has expired is not access, and checkout must stay open.
+    if (hasPro(profile)) {
       return NextResponse.json({ error: 'Already a premium member' }, { status: 400 })
     }
 

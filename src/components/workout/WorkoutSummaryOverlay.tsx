@@ -32,19 +32,21 @@ export default function WorkoutSummaryOverlay({
     setSavingNote(true);
     try {
       const today = new Date().toISOString().split('T')[0];
-      const { data: existing } = await supabase
+      const { data: existing, error: readError } = await supabase
         .from('daily_checkins')
         .select('workout_notes')
         .eq('user_id', userId)
         .eq('date', today)
         .maybeSingle();
+      if (readError) throw readError;
       const notes = { ...(existing?.workout_notes || {}), [workoutId]: note };
-      await supabase
+      const { error: writeError } = await supabase
         .from('daily_checkins')
         .upsert(
           { user_id: userId, date: today, workout_notes: notes, updated_at: new Date().toISOString() },
           { onConflict: 'user_id,date' }
         );
+      if (writeError) throw writeError;
       setNoteSaved(true);
     } catch (err) {
       console.error('Failed to save note:', err);

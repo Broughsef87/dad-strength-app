@@ -61,12 +61,18 @@ export function SubscriptionProvider({ children }: { children: ReactNode }) {
 
     load()
 
-    // Refresh on auth state change (login/logout)
+    // Refresh on auth state change (login/logout), and when the tab is shown
+    // again, so a webhook that landed while the page was open is picked up.
     const { data: { subscription } } = supabase.auth.onAuthStateChange(() => {
       load()
     })
+    const onVisible = () => { if (document.visibilityState === 'visible') load() }
+    document.addEventListener('visibilitychange', onVisible)
 
-    return () => subscription.unsubscribe()
+    return () => {
+      subscription.unsubscribe()
+      document.removeEventListener('visibilitychange', onVisible)
+    }
   }, [])
 
   return (

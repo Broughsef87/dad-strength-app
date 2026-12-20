@@ -254,7 +254,7 @@ export default function FuelPage() {
   const onSaveHousehold = async (h: Household) => {
     if (!userId) return
     setBusy(true); setError(null)
-    const { error: e } = await saveHousehold(supabase, userId, h)
+    const { error: e } = await saveHousehold(supabase, userId, h, householdSavedAt)
     setBusy(false)
     if (e) { setError(e.message); return }
     moved()

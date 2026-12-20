@@ -196,6 +196,10 @@
     {
       "file": "20261219_training_audible.sql",
       "reason": "Training session completion and undo touch only program and workout tables (FOR-493)."
+    },
+    {
+      "file": "20261220_program_started_at_db_clock.sql",
+      "reason": "not a Fuel migration — it sets user_programs.started_at from the database clock"
     }
   ]
 }

@@ -210,8 +210,8 @@ export async function loadHousehold(db: Db, userId: string): Promise<{ household
   }
 }
 
-export async function saveHousehold(db: Db, userId: string, h: Household) {
-  return db.from('fuel_household').upsert({
+export async function saveHousehold(db: Db, userId: string, h: Household, expectedUpdatedAt?: string | null) {
+  const row = {
     user_id: userId,
     people_count: h.people_count,
     nights_per_week: h.nights_per_week,
@@ -222,7 +222,16 @@ export async function saveHousehold(db: Db, userId: string, h: Household) {
     inventory: h.inventory,
     store_section_order: h.store_section_order,
     updated_at: new Date().toISOString(),
-  }, { onConflict: 'user_id' })
+  }
+  // A settings page that loaded an older row must not write its inventory
+  // over a newer count from another device.
+  if (expectedUpdatedAt) {
+    const { data, error } = await db.from('fuel_household').update(row).eq('user_id', userId).eq('updated_at', expectedUpdatedAt).select('user_id').maybeSingle()
+    if (error) return { error }
+    if (!data) return { error: { message: 'Fuel settings were changed somewhere else since this page loaded — reload, then save again' } }
+    return { error: null }
+  }
+  return db.from('fuel_household').upsert(row, { onConflict: 'user_id' })
 }
 
 /**

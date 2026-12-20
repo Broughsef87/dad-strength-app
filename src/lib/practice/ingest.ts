@@ -97,9 +97,13 @@ export async function dropIn(input: DropIn, deps: Deps): Promise<DropInResult> {
   // drops racing on the same source still end with one item.
   let sourceId: string
   const existing = await findSource(db, canonical, hash)
+  let retryItemId: string | null = null
   if (existing) {
-    const dup = await duplicate(db, existing)
-    if (dup.itemId) return dup
+    const prior = await db.from('practice_items').select('id, flags').eq('source_id', existing).limit(1)
+    const row = Array.isArray(prior.data) ? prior.data[0] : prior.data
+    const failed = Array.isArray(row?.flags) && row.flags.some((f: { kind?: string }) => f?.kind === 'distill_failed')
+    if (row?.id && !failed) return duplicate(db, existing)
+    if (row?.id && failed) retryItemId = row.id
     sourceId = existing
   } else {
     const ins = await db.from('practice_sources')
@@ -158,12 +162,15 @@ export async function dropIn(input: DropIn, deps: Deps): Promise<DropInResult> {
   if (d?.weak_evidence) flags.push({ kind: 'weak_evidence', note: d.weak_evidence })
   if (d?.hype_note) flags.push({ kind: 'hype', note: d.hype_note })
 
-  const itemIns = await db.from('practice_items').insert({
+  const itemRow = {
     user_id: userId, source_id: sourceId, title: read.title, creator: read.creator,
     topic: d?.topic ?? null, secondary_topics: d?.secondary_topics ?? [], core_ideas: d?.core_ideas ?? [],
     practice_what: d?.practice?.what ?? null, practice_when: d?.practice?.when ?? null, practice_how_long: d?.practice?.how_long ?? null,
     flags,
-  }).select(ITEM_COLS).single()
+  }
+  const itemIns = retryItemId
+    ? await db.from('practice_items').update(itemRow).eq('id', retryItemId).select(ITEM_COLS).single()
+    : await db.from('practice_items').insert(itemRow).select(ITEM_COLS).single()
   if (itemIns.error) {
     // The other drop of this source saved its item first.
     if (itemIns.error.code === '23505') return duplicate(db, sourceId)
