@@ -169,13 +169,15 @@ export async function dropIn(input: DropIn, deps: Deps): Promise<DropInResult> {
     flags,
   }
   const itemIns = retryItemId
-    ? await db.from('practice_items').update(itemRow).eq('id', retryItemId).select(ITEM_COLS).single()
+    ? await db.from('practice_items').update(itemRow).eq('id', retryItemId).contains('flags', [{ kind: 'distill_failed' }]).select(ITEM_COLS).maybeSingle()
     : await db.from('practice_items').insert(itemRow).select(ITEM_COLS).single()
   if (itemIns.error) {
     // The other drop of this source saved its item first.
     if (itemIns.error.code === '23505') return duplicate(db, sourceId)
     throw new DropInError('db', 'Couldn\'t save that. Try again.')
   }
+  // A slower retry that failed must not erase a distillation that already landed.
+  if (retryItemId && !itemIns.data) return duplicate(db, sourceId)
   const item = toItem(itemIns.data as unknown as ItemRow)
 
   // 4. Merge (spec 4). Code shortlists, the model judges, code decides and applies.

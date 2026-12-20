@@ -254,11 +254,11 @@ export default function FuelPage() {
   const onSaveHousehold = async (h: Household) => {
     if (!userId) return
     setBusy(true); setError(null)
-    const { error: e } = await saveHousehold(supabase, userId, h, householdSavedAt)
+    const { error: e, updatedAt } = await saveHousehold(supabase, userId, h, householdSavedAt, household?.inventory)
     setBusy(false)
     if (e) { setError(e.message); return }
     moved()
-    setHousehold(h); setHouseholdSavedAt(new Date().toISOString())
+    setHousehold(h); setHouseholdSavedAt(updatedAt)
     // The nights were settled for the household as it was.
     setDraft(null); setHad(null)
     // A rule change invalidates the list (L7): if a version exists and the

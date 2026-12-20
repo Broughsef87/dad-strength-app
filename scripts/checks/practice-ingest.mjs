@@ -158,7 +158,11 @@ function fakeDb(state) {
           return { data: null, error: null }
         }
         const hit = rows.filter(r => filters.every(f => f(r)))
-        if (op === 'update') { hit.forEach(r => Object.assign(r, payload)); return { data: null, error: null } }
+        if (op === 'update') {
+          hit.forEach(r => Object.assign(r, payload))
+          const d = hit.map(r => join(table, r, cols))
+          return { data: single ? d[0] ?? null : d, error: null }
+        }
         const d = hit.slice(0, lim).map(r => join(table, r, cols))
         return { data: single ? d[0] ?? null : d, error: single && !d[0] ? { message: 'none' } : null }
       }
@@ -168,6 +172,7 @@ function fakeDb(state) {
         upsert(p) { op = 'upsert'; payload = p; return b },
         update(p) { op = 'update'; payload = p; return b },
         eq(k, v) { filters.push(r => r[k] === v); return b },
+        contains(k, v) { filters.push(r => Array.isArray(r[k]) && v.every(want => r[k].some(have => have?.kind === want?.kind))); return b },
         is(k, v) { filters.push(r => (r[k] ?? null) === v); return b },
         not(k, _o, v) { filters.push(r => (r[k] ?? null) !== v); return b },
         order(k, o) { filters.sort; return b },

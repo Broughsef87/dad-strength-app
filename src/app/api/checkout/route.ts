@@ -54,6 +54,18 @@ export async function POST(req: NextRequest) {
 
     let customerId = profile?.stripe_customer_id
 
+    // A past_due subscription can still recover. Opening a second checkout
+    // while that one is open can leave two billable subscriptions.
+    if (mode === 'subscription' && customerId) {
+      const open = await stripe.subscriptions.list({ customer: customerId, status: 'all', limit: 20 })
+      const blocking = open.data.find((s) => ['active', 'trialing', 'past_due', 'unpaid', 'incomplete'].includes(s.status))
+      if (blocking) {
+        return NextResponse.json({
+          error: 'This membership already has a subscription. Update the card in billing instead of starting another one.',
+        }, { status: 409 })
+      }
+    }
+
     if (!customerId) {
       // Two checkouts started at once must end up on ONE customer: two
       // customers for one user can carry two subscriptions, and webhooks for
