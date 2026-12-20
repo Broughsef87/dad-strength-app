@@ -16,29 +16,36 @@ const failure = { error: { code: 'offline' }, data: null }
 const empty = { error: null, data: null }
 const tick = () => new Promise(resolve => setImmediate(resolve))
 
-function setup(initial = {}) {
-  const rows = []
+async function setup(initial = {}, rows = [], before) {
   const workout = { id: 'w', user_id: 'u', status: 'active' }
   const calls = [], errors = []
   const db = {
+    before,
     from(table) {
       const filters = {}
-      let action = 'read', values
+      let action = 'read', values, columns, orderBy, limit
       const query = {
-        select() { return query },
+        select(fields) { columns = fields.split(',').map(s => s.trim()); return query },
         eq(key, value) { filters[key] = value; return query },
         match(where) { Object.assign(filters, where); return query },
+        order(key) { orderBy = key; return query },
+        limit(count) { limit = count; return query },
         insert(data) { action = 'insert'; values = data; return query },
         update(data) { action = table === 'workouts' ? 'finish' : 'update'; values = data; return query },
         maybeSingle: run, single: run,
+        then(resolve, reject) { return run(true).then(resolve, reject) },
       }
-      async function run() {
-        const call = { action, values, filters }
+      async function run(many = false) {
+        const call = { action: many ? 'load' : action, values, filters }
         calls.push(call)
         const override = await db.before?.(call)
         if (override) return override
         const source = table === 'workouts' ? [workout] : rows
-        const matches = source.filter(r => Object.entries(filters).every(([k,v]) => r[k] === v))
+        let matches = source.filter(r => Object.entries(filters).every(([k,v]) => r[k] === v))
+        if (orderBy) matches.sort((a, b) => a[orderBy].localeCompare(b[orderBy]))
+        if (limit !== undefined) matches = matches.slice(0, limit)
+        const project = r => Object.fromEntries(columns.map(k => [k, r[k]]))
+        if (many) return { data: matches.map(project) }
         if (action === 'insert') {
           if (rows.some(r => r.id === values.id)) return { error: { code: '23505' } }
           rows.push({ ...values })
@@ -47,21 +54,21 @@ function setup(initial = {}) {
         if (matches.length > 1) return failure
         if (!matches.length) return empty
         if (values) Object.assign(matches[0], values)
-        return { data: { id: matches[0].id } }
+        return { data: project(matches[0]) }
       }
       return query
     },
   }
-  const player = createQuickStart(db, 'u', 'w', exercises, initial, failed => errors.push(failed))
+  const player = await createQuickStart(db, 'u', 'w', exercises, initial, failed => errors.push(failed))
   return { ...player, rows, workout, calls, errors, db }
 }
 
 {
-  const s = setup()
+  const s = await setup()
   s.change(row, 0, 'weight', '120')
   s.change(row, 0, 'reps', '6')
   await tick()
-  assert.equal(s.calls.length, 0)
+  assert.deepEqual(s.calls.map(c => c.action), ['load'])
   s.change(row, 0)
   s.change(press, 1, 'weight', '85.5')
   s.change(press, 1, 'reps', '5')
@@ -92,7 +99,7 @@ function setup(initial = {}) {
 // Hold the first insert. Another set may finish first, but a second write to
 // the held set and the workout update must both wait.
 {
-  const s = setup()
+  const s = await setup()
   let releaseInsert, releaseUpdate
   const slowInsert = new Promise(resolve => { releaseInsert = resolve })
   const slowUpdate = new Promise(resolve => { releaseUpdate = resolve })
@@ -124,7 +131,7 @@ function setup(initial = {}) {
 
 // Another set's success must not clear a failed uncheck or let Finish skip it.
 {
-  const s = setup()
+  const s = await setup()
   s.change(row, 0)
   await tick()
   s.db.before = ({ action }) => action === 'update' ? failure : undefined
@@ -142,7 +149,7 @@ function setup(initial = {}) {
 
 for (const action of ['read', 'insert', 'update', 'finish']) {
   for (const result of [failure, () => { throw Error('network') }, ...(action === 'read' ? [] : [empty])]) {
-    const s = setup()
+    const s = await setup()
     if (action === 'update') {
       s.change(row, 0)
       await tick()
@@ -170,7 +177,7 @@ for (const action of ['read', 'insert', 'update', 'finish']) {
 // The first request can still commit between the retry's lookup and insert.
 // Without a unique set index only the original primary key prevents a duplicate.
 {
-  const s = setup()
+  const s = await setup()
   let delayed
   s.db.before = ({ action, values }) => {
     if (action !== 'insert') return
@@ -191,7 +198,7 @@ for (const action of ['read', 'insert', 'update', 'finish']) {
 
 // A committed insert with a lost reply, or a competing insert with a future unique key.
 for (const conflict of [false, true]) {
-  const s = setup()
+  const s = await setup()
   s.db.before = ({ action, values }) => {
     if (action !== 'insert') return
     s.rows.push({ ...values, id: conflict ? 'winner' : values.id, reps: 1 })
@@ -206,13 +213,128 @@ for (const conflict of [false, true]) {
   assert.equal(s.calls.filter(c => c.action === 'insert').length, 1)
 }
 
+const prior = { id: 'old', workout_id: 'w', user_id: 'u', exercise_name: 'Row', set_number: 1, completed: true, weight_lbs: 120, reps: 5 }
+const draft = { 'a-0': { weight: '100', reps: '3', completed: true } }
+const reload = logs => JSON.parse(JSON.stringify(logs))
+
+// Restore all saved sets, including unchecked ones. Only a fresh toggle may
+// uncheck the saved Row. A missing checked set still needs its first save.
 {
-  const s = setup({ 'a-0': { weight: '91', reps: '3', completed: false }, 'ex-1-1': { weight: '82', reps: '4', completed: true } })
-  const prior = { id: 'old', workout_id: 'w', user_id: 'u', exercise_name: 'Row', set_number: 1, completed: true }
-  s.rows.push({ ...prior, id: 'other', user_id: 'someone' }, { ...prior, id: 'elsewhere', workout_id: 'other' }, prior)
+  const s = await setup({
+    'a-0': { weight: '91', reps: '3', completed: false },
+    'ex-1-1': { weight: '82', reps: '4', completed: true },
+    'ex-1-2': { weight: '50', reps: '5' },
+  }, [
+    { ...prior, id: 'other', user_id: 'someone', completed: false },
+    { ...prior, id: 'elsewhere', workout_id: 'other', completed: false },
+    { ...prior }, { ...prior, id: 'repeat', set_number: 3, completed: false },
+  ])
+  assert.equal(s.getLogs()['a-0'].completed, true)
+  assert.equal(s.getLogs()[repeat.id + '-0'].completed, false)
+  s.change(row, 0)
   assert.equal(await s.finish(), 'saved')
-  assert.deepEqual(s.rows.map(r => r.completed), [true, true, false, true])
-  assert.equal(s.rows[3].weight_lbs, 82)
+  assert.deepEqual(s.rows.map(r => r.completed), [false, false, false, false, true])
+  assert.equal(s.rows[4].weight_lbs, 82)
 }
 
-console.log('Quick Start set writes, ordering, retries and finish passed')
+// Duplicate rows arrive in reverse ID order. Reload, edit and retry must
+// consistently use the same one, leaving the other row alone.
+{
+  const s = await setup(draft, [{ ...prior, id: 'z', weight_lbs: 90 }, { ...prior, id: 'a' }])
+  assert.equal(s.getLogs()['a-0'].weight, '120')
+  s.db.before = ({ action }) => action === 'update' ? failure : undefined
+  s.change(row, 0, 'weight', '130')
+  assert.equal(await s.finish(), 'sets')
+  s.db.before = null
+  assert.equal(await s.finish(), 'saved')
+  assert.deepEqual(s.rows.map(r => r.weight_lbs), [90, 130])
+  assert.equal(s.calls.some(c => c.action === 'insert'), false)
+}
+
+// Lose the first reply, then reload before the first insert is visible.
+// Its commit races the new player's insert, with only the primary key unique.
+{
+  const a = await setup()
+  let delayed
+  a.db.before = ({ action, values }) => {
+    if (action !== 'insert') return
+    delayed = values
+    throw Error('lost response')
+  }
+  a.change(row, 0, 'weight', '100')
+  const saved = reload(a.change(row, 0))
+  await tick()
+  assert.equal(a.errors.at(-1), true)
+  const b = await setup(saved, a.rows)
+  b.db.before = ({ action }) => {
+    if (action === 'insert') b.rows.push(delayed)
+  }
+  assert.equal(await b.finish(), 'saved')
+  assert.equal(b.calls.find(c => c.action === 'insert').values.id, delayed.id)
+  assert.equal(b.rows.length, 1)
+  assert.equal(b.calls.some(c => c.action === 'update'), false)
+}
+
+// Device A's snapshot predates B's edit. Finish must leave B's values
+// alone, even if B makes a further edit after A reloads.
+for (const editAfterReload of [false, true]) {
+  const a = await setup()
+  a.change(row, 0, 'weight', '100')
+  a.change(row, 0, 'reps', '3')
+  const saved = reload(a.change(row, 0))
+  await tick()
+  const b = await setup({}, a.rows)
+  b.change(row, 0, 'weight', '120')
+  b.change(row, 0, 'reps', '5')
+  await tick()
+  const restored = await setup(saved, a.rows)
+  assert.equal(restored.getLogs()['a-0'].weight, '120')
+  assert.equal(summarizeSets(exercises, restored.getLogs(), {}).volume, 600)
+  if (editAfterReload) {
+    b.change(row, 0, 'weight', '125')
+    await tick()
+  }
+  assert.equal(await restored.finish(), 'saved')
+  assert.equal(a.rows[0].weight_lbs, editAfterReload ? 125 : 120)
+  assert.deepEqual(restored.calls.map(c => c.action), ['load', 'finish'])
+}
+
+// A missing draft is insert-only, even after failure or a unique conflict.
+for (const conflict of [false, true]) {
+  const s = await setup(reload(draft))
+  s.db.before = ({ action }) => action === 'read' ? failure : undefined
+  assert.equal(await s.finish(), 'sets')
+  assert.equal(s.workout.status, 'active')
+  if (!conflict) s.rows.push({ ...prior })
+  s.db.before = ({ action }) => {
+    if (action !== 'insert') return
+    s.rows.push({ ...prior })
+    return { error: { code: '23505' } }
+  }
+  assert.equal(await s.finish(), 'saved')
+  assert.equal(s.getLogs()['a-0'].weight, '120')
+  assert.deepEqual(s.rows, [prior])
+  assert.equal(s.calls.some(c => c.action === 'update'), false)
+}
+
+// A fresh edit to a restored, previously missing set may update a row
+// that appeared after load, including on retry.
+{
+  const s = await setup(reload(draft))
+  s.rows.push({ ...prior })
+  s.db.before = ({ action }) => action === 'update' ? failure : undefined
+  s.change(row, 0, 'weight', '135')
+  assert.equal(await s.finish(), 'sets')
+  s.db.before = null
+  assert.equal(await s.finish(), 'saved')
+  assert.deepEqual(s.rows, [{ ...prior, weight_lbs: 135, reps: 3 }])
+}
+
+// A failed restore must never be mistaken for an empty workout.
+for (const result of [failure, empty, () => { throw Error('network') }]) {
+  const rows = [{ ...prior }]
+  await assert.rejects(setup(reload(draft), rows, () => typeof result === 'function' ? result() : result))
+  assert.deepEqual(rows, [prior])
+}
+
+console.log('Quick Start set writes, ordering, retries, reload, duplicates, two devices and finish passed')

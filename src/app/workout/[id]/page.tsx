@@ -16,7 +16,7 @@ type Workout = {
   id: string
   name: string
   exercises: Exercise[]
-  player: ReturnType<typeof createQuickStart>
+  player: Awaited<ReturnType<typeof createQuickStart>>
 }
 
 export default function ActiveWorkout() {
@@ -86,23 +86,28 @@ export default function ActiveWorkout() {
           maxes[log.exercise_name] = log.weight_lbs
         }
       }
-      setHistoricalMaxes(maxes)
-      setUserId(user.id)
 
       // Restore before setting workout, which enables the localStorage writer.
       let restored: Logs = {}
+      let savedTimer = 0
+      let savedGrace = false
       try {
         const saved = JSON.parse(localStorage.getItem(`workout-state-${data.id}`) || '{}')
         restored = saved.logs || {}
-        setTimer(saved.timer || 0)
-        setIsGraceMode(!!saved.isGraceMode)
-        setTimerRunning(!saved.isGraceMode && Object.keys(restored).length > 0)
+        savedTimer = saved.timer || 0
+        savedGrace = !!saved.isGraceMode
       } catch {
         // Ignore unreadable local drafts.
       }
       const exercises = prepareExercises(data.exercises)
-      const player = createQuickStart(supabase, user.id, data.id, exercises, restored, setHasSetError)
-      setLogs(restored)
+      const player = await createQuickStart(supabase, user.id, data.id, exercises, restored, setHasSetError)
+      if (cancelled) return
+      setHistoricalMaxes(maxes)
+      setUserId(user.id)
+      setTimer(savedTimer)
+      setIsGraceMode(savedGrace)
+      setTimerRunning(!savedGrace && Object.keys(restored).length > 0)
+      setLogs(player.getLogs())
       setWorkout({ ...data, exercises, player })
     }
     fetchWorkout().catch(() => {
@@ -134,6 +139,7 @@ export default function ActiveWorkout() {
     setFinishing(true)
     setStatusFailed(false)
     const result = await workout.player.finish()
+    setLogs(workout.player.getLogs())
     setFinishing(false)
     if (result === 'status') setStatusFailed(true)
     if (result !== 'saved') return
