@@ -54,9 +54,10 @@ export async function POST(req: NextRequest) {
 
     let customerId = profile?.stripe_customer_id
 
-    // A past_due subscription can still recover. Opening a second checkout
-    // while that one is open can leave two billable subscriptions.
-    if (mode === 'subscription' && customerId) {
+    // A past_due subscription can still recover. That blocks a second
+    // subscription and the Founder's Pass: a lifetime purchase while the
+    // old subscription is still open can leave both charging.
+    if (customerId) {
       const open = await stripe.subscriptions.list({ customer: customerId, status: 'all', limit: 20 })
       const blocking = open.data.find((s) => ['active', 'trialing', 'past_due', 'unpaid', 'incomplete'].includes(s.status))
       if (blocking) {

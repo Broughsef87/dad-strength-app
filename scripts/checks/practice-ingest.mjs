@@ -178,6 +178,7 @@ function fakeDb(state) {
         order(k, o) { filters.sort; return b },
         limit(n) { lim = n; return b },
         single() { single = true; return b },
+        maybeSingle() { single = true; return b },
         then(res, rej) { return Promise.resolve(run()).then(res, rej) },
       }
       return b
@@ -304,6 +305,16 @@ ok('reply: title-only never shows a model reply', replyLines('title_only', 'Only
   ok('retry: the stored text is replaced, not doubled', s.practice_source_text.length === 1)
   const third = await dropIn({ url }, deps(s, m, rd))
   ok('retry: after that it is a duplicate', third.status === 'duplicate' && third.itemId === second.itemId)
+}
+{ // An unreadable retry must not clear the failure or the stored read.
+  const s = newState()
+  const url = 'https://example.com/retry-read'
+  const failed = await dropIn({ url }, deps(s, scripted({ distill: null }), reader({ [url]: fullRead('Retry read') })))
+  ok('unreadable retry: the first drop is flagged', !failed.distilled && s.practice_items[0].flags.some(f => f.kind === 'distill_failed') && s.practice_sources[0].read_state === 'full')
+  const blocked = await dropIn({ url }, deps(s, scripted({ distill: distill() }), reader({}))).then(() => 'ok', e => e.code)
+  ok('unreadable retry: the failed read is refused and the flag stays', blocked === 'db' && s.practice_items[0].flags.some(f => f.kind === 'distill_failed') && s.practice_sources[0].read_state === 'full' && s.practice_items[0].core_ideas.length === 0)
+  const recovered = await dropIn({ url }, deps(s, scripted({ distill: distill(), merge_judge: { judgments: [] } }), reader({ [url]: fullRead('Retry read') })))
+  ok('unreadable retry: a later healthy read recovers the distillation', recovered.status === 'added' && recovered.distilled && s.practice_items[0].core_ideas.length === 1 && !s.practice_items[0].flags.some(f => f.kind === 'distill_failed'))
 }
 { // Reddit links with a query still read the thread's JSON (Codex P2, #127).
   const { redditJsonUrl } = await import(P + 'read/fetch.ts')
