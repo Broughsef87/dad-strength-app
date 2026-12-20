@@ -10,6 +10,7 @@ type Request = {
   origin: string
 }
 type Reply = { status: number; body: { url: string } | { error: string } }
+type CreatedRedirect = { createdId: string; redirect: Reply }
 type Admin = ReturnType<typeof createAdminClient>
 
 const columns = 'stripe_customer_id, subscription_tier, founder_pass'
@@ -17,6 +18,7 @@ const unavailable = { status: 503, body: { error: 'Checkout is unavailable right
 const retry = { status: 503, body: { error: 'Could not confirm checkout. Check your billing status before trying again.' } }
 const premium = { status: 400, body: { error: 'Already a premium member' } }
 const busy = { status: 409, body: { error: 'Another checkout is in progress. Please try again shortly.' } }
+const cleanupFailed = { status: 503, body: { error: 'We could not close the new checkout, so we withheld its link. Check your billing status before trying again.' } }
 
 function isPremium(profile: { founder_pass: boolean | null; subscription_tier: string | null }) {
   return profile.founder_pass || profile.subscription_tier === 'pro'
@@ -35,6 +37,18 @@ async function allPages<T extends { id: string }>(
     if (!last || last === after) throw new Error('Missing Stripe page cursor')
     after = last
   }
+}
+
+async function expireCreated(stripe: Stripe, id: string, failure: Reply): Promise<Reply> {
+  const sessions = stripe.checkout.sessions
+  try {
+    // A successor may already have expired this session while replacing it.
+    const current = await sessions.expire(id).catch(() => sessions.retrieve(id))
+    if (current.status === 'expired') return failure
+  } catch {
+    // We cannot verify that the checkout closed.
+  }
+  return cleanupFailed
 }
 
 export async function startCheckout(
@@ -73,12 +87,17 @@ export async function startCheckout(
 
   const denied = await lease('take')
   if (denied) return denied
-  let result: Reply
+  let result: Reply | CreatedRedirect
   let releaseError: Reply | undefined
   try {
     result = await checkoutWithLease(stripe, supabase, admin, request, holder, () => lease('renew'))
   } finally {
     releaseError = await lease('release')
+  }
+  if ('createdId' in result) {
+    // Release can veto a redirect even after Stripe confirmed the session.
+    if (releaseError) return expireCreated(stripe, result.createdId, releaseError)
+    return result.redirect
   }
   // A lost lease must not mask an RPC failure as ordinary contention.
   return result.status === 503 ? result : releaseError ?? result
@@ -91,7 +110,7 @@ async function checkoutWithLease(
   { user, priceId, mode, origin }: Request,
   holder: string,
   renew: () => Promise<Reply | undefined>,
-): Promise<Reply> {
+): Promise<Reply | CreatedRedirect> {
   let customer: string
   try {
     const { data: profile, error } = await supabase.from('user_profiles')
@@ -219,12 +238,12 @@ async function checkoutWithLease(
 
     const result = await confirm(session.id).catch(() => retry)
     if ('error' in result.body) {
-      // After a takeover even this new session may have been handed out.
+      // Keep other tabs out during cleanup if possible. Losing the lease
+      // never cancels cleanup of the ID returned by this request's create.
       const lost = await renew()
-      if (lost) return lost
-      await sessions.expire(session.id)
+      return expireCreated(stripe, session.id, lost ?? result)
     }
-    return result
+    return { createdId: session.id, redirect: result }
   } catch {
     // Includes Stripe read errors, payment/expiry races and in-flight keys.
     return retry

@@ -24,6 +24,11 @@ const refused = (reply, status = 503) => {
   assert.deepEqual(Object.keys(reply.body), ['error'])
   assert.ok(reply.body.error && !reply.body.error.includes(failed.message))
 }
+const cleanupFailed = reply => {
+  refused(reply)
+  assert.match(reply.body.error, /could not close/i)
+  assert.ok(!reply.body.error.includes('https://checkout.invalid/'))
+}
 const opened = (reply, session) => {
   assert.equal(reply.status, 200)
   assert.equal(session.status, 'open')
@@ -119,6 +124,8 @@ function fake() {
     async expire(id) {
       state.expires.push(id)
       const session = get(id)
+      if (state.fail === 'expire') reject()
+      if (state.fail === 'stillOpen') return structuredClone(session)
       if (session.status !== 'open') reject()
       session.status = 'expired'
       return structuredClone(session)
@@ -344,18 +351,19 @@ await check('payment wins the expire race, no replacement', async () => {
   assert.equal(state.creates.length, 0)
 })
 
-// Hold a response after Stripe took its snapshot. No sleeps or network timing.
-function delayFirst(resource, method) {
+// By default hold the response after Stripe took its snapshot. For a delayed
+// write, pause before Stripe does anything, including creating the session.
+function delayFirst(resource, method, { beforeCall = false } = {}) {
   const original = resource[method]
   let resume, started
   const waiting = new Promise(resolve => { started = resolve })
   const gate = new Promise(resolve => { resume = resolve })
   resource[method] = async (...args) => {
     resource[method] = original
-    const snapshot = await original(...args)
+    const snapshot = beforeCall ? undefined : await original(...args)
     started()
     await gate
-    return snapshot
+    return beforeCall ? original(...args) : snapshot
   }
   return { waiting, resume }
 }
@@ -381,11 +389,14 @@ for (const name of ['take_checkout_lease', 'release_checkout_lease']) {
         assert.deepEqual([state.customers, state.creates, state.expires], [[], [], []])
         assert.equal(state.historyReads, 0)
       } else {
+        const withheld = state.sessions[0]
+        assert.deepEqual(state.expires, [withheld.id])
+        assert.equal(withheld.status, 'expired')
         state[problem] = null
         refused(await buy(), 409)
         state.now += 60_001
         opened(await buy(), state.sessions[0])
-        assert.equal(state.creates.length, 1)
+        assert.equal(state.creates.length, 2)
       }
     })
   }
@@ -487,30 +498,86 @@ await check('expired reader cannot expire a checkout from stale history', async 
   assert.deepEqual([state.expires, state.creates], [[], []])
 })
 
-await check('expiry during confirmation withholds a stale URL even without a successor', async () => {
+for (const reused of [false, true]) {
+  await check('expiry during confirmation withholds the URL, reused = ' + reused, async () => {
+    const { sessions, state, buy, open } = fake()
+    if (reused) opened(await buy(), open()[0])
+    const delay = delayFirst(sessions, 'retrieve')
+    const slow = buy()
+    await Promise.race([delay.waiting, slow.then(() => assert.fail('missing confirmation'))])
+    const session = open()[0]
+    state.now += 60_000
+    delay.resume()
+    refused(await slow, 409)
+    assert.deepEqual(state.expires, reused ? [] : [session.id])
+    assert.equal(session.status, reused ? 'open' : 'expired')
+    opened(await buy(), open()[0])
+    assert.equal(state.creates.length, reused ? 1 : 2)
+  })
+}
+
+await check('failed cleanup after a lost release takes precedence over contention', async () => {
   const { sessions, state, buy, open } = fake()
   const delay = delayFirst(sessions, 'retrieve')
   const slow = buy()
   await Promise.race([delay.waiting, slow.then(() => assert.fail('missing confirmation'))])
-  state.now += 60_000
+  state.now += 60_001
+  state.fail = 'expire'
+  sessions.retrieve = reject
   delay.resume()
-  refused(await slow, 409)
-  opened(await buy(), open()[0])
-  assert.equal(state.creates.length, 1)
+  cleanupFailed(await slow)
+  assert.deepEqual(state.expires, [open()[0].id])
 })
 
-await check('expired creator cannot clean up a session handed to a new holder', async () => {
+for (const failure of [null, 'expire', 'stillOpen']) {
+  await check('A creates only after B has returned its URL, cleanup failure = ' + failure, async () => {
+    const { sessions, state, buy, open } = fake()
+    const delay = delayFirst(sessions, 'create', { beforeCall: true })
+    const a = buy()
+    await Promise.race([delay.waiting, a.then(() => assert.fail('missing create'))])
+    assert.equal(state.sessions.length, 0)
+    state.now += 60_001
+    const b = await buy()
+    const winner = open()[0]
+    opened(b, winner)
+    assert.equal(state.leases.size, 0)
+    assert.equal(state.creates.length, 1)
+
+    state.fail = failure
+    delay.resume()
+    const late = await a
+    assert.equal(state.creates.length, 2)
+    assert.notEqual(state.creates[0].key, state.creates[1].key)
+    const loser = state.sessions.find(s => s.id !== winner.id)
+    assert.deepEqual(state.expires, [loser.id])
+    opened(b, winner)
+    if (failure) {
+      cleanupFailed(late)
+      assert.equal(loser.status, 'open')
+      assert.equal(open().length, 2)
+    } else {
+      refused(late, 409)
+      assert.equal(loser.status, 'expired')
+      assert.deepEqual(open(), [winner])
+    }
+  })
+}
+
+await check('a thrown confirmation after takeover still withdraws the original session', async () => {
   const { sessions, state, buy, open } = fake()
   const delay = delayFirst(sessions, 'create')
   const slow = buy()
   await Promise.race([delay.waiting, slow.then(() => assert.fail('missing create'))])
   state.now += 60_000
   const fresh = await buy()
+  const shared = open()[0]
+  opened(fresh, shared)
+  assert.equal(state.creates.length, 1)
   sessions.list = reject
   delay.resume()
   refused(await slow, 409)
-  assert.deepEqual(state.expires, [])
-  opened(fresh, open()[0])
+  assert.deepEqual(state.expires, [shared.id])
+  assert.equal(shared.status, 'expired')
 })
 
 for (const action of ['replace', 'pay']) {
