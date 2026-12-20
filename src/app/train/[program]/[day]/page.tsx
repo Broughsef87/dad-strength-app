@@ -8,7 +8,7 @@
 // battle-tested upsert-logging / session_complete-sentinel flow carries over
 // from the Zeus engine unchanged.
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import {
   ArrowLeft, CheckCircle2, Check, ChevronDown, ChevronUp, Clock, Dumbbell, Flame,
@@ -40,39 +40,15 @@ import { withSetCount } from '../../../../lib/programs/setPlan'
 import { BAR, plateString } from '../../../../lib/plates'
 import { TIME_CONSTRAINED_MAX_SETS } from '../../../../lib/programs/timeConstrained'
 import { RECORDED, isRecorded, isTrained, samePlan, serialWriter, sessionPlan } from '../../../../lib/programs/sessionPlan'
+import { editSets, sessionWriter, setEntries, setLog, setRows, type SessionLogRow, type SessionWriter, type SetEntry } from '../../../../lib/programs/sessionLogs'
 import type { ProgramConfig } from '../../../../lib/programs/types'
 import { isCompletable, scheduledDayNumbers, scheduledDoneDays, sessionsThisWeek }
   from '../../../../lib/programs/schedule'
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
-interface SessionLogRow {
-  id: string
-  created_at: string
-  block_name: string
-  log_type: string
-  set_number: number | null
-  weight_lbs: number | null
-  reps: number | null
-  rpe: number | null
-  /** Competition lights, 0–3, on the snatch and clean & jerk (FOR-337). */
-  lights?: number | null
-  slot: string | null
-  completed: boolean | null
-  completed_at: string | null
-  notes: string | null
-  metcon_time_seconds: number | null
-  metcon_rounds: number | null
-}
-
-interface SetEntry {
-  setIndex: number
-  weight: string
-  reps: string
-  done: boolean
-  rpe: number | null
-  lights: number | null
-}
+const idleStatus = () => 'saved' as const
+const idleSubscribe = () => () => {}
 
 // A logged set is identified by its SLOT as well as its name. Power Dad lists
 // the top single and the back-offs under one name ("Power Clean", "Snatch")
@@ -166,7 +142,7 @@ function applyOverrides(plan: DayPlan, o: SessionOverrides): DayPlan {
   }
   for (const a of o.addedExercises ?? []) {
     if (removed.has(a.slot)) continue
-    items = [...items, { kind: 'lift', slot: a.slot, name: a.name, sets: a.sets, reps: a.reps, rpe: 7, effort: addedEffort(a.name) }]
+    items = [...items, { kind: 'lift', slot: a.slot, name: a.name, sets: o.setCounts?.[a.slot] ?? a.sets, reps: a.reps, rpe: 7, effort: addedEffort(a.name) }]
   }
   return { ...plan, items }
 }
@@ -502,21 +478,7 @@ function LiftCard({ item, index, initialLogs, onLog, onSwap, history, onSetCompl
   // weight under the closing single. Slots with no setPlan are unaffected:
   // planned[i] is undefined and the single-number behaviour stands.
   const planned = (i: number) => item.setPlan?.[i]
-  const [sets, setSets] = useState<SetEntry[]>(() =>
-    Array.from({ length: item.sets }, (_, i) => {
-      const row = initialLogs.find(r => r.set_number === i + 1)
-      const plan = item.setPlan?.[i]
-      const target = plan?.targetWeightLbs ?? item.targetWeightLbs
-      return {
-        setIndex: i,
-        weight: row?.weight_lbs != null ? String(row.weight_lbs) : (target != null ? String(target) : ''),
-        reps: row?.reps != null ? String(row.reps) : String(plan?.reps ?? item.reps),
-        done: row?.completed === true,
-        rpe: row?.rpe ?? null,
-        lights: isLights(row?.lights) ? row.lights : null,
-      }
-    }),
-  )
+  const sets = setEntries(item, initialLogs)
   const [expanded, setExpanded] = useState(true)
   // Warm-up ramp — session-local checks, not logged (they're warm-ups).
   const ramp = item.percent != null ? rampFor(item.targetWeightLbs) : []
@@ -524,29 +486,12 @@ function LiftCard({ item, index, initialLogs, onLog, onSwap, history, onSetCompl
   const [rampDone, setRampDone] = useState<boolean[]>(() => ramp.map(() => false))
 
   const update = (idx: number, field: keyof SetEntry, value: unknown) => {
-    setSets(prev => {
-      const next = prev.map((s, i) => {
-        if (i === idx) return { ...s, [field]: value }
-        // Editing weight or reps cascades forward to the sets you haven't logged
-        // yet — set your working load once and the rest follow. Earlier sets and
-        // already-logged sets are never touched.
-        //
-        // NOT ON A WAVE (FOR-263). When each set has its own prescribed load,
-        // cascading an edit on set 1 would overwrite the five planned loads
-        // below it with the opening triple's weight — the prescription erased
-        // by correcting a typo in it.
-        if (!item.setPlan && (field === 'weight' || field === 'reps') && i > idx && !s.done) {
-          return { ...s, [field]: value }
-        }
-        return s
-      })
-      onLog(next)
-      // Marking a set done kicks off the rest timer + PR check with the
-      // just-completed entry.
-      if (field === 'done' && value === true) onSetComplete?.(next[idx])
-      if (field === 'lights' && next[idx].done && isLights(value)) onRated?.(next[idx])
-      return next
-    })
+    const changed = editSets(sets, idx, field, value, !!item.setPlan)
+    if (!changed.length) return
+    onLog(changed)
+    // Event side effects must run once, even if React replays a render.
+    if (field === 'done' && value === true) onSetComplete?.(changed[0])
+    if (field === 'lights' && changed[0].done && isLights(value)) onRated?.(changed[0])
   }
   const doneCount = sets.filter(s => s.done).length
   const allDone = doneCount === item.sets
@@ -868,12 +813,6 @@ function LiftCard({ item, index, initialLogs, onLog, onSwap, history, onSetCompl
 
 // ── Plyo card — per-set logging (max-intent work deserves a real log) ──────────
 
-interface PlyoSetEntry {
-  setIndex: number
-  reps: string
-  done: boolean
-}
-
 /**
  * The prep sequence (FOR-244) — ONE card at the top of the day, not six.
  *
@@ -915,34 +854,19 @@ function PlyoCard({ item, index, initialLogs, onLog, onSwap, onSetComplete, onSe
   item: PlyoPrescription
   index: number
   initialLogs: SessionLogRow[]
-  onLog: (sets: PlyoSetEntry[], notes: string) => void
+  onLog: (sets: SetEntry[], notes: string) => void
   onSwap?: () => void
   onSetComplete?: () => void
   onSetCountChange?: (newCount: number) => void
   onRemove?: () => void
 }) {
-  const [sets, setSets] = useState<PlyoSetEntry[]>(() =>
-    Array.from({ length: item.sets }, (_, i) => {
-      const row = initialLogs.find(r => r.set_number === i + 1)
-      return {
-        setIndex: i,
-        reps: row?.reps != null ? String(row.reps) : String(item.reps),
-        done: row?.completed === true,
-      }
-    }),
-  )
-  const [notes, setNotes] = useState(initialLogs.find(r => r.notes)?.notes ?? '')
+  const sets = setEntries(item, initialLogs)
+  const notes = setLog(item, initialLogs, 1)?.notes ?? ''
 
   const update = (idx: number, field: 'reps' | 'done', value: unknown) => {
-    setSets(prev => {
-      const next = prev.map((s, i) => {
-        if (i === idx) return { ...s, [field]: value }
-        if (field === 'reps' && i > idx && !s.done) return { ...s, reps: value as string }
-        return s
-      })
-      onLog(next, notes)
-      return next
-    })
+    const changed = editSets(sets, idx, field, value)
+    if (!changed.length) return
+    onLog(changed, notes)
     if (field === 'done' && value === true) onSetComplete?.()
   }
   const allDone = sets.filter(s => s.done).length === item.sets
@@ -1026,7 +950,7 @@ function PlyoCard({ item, index, initialLogs, onLog, onSwap, onSetComplete, onSe
             )}
           </div>
         )}
-        <input type="text" value={notes} onChange={e => { setNotes(e.target.value); onLog(sets, e.target.value) }}
+        <input type="text" value={notes} onChange={e => onLog([sets[0]], e.target.value)}
           placeholder="Notes (height, load, how it felt)..."
           className="w-full bg-background border border-border rounded-lg px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground/40 focus:outline-none focus:border-brand/50" />
       </div>
@@ -1036,17 +960,18 @@ function PlyoCard({ item, index, initialLogs, onLog, onSwap, onSetComplete, onSe
 
 // ── Metcon card ────────────────────────────────────────────────────────────────
 
-function MetconCard({ item, initialLog, onLog }: {
+type ResultFields = { timeMin: string; timeSec: string; rounds: string; notes: string }
+type ResultForm = {
+  fields: ResultFields
+  change: (patch: Partial<ResultFields>) => void
+  logged: boolean
+}
+
+function MetconCard({ item, fields, change, logged, onLog }: ResultForm & {
   item: MetconPrescription
-  initialLog?: SessionLogRow
-  onLog: (result: { timeMin: string; timeSec: string; rounds: string; notes: string }) => void
+  onLog: (result: ResultFields) => void
 }) {
-  const t = initialLog?.metcon_time_seconds ?? null
-  const [timeMin, setTimeMin] = useState(t != null ? String(Math.floor(t / 60)) : '')
-  const [timeSec, setTimeSec] = useState(t != null ? String(t % 60).padStart(2, '0') : '')
-  const [rounds, setRounds] = useState(initialLog?.metcon_rounds != null ? String(initialLog.metcon_rounds) : '')
-  const [notes, setNotes] = useState(initialLog?.notes ?? '')
-  const [logged, setLogged] = useState(initialLog?.completed === true)
+  const { timeMin, timeSec, rounds, notes } = fields
   return (
     <div className="relative bg-card border border-brand/40 overflow-hidden">
       <div className="hazard" />
@@ -1064,17 +989,17 @@ function MetconCard({ item, initialLog, onLog }: {
       <div className="p-4 space-y-3">
         <WorkoutTimer />
         <div className="flex items-center gap-2">
-          <input type="number" value={timeMin} onChange={e => setTimeMin(e.target.value)} placeholder="min"
+          <input type="number" value={timeMin} onChange={e => change({ timeMin: e.target.value })} placeholder="min"
             className="w-20 bg-background border border-border rounded-lg px-3 py-2 text-sm text-center text-foreground placeholder:text-muted-foreground/40 focus:outline-none focus:border-brand/50" />
           <span className="text-muted-foreground">:</span>
-          <input type="number" value={timeSec} onChange={e => setTimeSec(e.target.value)} placeholder="sec"
+          <input type="number" value={timeSec} onChange={e => change({ timeSec: e.target.value })} placeholder="sec"
             className="w-20 bg-background border border-border rounded-lg px-3 py-2 text-sm text-center text-foreground placeholder:text-muted-foreground/40 focus:outline-none focus:border-brand/50" />
-          <input type="number" value={rounds} onChange={e => setRounds(e.target.value)} placeholder="rounds"
+          <input type="number" value={rounds} onChange={e => change({ rounds: e.target.value })} placeholder="rounds"
             className="w-24 bg-background border border-border rounded-lg px-3 py-2 text-sm text-center text-foreground placeholder:text-muted-foreground/40 focus:outline-none focus:border-brand/50" />
         </div>
-        <input type="text" value={notes} onChange={e => setNotes(e.target.value)} placeholder="Notes..."
+        <input type="text" value={notes} onChange={e => change({ notes: e.target.value })} placeholder="Notes..."
           className="w-full bg-background border border-border rounded-lg px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground/40 focus:outline-none focus:border-brand/50" />
-        <button onClick={() => { onLog({ timeMin, timeSec, rounds, notes }); setLogged(true) }}
+        <button onClick={() => onLog(fields)}
           className={`w-full py-3 rounded-lg text-sm font-medium lowercase transition-all ${logged ? 'bg-brand/20 text-brand border border-brand/30' : 'bg-brand text-brand-ink hover:bg-brand/90'}`}>
           {logged ? '✓ MetCon Logged' : 'Log MetCon Result'}
         </button>
@@ -1085,13 +1010,10 @@ function MetconCard({ item, initialLog, onLog }: {
 
 // ── Outside session card — checklist + done ───────────────────────────────────
 
-function OutsideCard({ item, initialLog, onLog }: {
+function OutsideCard({ item, fields, change, logged, onLog }: ResultForm & {
   item: OutsideSession
-  initialLog?: SessionLogRow
   onLog: (notes: string) => void
 }) {
-  const [notes, setNotes] = useState(initialLog?.notes ?? '')
-  const [logged, setLogged] = useState(initialLog?.completed === true)
   return (
     <div className={` relative bg-card border p-4 pt-7 space-y-4 ${logged ? 'border-brand/50' : 'border-border'}`}>
       <div className="flex items-center gap-3">
@@ -1107,9 +1029,9 @@ function OutsideCard({ item, initialLog, onLog }: {
         ))}
       </ul>
       {item.note && <p className="text-xs text-muted-foreground italic border-l-2 border-brand/30 pl-3">{item.note}</p>}
-      <textarea value={notes} onChange={e => setNotes(e.target.value)} rows={2} placeholder="Debrief (times, distances, feel)..."
+      <textarea value={fields.notes} onChange={e => change({ notes: e.target.value })} rows={2} placeholder="Debrief (times, distances, feel)..."
         className="w-full bg-background border border-border rounded-lg px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground/40 focus:outline-none focus:border-brand/50 resize-none" />
-      <button onClick={() => { onLog(notes); setLogged(true) }}
+      <button onClick={() => onLog(fields.notes)}
         className="w-full py-2.5 bg-foreground text-background text-xs font-semibold lowercase hover:bg-foreground/90 transition-colors">
         {logged ? 'logged ✓' : 'log set'}
       </button>
@@ -1323,11 +1245,10 @@ export default function TrainingDayPage() {
   // toggle is gone before anything can save under the plan it would replace.
   const [started, setStarted] = useState(false)
   const [sessionLogs, setSessionLogs] = useState<SessionLogRow[]>([])
-  // THE MISS TREND (FOR-337). Lights logged on this screen, per slot and set,
-  // and the classic-lift misses of the sessions before this one (most recent
-  // first, only sessions that had classic lifts). The deload question reads
-  // both; it asks, it never changes the program on its own.
-  const [liveLights, setLiveLights] = useState<Record<string, Array<number | null>>>({})
+  const [drafts, setDrafts] = useState<Record<string, ResultFields>>({})
+  const [writer, setWriter] = useState<SessionWriter | null>(null)
+  const logStatus = useSyncExternalStore(writer?.subscribe ?? idleSubscribe, writer?.status ?? idleStatus, idleStatus)
+  // Classic-lift misses of prior sessions, most recent first.
   const [priorMisses, setPriorMisses] = useState<number[] | null>(null)
   const [deloadState, setDeloadState] = useState<{ weeks: number[]; dismissed: number[] } | null>(null)
   // Knee scores for the sprint-ladder gate (FOR-359); null until loaded.
@@ -1391,6 +1312,7 @@ export default function TrainingDayPage() {
   const userId = user?.id ?? null
   const loadDay = useCallback(async () => {
     if (!userId || !program) return
+    setLoading(true)
     // Set when a newer load of this session takes over, so this one leaves
     // the loader up for it rather than uncovering a screen it never drew.
     let superseded = false
@@ -1430,8 +1352,8 @@ export default function TrainingDayPage() {
           .select('slot, original_name, sub_name, created_week, created_day, repeat_meso')
           .eq('user_id', userId).eq('program_slug', slug),
       ])
+      halt()
       const weekNumber = weekOverride ?? progState.week
-      weekRef.current = weekNumber
       const forceDeload = progState.deloadWeeks.includes(weekNumber)
       setMaxes(userMaxes)
       type SubRow = { slot: string; original_name: string; sub_name: string; created_week?: number | null; created_day?: number | null; repeat_meso?: boolean | null }
@@ -1553,17 +1475,28 @@ export default function TrainingDayPage() {
       // rule needs them to decide.
       let drawn = built
       let logs: SessionLogRow[] = []
+      const writerFor = (id: string) => sessionWriter({
+        user_id: userId, generated_workout_id: id, week_number: weekNumber, day_number: dayNumber,
+      }, upsertLogs, async cut => {
+        const q = supabase.from('ares_session_logs').delete()
+          .eq('user_id', cut.user_id).eq('generated_workout_id', cut.generated_workout_id)
+          .eq('block_name', cut.block_name).gt('set_number', cut.above)
+        return cut.slot == null ? q.is('slot', null) : q.eq('slot', cut.slot)
+      })
+      let session: SessionWriter | undefined
       // Adopt a row that already exists: its session overrides, its logs, and —
       // once it has been trained — the plan it was trained under. One path for
       // every way a row is found, so none of them draws a session differently.
       const adopt = async (id: string, wd: Record<string, unknown>) => {
         workoutDataRef.current = wd
+        session = writerFor(id)
         const read = await fetchSessionLogs(supabase, id, userId as string)
         halt()
         // Not knowing is not "untrained". Nothing is drawn, recorded or
         // written until this session's logs can be read (Codex r1).
         if (read.error) throw new Error(`Could not read this session's logs (${read.error.message ?? read.error.code ?? 'unknown error'}) — nothing was changed. Try again.`)
         logs = read.logs
+        logs = session.overlay(logs)
         const trained = isTrained(logs)
         drawn = sessionPlan(built, wd.plan, logs, isRecorded(wd)).plan
         // THE RECORD. An untrained session's stored plan is written to what its
@@ -1623,21 +1556,20 @@ export default function TrainingDayPage() {
         setOverrides({})
         setPlan(built)
       }
+      halt()
+      weekRef.current = weekNumber
+      if (workoutIdRef.current !== workoutId) setDrafts({})
       workoutIdRef.current = workoutId
-      const completion = logs.find(l => l.log_type === 'session_complete')
+      setWriter(session ?? writerFor(workoutId))
+      setStarted(false)
+      setFinishing(false)
+      setLogWriteError(null)
+      const completion = logs.find((l): l is SessionLogRow & Completion => l.log_type === 'session_complete')
       const done = !!completion || doneDays.includes(dayNumber)
       setSessionComplete(done)
       setCanAudible(!done && progState.week === weekNumber && !progState.skipped.includes(dayNumber))
       setAudible(completion && isAudible(completion) ? completion : null)
       setSessionLogs(logs)
-      {
-        const seed: Record<string, Array<number | null>> = {}
-        for (const l of logs) {
-          if (!l.slot || !l.set_number || l.completed !== true || !isLights(l.lights)) continue
-          ;(seed[l.slot] ??= [])[l.set_number - 1] = l.lights
-        }
-        setLiveLights(seed)
-      }
       setDeloadState({ weeks: progState.deloadWeeks, dismissed: progState.deloadDismissed })
       setKneeScores(progState.kneeScores)
       setLoadedRunStart(progState.startedAt)
@@ -1730,12 +1662,14 @@ export default function TrainingDayPage() {
     return res
   }
 
-  const baseRow = () => ({
-    user_id: user!.id,
-    generated_workout_id: workoutIdRef.current,
-    week_number: weekRef.current,
-    day_number: dayNumber,
-  })
+  const saveLogs = (rows: SessionLogRow[]) => {
+    if (!writer) return
+    setStarted(true)
+    writer.save(rows, sessionLogs)
+    const logs = writer.overlay(sessionLogs)
+    loggedCount.current = logs.length
+    setSessionLogs(logs)
+  }
 
   // ── The row, written one change at a time (FOR-248) ───────────────────────
   // A change updates workoutDataRef FIRST, then queues a write of the row as it
@@ -1760,29 +1694,8 @@ export default function TrainingDayPage() {
     return res
   }
 
-  const logLiftSets = async (item: LiftPrescription, sets: SetEntry[]) => {
-    if (!user || !workoutIdRef.current) return
-    if (usesLights(item.slot, item.name, item.maxKey)) {
-      setLiveLights(prev => ({ ...prev, [item.slot]: sets.map(s => (s.done && isLights(s.lights) ? s.lights : null)) }))
-    }
-    setStarted(true)
-    const now = new Date().toISOString()
-    const rows = sets.map(s => ({
-      ...baseRow(),
-      log_type: 'strength_set' as const,
-      block_name: item.name,
-      slot: item.slot,
-      set_number: s.setIndex + 1,
-      weight_lbs: s.weight === '' ? null : parseFloat(s.weight) || null,
-      reps: s.reps === '' ? null : parseInt(s.reps) || null,
-      rpe: s.rpe,
-      // An accessory rated in RIR keeps the RIR it was entered as, for history.
-      rir_actual: usesRir(item) && s.rpe != null ? rpeToRir(s.rpe) : null,
-      lights: usesLights(item.slot, item.name, item.maxKey) && isLights(s.lights) ? s.lights : null,
-      completed: s.done,
-      completed_at: s.done ? now : null,
-    }))
-    report(item.name, await upsertLogs(rows))
+  const logLiftSets = (item: LiftPrescription, sets: SetEntry[]) => {
+    saveLogs(setRows(item, sets))
   }
 
   // PR check on set completion: beats your best weight at >= that rep count.
@@ -1807,29 +1720,13 @@ export default function TrainingDayPage() {
     }
   }
 
-  const logPlyoSets = async (item: PlyoPrescription, sets: PlyoSetEntry[], notes: string) => {
-    if (!user || !workoutIdRef.current) return
-    setStarted(true)
-    const now = new Date().toISOString()
-    const rows = sets.map(s => ({
-      ...baseRow(),
-      log_type: 'skill_work' as const,
-      block_name: item.name,
-      slot: item.slot,
-      set_number: s.setIndex + 1,
-      reps: s.reps === '' ? null : parseInt(s.reps) || null,
-      completed: s.done,
-      completed_at: s.done ? now : null,
-      notes: s.setIndex === 0 ? notes || null : null, // card-level notes ride on set 1
-    }))
-    report(item.name, await upsertLogs(rows))
+  const logPlyoSets = (item: PlyoPrescription, sets: SetEntry[], notes: string) => {
+    saveLogs(setRows(item, sets, notes))
   }
 
-  const logSimple = async (blockName: string, logType: string, notes: string, extra?: Record<string, unknown>) => {
-    if (!user || !workoutIdRef.current) return
-    setStarted(true)
-    report(blockName, await upsertLogs({
-      ...baseRow(),
+  const logSimple = (blockName: string, logType: string, notes: string, extra?: Record<string, unknown>) => {
+    saveLogs([{
+      slot: null,
       log_type: logType,
       block_name: blockName,
       set_number: null,
@@ -1837,20 +1734,29 @@ export default function TrainingDayPage() {
       completed: true,
       completed_at: new Date().toISOString(),
       ...extra,
-    }))
+    }])
   }
 
   const completeSession = async () => {
-    if (!user || !workoutIdRef.current || !program || !plan || !isCompletable(plan) || finishing) return
+    if (!user || !writer || !program || !plan || !isCompletable(plan) || finishing) return
+    const { generated_workout_id: workoutId, week_number: week } = writer.base
+    const token = loadSeq.current
+    const current = () => alive.current && token === loadSeq.current
     setStarted(true)
     setFinishing(true)
     try {
-      await finishSession(supabase, user.id, {
-        program, week: weekRef.current, day: dayNumber, startedAt: loadedRunStart,
-      }, { workoutId: workoutIdRef.current, upsert: upsertLogs })
+      await writer.finish(async () => {
+        if (!current()) return
+        await finishSession(supabase, user.id, {
+          program, week, day: dayNumber, startedAt: loadedRunStart,
+        }, { workoutId, upsert: upsertLogs })
+      })
+      if (!current()) return
       setCanAudible(false)
     } catch (e) {
+      if (!current()) return
       setFinishing(false)
+      if (writer.status() === 'failed') return // The persistent save warning owns this failure.
       report('finishing the session', { error: { message: e instanceof Error ? e.message : 'Try again.' } })
       return
     }
@@ -1860,7 +1766,7 @@ export default function TrainingDayPage() {
       const { data: rows } = await supabase
         .from('ares_session_logs')
         .select('block_name, weight_lbs, reps')
-        .eq('generated_workout_id', workoutIdRef.current)
+        .eq('generated_workout_id', workoutId)
         .eq('log_type', 'strength_set').eq('completed', true)
       let tonnage = 0; let setCount = 0
       const topBy: Record<string, { name: string; weight: number; reps: number }> = {}
@@ -1876,7 +1782,8 @@ export default function TrainingDayPage() {
       // Scheduled days only — the CLEARED screen must not count a session the
       // program no longer asks for. See src/lib/programs/schedule.ts.
       const doneNow = scheduledDoneDays(
-        await fetchDoneDays(supabase, user.id, slug, weekRef.current), program, weekRef.current)
+        await fetchDoneDays(supabase, user.id, slug, week), program, week)
+      if (!current()) return
       setSessionSummary({
         tonnage, sets: setCount,
         top: Object.values(topBy).sort((a, b) => b.weight - a.weight).slice(0, 3),
@@ -1885,6 +1792,7 @@ export default function TrainingDayPage() {
       })
     } catch { /* debrief is decoration — never block the CLEARED screen */ }
 
+    if (!current()) return
     setSessionComplete(true)
     setFinishing(false)
   }
@@ -1972,22 +1880,9 @@ export default function TrainingDayPage() {
   const changeSetCount = async (item: LiftPrescription | PlyoPrescription, newCount: number) => {
     setStarted(true)
     const n = Math.max(1, newCount)
-    // Shrinking: purge log rows beyond the new count so they don't resurface.
-    if (workoutIdRef.current) {
-      const current = overrides.setCounts?.[item.slot] ?? item.sets
-      if (n < current) {
-        // This card's rows only — by slot, so removing a back-off set cannot
-        // delete the same-named top single's rows. Rows from before slots were
-        // recorded (slot null) still belong to the card with this name.
-        for (const bySlot of [true, false]) {
-          const q = supabase.from('ares_session_logs').delete()
-            .eq('user_id', user!.id).eq('generated_workout_id', workoutIdRef.current)
-            .eq('block_name', item.name).gt('set_number', n)
-          await (bySlot ? q.eq('slot', item.slot) : q.is('slot', null))
-        }
-        setSessionLogs(logs => logs.filter(l => !(ownsLog(item, l) && (l.set_number ?? 0) > n)))
-      }
-    }
+    if (!writer) return
+    writer.resize(item, n)
+    setSessionLogs(writer.overlay(sessionLogs))
     await updateOverrides({ ...overrides, setCounts: { ...overrides.setCounts, [item.slot]: n } })
   }
 
@@ -2051,7 +1946,7 @@ export default function TrainingDayPage() {
     )
   }
 
-  if (!plan) return null
+  if (!plan || !writer || writer.base.user_id !== userId || writer.base.day_number !== dayNumber) return null
 
   // The next SCHEDULED day, not dayNumber + 1. On Dad Strong that walked
   // Monday's athlete into Tuesday, which is a rest day — and before the
@@ -2204,15 +2099,17 @@ export default function TrainingDayPage() {
         {isTestWeek && <div className="hazard mt-2 -mx-4" />}
       </header>
 
-      {logWriteError && (
+      {(logStatus === 'failed' || logWriteError) && (
         <div className="sticky top-[60px] z-10 bg-status-danger-fill/10 border-b border-status-danger-fill/40 px-4 py-2 flex items-start gap-2">
           <AlertTriangle size={14} className="text-status-danger-ink shrink-0 mt-0.5" />
-          <p className="text-xs text-status-danger-ink flex-1">{logWriteError}</p>
-          <button onClick={() => setLogWriteError(null)} className="text-[10px] lowercase text-status-danger-ink hover:text-status-danger-ink px-2">Dismiss</button>
+          <p role="alert" className="text-xs text-status-danger-ink flex-1">{logStatus === 'failed'
+            ? 'Some changes haven’t saved. Your entries are still here. Try finishing again to save them.'
+            : logWriteError}</p>
+          {logStatus !== 'failed' && <button onClick={() => setLogWriteError(null)} className="text-[10px] lowercase text-status-danger-ink hover:text-status-danger-ink px-2">Dismiss</button>}
         </div>
       )}
 
-      <main className="max-w-lg mx-auto px-4 pt-5 space-y-4">
+      <main inert={finishing} className="max-w-lg mx-auto px-4 pt-5 space-y-4">
         <p className="text-xs text-muted-foreground italic border-l-2 border-border pl-3">{plan.sessionIntent}</p>
         {canAudible && isCompletable(plan) && (
           <div className="flex gap-3">
@@ -2220,7 +2117,7 @@ export default function TrainingDayPage() {
               {started || isTrained(sessionLogs) ? 'resume' : 'start'}
             </a>
             <AudibleAction session={{ program, week: weekRef.current, day: dayNumber, startedAt: loadedRunStart }}
-              disabled={finishing} onSaved={refreshCompletion} />
+              disabled={finishing} beforeSave={writer.drain} onSaved={refreshCompletion} />
           </div>
         )}
 
@@ -2259,7 +2156,7 @@ export default function TrainingDayPage() {
           const inMacro = ((target - 1) % program.macroWeeks) + 1
           if (inMacro >= program.macroWeeks - 1) return null
           if (deloadState.weeks.includes(target) || deloadState.dismissed.includes(target)) return null
-          const rated = Object.values(liveLights).flat().filter(isLights)
+          const rated = sessionLogs.filter(l => l.completed).map(l => l.lights).filter(isLights)
           const sessions = rated.length ? [rated.filter(l => l === 0).length, ...priorMisses] : priorMisses
           if (!shouldAskDeload(sessions)) return null
           return (
@@ -2301,7 +2198,21 @@ export default function TrainingDayPage() {
         <div id="session-blocks" className="scroll-mt-24" />
         {(() => {
           const logsFor = (it: { name: string; slot: string }) => sessionLogs.filter(l => ownsLog(it, l))
-          const firstLog = (name: string) => sessionLogs.find(l => l.block_name === name)
+          // Keep even unsubmitted results across card remounts. Only Log submits them.
+          const resultForm = (name: string): ResultForm => {
+            const log = sessionLogs.find(l => l.block_name === name && l.set_number == null)
+            const t = log?.metcon_time_seconds
+            const fields = drafts[name] ?? {
+              timeMin: t == null ? '' : String(Math.floor(t / 60)),
+              timeSec: t == null ? '' : String(t % 60).padStart(2, '0'),
+              rounds: String(log?.metcon_rounds ?? ''),
+              notes: log?.notes ?? '',
+            }
+            return {
+              fields, logged: log?.completed === true,
+              change: patch => setDrafts(prev => ({ ...prev, [name]: { ...fields, ...patch } })),
+            }
+          }
           type Item = DayPlan['items'][number]
           const swapFor = (item: LiftPrescription | PlyoPrescription) =>
             item.slot.startsWith('custom_') ? undefined : () =>
@@ -2323,7 +2234,7 @@ export default function TrainingDayPage() {
                   onSetCountChange={n => void changeSetCount(item, n)} onRemove={() => removeExercise(item)} />
               )}
               {item.kind === 'metcon' && (
-                <MetconCard item={item} initialLog={firstLog(item.name)} onLog={r => {
+                <MetconCard item={item} {...resultForm(item.name)} onLog={r => {
                   const secs = r.timeMin || r.timeSec ? (parseInt(r.timeMin || '0') * 60) + parseInt(r.timeSec || '0') : null
                   logSimple(item.name, 'metcon', r.notes, {
                     metcon_format: item.format,
@@ -2333,7 +2244,7 @@ export default function TrainingDayPage() {
                 }} />
               )}
               {item.kind === 'outside' && (
-                <OutsideCard item={item} initialLog={firstLog(item.title)} onLog={n => logSimple(item.title, 'monostructural', n)} />
+                <OutsideCard item={item} {...resultForm(item.title)} onLog={n => logSimple(item.title, 'monostructural', n)} />
               )}
             </>
           )

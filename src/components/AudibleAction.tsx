@@ -5,7 +5,7 @@ import { useUser } from '../contexts/UserContext'
 import { createClient } from '../utils/supabase/client'
 import { finishSession, undoAudible, isToday, type Completion, type Session } from '../lib/programs/completion'
 
-type Props = ({ session: Session } | { undo: Completion }) & { onSaved: () => void; disabled?: boolean }
+type Props = ({ session: Session; beforeSave?: () => Promise<void> } | { undo: Completion }) & { onSaved: () => void; disabled?: boolean }
 
 export default function AudibleAction(props: Props) {
   const { user } = useUser()
@@ -26,6 +26,7 @@ export default function AudibleAction(props: Props) {
         await undoAudible(db, props.undo)
       } else if (form) {
         const minutes = form.get('minutes')
+        await props.beforeSave?.()
         await finishSession(db, user.id, props.session, {
           audible: { note: String(form.get('note') ?? ''), minutes: minutes ? Number(minutes) : null },
         })
