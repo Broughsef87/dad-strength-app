@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import type Stripe from 'stripe'
 import type { createClient } from '../utils/supabase/server'
 import type { createAdminClient } from '../utils/supabase/admin'
@@ -10,11 +10,13 @@ type Request = {
   origin: string
 }
 type Reply = { status: number; body: { url: string } | { error: string } }
+type Admin = ReturnType<typeof createAdminClient>
 
 const columns = 'stripe_customer_id, subscription_tier, founder_pass'
 const unavailable = { status: 503, body: { error: 'Checkout is unavailable right now. You have not been charged.' } }
 const retry = { status: 503, body: { error: 'Could not confirm checkout. Check your billing status before trying again.' } }
 const premium = { status: 400, body: { error: 'Already a premium member' } }
+const busy = { status: 409, body: { error: 'Another checkout is in progress. Please try again shortly.' } }
 
 function isPremium(profile: { founder_pass: boolean | null; subscription_tier: string | null }) {
   return profile.founder_pass || profile.subscription_tier === 'pro'
@@ -39,7 +41,56 @@ export async function startCheckout(
   stripe: Stripe,
   supabase: Awaited<ReturnType<typeof createClient>>,
   createAdmin: typeof createAdminClient,
+  request: Request,
+): Promise<Reply> {
+  const holder = randomUUID()
+  const args = { p_user_id: request.user.id, p_holder: holder }
+  let admin: Admin
+  try {
+    admin = createAdmin()
+  } catch {
+    console.error('Checkout: could not initialize service client for take_checkout_lease')
+    return unavailable
+  }
+
+  const lease = async (action: 'take' | 'renew' | 'release'): Promise<Reply | undefined> => {
+    const name = action === 'release' ? 'release_checkout_lease' : 'take_checkout_lease'
+    try {
+      const started = performance.now()
+      const { data, error } = await admin.rpc(name, action === 'release'
+        ? args
+        : { ...args, p_renew_only: action === 'renew' })
+      if (error || typeof data !== 'boolean') throw new Error()
+      if (!data) return busy
+      // Refuse a renewal that spent most of its 60 seconds in transit.
+      // Initial takes always reach finally, even after a delayed response.
+      if (action === 'renew' && performance.now() - started >= 55_000) return retry
+    } catch {
+      console.error(`Checkout: ${name} failed`)
+      return retry
+    }
+  }
+
+  const denied = await lease('take')
+  if (denied) return denied
+  let result: Reply
+  let releaseError: Reply | undefined
+  try {
+    result = await checkoutWithLease(stripe, supabase, admin, request, holder, () => lease('renew'))
+  } finally {
+    releaseError = await lease('release')
+  }
+  // A lost lease must not mask an RPC failure as ordinary contention.
+  return result.status === 503 ? result : releaseError ?? result
+}
+
+async function checkoutWithLease(
+  stripe: Stripe,
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  admin: Admin,
   { user, priceId, mode, origin }: Request,
+  holder: string,
+  renew: () => Promise<Reply | undefined>,
 ): Promise<Reply> {
   let customer: string
   try {
@@ -51,14 +102,16 @@ export async function startCheckout(
     if (profile?.stripe_customer_id) {
       customer = profile.stripe_customer_id
     } else {
+      const denied = await renew()
+      if (denied) return denied
+      // A cached customer-create failure must also be retryable on the next tap.
       const created = await stripe.customers.create({
         email: user.email,
         metadata: { supabase_user_id: user.id },
-      }, { idempotencyKey: `customer-for-${user.id}` })
+      }, { idempotencyKey: `customer-for-${user.id}-${holder}` })
 
       // Only fill an empty link with the service role. Use the link that won
       // the race: the webhook must be able to credit that exact customer.
-      const admin = createAdmin()
       const { error: rowError } = await admin.from('user_profiles')
         .upsert({ id: user.id }, { onConflict: 'id', ignoreDuplicates: true })
       if (rowError) return unavailable
@@ -76,8 +129,7 @@ export async function startCheckout(
   }
 
   const sessions = stripe.checkout.sessions
-  // Include closed sessions: each new checkout advances the create key even
-  // if it expires, gets replaced or its subscription is canceled today.
+  // Include completed sessions even when the profile webhook hasn't landed.
   const history = async () => {
     const rows = await allPages(after => sessions.list({ customer, limit: 100, starting_after: after }))
     // Never redirect to or expire another checkout's URL. An unidentified
@@ -89,18 +141,21 @@ export async function startCheckout(
   }
 
   const blocked = async (rows: Stripe.Checkout.Session[]): Promise<Reply | undefined> => {
+    if (rows.some(s => s.status === 'complete' && s.mode === 'payment' && s.payment_status === 'paid')) {
+      return premium
+    }
+    // A Founder's Pass is available independently of subscription state.
+    if (mode === 'payment') return
     const subs = await allPages(after => stripe.subscriptions.list({
       customer, status: 'all', limit: 100, starting_after: after,
     }))
     // Same live states as stripeWebhook's RANK. Trials, failed payments,
     // paused and incomplete subscriptions can still start or resume billing.
-    // A Pass does not cancel them. Only terminal states allow another sale.
     if (subs.some(s => s.status !== 'canceled' && s.status !== 'incomplete_expired')) {
       return { status: 409, body: { error: 'You already have a subscription. Check your billing settings.' } }
     }
     for (const s of rows) {
       if (s.status !== 'complete') continue
-      if (s.mode === 'payment' && s.payment_status === 'paid') return premium
       // A completed subscription checkout can become visible first. Require
       // evidence of its terminal subscription before selling again.
       const id = typeof s.subscription === 'string' ? s.subscription : s.subscription?.id
@@ -109,8 +164,7 @@ export async function startCheckout(
   }
 
   // A delayed response (including an idempotent replay) can name a closed
-  // session. Different snapshots can also produce different keys. Confirm
-  // both eligibility and the single open checkout before releasing a URL.
+  // session. Confirm eligibility and the single open checkout before redirect.
   const confirm = async (id: string): Promise<Reply> => {
     const after = await history()
     const open = after.filter(s => s.status === 'open')
@@ -138,15 +192,19 @@ export async function startCheckout(
         }
       }
       // A concurrent payment can win. Never proceed on a failed expire.
+      const lost = await renew()
+      if (lost) return lost
       if ((await sessions.expire(s.id)).status !== 'expired') return retry
     }
 
-    // Concurrent requests observing the same history share ONE key across
-    // prices. Stripe replays matching parameters and rejects competing
-    // ones. Never fall back to another key on conflict. Sort for ties.
-    const ids = before.map(s => s.id).sort()
-    const version = createHash('sha256').update(JSON.stringify(ids)).digest('hex')
-    const session = keep ?? await sessions.create({
+    // Another tab may already have this URL. A failed read must leave it usable.
+    if (keep) return await confirm(keep.id)
+
+    // Renew only while still the holder. The lease serializes tabs, and the
+    // holder gives SDK retries one key without replaying a cached 500 next tap.
+    const lost = await renew()
+    if (lost) return lost
+    const session = await sessions.create({
       customer,
       payment_method_types: ['card'],
       line_items: [{ price: priceId, quantity: 1 }],
@@ -157,11 +215,15 @@ export async function startCheckout(
       // Subscription webhooks can still find the user if the link is lost.
       ...(mode === 'subscription' ? { subscription_data: { metadata: { supabase_user_id: user.id } } } : {}),
       allow_promotion_codes: true,
-    }, { idempotencyKey: `checkout-${customer}-${version}` })
+    }, { idempotencyKey: `checkout-${customer}-${holder}` })
 
-    // Even a failed confirmation read must attempt to retire the checkout.
     const result = await confirm(session.id).catch(() => retry)
-    if ('error' in result.body) await sessions.expire(session.id)
+    if ('error' in result.body) {
+      // After a takeover even this new session may have been handed out.
+      const lost = await renew()
+      if (lost) return lost
+      await sessions.expire(session.id)
+    }
     return result
   } catch {
     // Includes Stripe read errors, payment/expiry races and in-flight keys.

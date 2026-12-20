@@ -1,4 +1,4 @@
-// FOR-298: run the same decision as POST with a paged Stripe and a profile row.
+// FOR-298: run the same decision as POST with a paged Stripe, profile and lease.
 // npx --no-install tsx scripts/checks/stripe-checkout.mjs
 import assert from 'node:assert/strict'
 import React from 'react'
@@ -25,14 +25,38 @@ const refused = (reply, status = 503) => {
   assert.ok(reply.body.error && !reply.body.error.includes(failed.message))
 }
 const opened = (reply, session) => {
+  assert.equal(reply.status, 200)
   assert.equal(session.status, 'open')
   assert.deepEqual(reply, { status: 200, body: { url: session.url } })
 }
 
 function fake() {
   const profile = { stripe_customer_id: 'cus', subscription_tier: 'free', founder_pass: false }
-  const state = { profile, sessions: [], subs: [], creates: [], customers: [], expires: [], replays: 0, conflicts: 0 }
+  const state = {
+    profile, sessions: [], subs: [], creates: [], customers: [], expires: [], replays: 0, conflicts: 0,
+    leases: new Map(), now: 0, calls: [], historyReads: 0,
+  }
   const db = admin => ({
+    async rpc(name, { p_user_id: id, p_holder: holder, p_renew_only: renew = false }) {
+      assert.ok(admin && holder)
+      assert.equal(id, user.id)
+      state.calls.push({ name, holder, renew })
+      if (renew && state.fail === 'renew') return { data: null, error: failed }
+      if (state.missing === name) return { data: null, error: { code: 'PGRST202' } }
+      if (state.throws === name) reject()
+      if (state.malformed === name) return { data: null, error: null }
+      const lease = state.leases.get(id)
+      const live = lease && lease.until > state.now
+      const owns = !!live && lease.holder === holder
+      if (name === 'release_checkout_lease') {
+        if (owns) state.leases.delete(id)
+        return { data: owns, error: null }
+      }
+      assert.equal(name, 'take_checkout_lease')
+      const taken = renew ? owns : !live || owns
+      if (taken) state.leases.set(id, { holder, until: state.now + 60_000 })
+      return { data: taken, error: null }
+    },
     from(table) {
       assert.equal(table, 'user_profiles')
       return {
@@ -85,6 +109,7 @@ function fake() {
   const replay = new Map()
   const sessions = {
     async list(params) {
+      state.historyReads++
       return page(state.sessions.filter(s => !params.status || s.status === params.status), params)
     },
     async listLineItems(id) {
@@ -105,7 +130,12 @@ function fake() {
         const cached = replay.get(key)
         if (JSON.stringify(params) !== cached.params) { state.conflicts++; reject() }
         state.replays++
+        if (cached.error) reject()
         return structuredClone(cached.result)
+      }
+      if (state.fail === 'cached500') {
+        if (key) replay.set(key, { params: JSON.stringify(params), error: true })
+        reject()
       }
       const result = structuredClone(add(params.line_items[0].price))
       if (key) replay.set(key, { params: JSON.stringify(params), result })
@@ -115,7 +145,10 @@ function fake() {
   const stripe = {
     checkout: { sessions },
     customers: { async create(params, options) {
-      state.customers.push(options?.idempotencyKey)
+      const key = options?.idempotencyKey
+      state.customers.push(key)
+      if (state.fail === 'customer500') replay.set(key, { error: true })
+      if (replay.get(key)?.error) reject()
       return { id: 'cus' }
     } },
     subscriptions: { async list(params) {
@@ -135,6 +168,7 @@ await check('profile error stops before any Stripe write', async () => {
   const result = await buy()
   refused(result)
   assert.match(result.body.error, /You have not been charged\./)
+  assert.equal(state.leases.size, 0)
   assert.deepEqual([state.customers, state.creates, state.expires], [[], [], []])
 })
 
@@ -143,6 +177,7 @@ for (const patch of [{ founder_pass: true }, { subscription_tier: 'pro' }]) {
     const { state, buy } = fake()
     Object.assign(state.profile, patch)
     refused(await buy(), 400)
+    refused(await buy('founder'), 400)
     assert.equal(state.creates.length, 0)
   })
 }
@@ -152,17 +187,21 @@ for (const fail of ['row', 'link', 'readLink']) {
     state.profile = null
     state.fail = fail
     refused(await buy())
+    assert.equal(state.leases.size, 0)
     assert.equal(state.creates.length, 0)
   })
 }
 
 for (const status of ['active', 'trialing', 'past_due', 'unpaid', 'incomplete', 'paused']) {
-  await check('live ' + status + ' beyond the first page blocks both modes despite a free profile', async () => {
-    const { state, buy } = fake()
+  await check('live ' + status + ' beyond the first page blocks subscriptions but allows a Pass', async () => {
+    const { state, buy, open, add } = fake()
     state.subs = [{ id: 'a', status: 'canceled' }, { id: 'b', status: 'incomplete_expired' }, { id: 'c', status }]
+    add('monthly', 'complete').subscription = 'c'
     refused(await buy(), 409)
-    refused(await buy('founder'), 409)
     assert.equal(state.creates.length, 0)
+    opened(await buy('founder'), open()[0])
+    assert.equal(open()[0].mode, 'payment')
+    assert.equal(state.subs[2].status, status)
   })
 }
 
@@ -182,15 +221,19 @@ await check('terminal subscriptions allow a one-time pass, paid pass blocks even
   assert.equal(state.creates.length, 1)
 })
 
-await check('concurrent first taps, then repeat, share customer, session and subscription metadata', async () => {
+await check('concurrent first taps create one customer and session, then reuse it', async () => {
   const { state, buy, open } = fake()
   state.profile = null
   const replies = await Promise.all([buy(), buy()])
-  assert.deepEqual(state.customers, ['customer-for-u1', 'customer-for-u1'])
+  assert.equal(state.customers.length, 1)
+  assert.ok(state.customers[0])
   assert.equal(state.profile.stripe_customer_id, 'cus')
   assert.equal(open().length, 1)
-  for (const reply of replies) opened(reply, open()[0])
-  assert.equal(state.replays, 1)
+  opened(replies.find(r => r.status === 200), open()[0])
+  const loser = replies.find(r => r.status !== 200)
+  refused(loser, 409)
+  assert.match(loser.body.error, /another checkout is in progress/i)
+  assert.equal(state.leases.size, 0)
   const { params, key } = state.creates[0]
   assert.ok(key && key.length <= 255)
   assert.equal(params.customer, 'cus')
@@ -199,19 +242,45 @@ await check('concurrent first taps, then repeat, share customer, session and sub
   assert.equal(params.success_url, origin + '/dashboard?upgrade=success')
   assert.equal(params.allow_promotion_codes, true)
   opened(await buy(), open()[0])
-  assert.equal(state.creates.length, 2)
+  assert.equal(state.creates.length, 1)
 })
 
-await check('different prices against the same snapshot cannot both create', async () => {
+await check('concurrent requests for different prices cannot both create', async () => {
   const { state, buy, open } = fake()
   const replies = await Promise.all([buy(), buy('yearly')])
   assert.equal(open().length, 1)
-  assert.equal(state.conflicts, 1)
+  assert.equal(state.conflicts, 0)
   const winner = open()[0].price === 'monthly' ? 0 : 1
   opened(replies[winner], open()[0])
-  refused(replies[1 - winner])
-  assert.equal(state.creates.length, 2)
+  refused(replies[1 - winner], 409)
+  assert.equal(state.creates.length, 1)
 })
+
+await check('a cached customer create error does not trap a first-time buyer', async () => {
+  const { state, buy, open } = fake()
+  state.profile = null
+  state.fail = 'customer500'
+  refused(await buy())
+  assert.equal(state.creates.length, 0)
+  state.fail = null
+  opened(await buy(), open()[0])
+  assert.ok(state.customers[0] && state.customers[1])
+  assert.notEqual(state.customers[0], state.customers[1])
+})
+
+for (const price of ['monthly', 'yearly']) {
+  await check('cached create failure does not poison the next ' + price + ' attempt', async () => {
+    const { state, buy, open } = fake()
+    state.fail = 'cached500'
+    refused(await buy())
+    assert.equal(state.leases.size, 0)
+    state.fail = null
+    opened(await buy(price), open()[0])
+    const [first, second] = state.creates
+    assert.ok(first.key && second.key && first.key !== second.key)
+    assert.equal(open()[0].price, price)
+  })
+}
 
 await check('monthly, yearly, monthly, natural expiry and same-day cancellation all advance the key', async () => {
   const { state, buy, open, pay } = fake()
@@ -291,40 +360,197 @@ function delayFirst(resource, method) {
   return { waiting, resume }
 }
 
+for (const name of ['take_checkout_lease', 'release_checkout_lease']) {
+  for (const problem of ['missing', 'throws', 'malformed']) {
+    await check(name + ' fails closed when ' + problem, async () => {
+      const { state, buy } = fake()
+      state.profile = null
+      state[problem] = name
+      const logs = []
+      const log = console.error
+      try {
+        console.error = (...args) => logs.push(args.join(' '))
+        const reply = await buy()
+        refused(reply)
+        assert.ok(!reply.body.error.includes(name))
+        assert.ok(logs.some(line => line.includes(name)))
+      } finally {
+        console.error = log
+      }
+      if (name === 'take_checkout_lease') {
+        assert.deepEqual([state.customers, state.creates, state.expires], [[], [], []])
+        assert.equal(state.historyReads, 0)
+      } else {
+        state[problem] = null
+        refused(await buy(), 409)
+        state.now += 60_001
+        opened(await buy(), state.sessions[0])
+        assert.equal(state.creates.length, 1)
+      }
+    })
+  }
+}
+
+await check('failed renewal logs the function, skips creation and releases', async () => {
+  const { state, buy } = fake()
+  state.fail = 'renew'
+  const logs = []
+  const log = console.error
+  try {
+    console.error = (...args) => logs.push(args.join(' '))
+    refused(await buy())
+  } finally {
+    console.error = log
+  }
+  assert.ok(logs.some(line => line.includes('take_checkout_lease')))
+  assert.equal(state.leases.size, 0)
+  assert.equal(state.creates.length, 0)
+})
+
+for (const method of ['list', 'create', 'retrieve']) {
+  await check('lease excludes a second tab during ' + method, async () => {
+    const { sessions, state, buy, open } = fake()
+    const delay = delayFirst(sessions, method)
+    const slow = buy()
+    await Promise.race([delay.waiting, slow.then(() => assert.fail('missing delayed call'))])
+    const reads = state.historyReads
+    refused(await buy('founder'), 409)
+    assert.equal(state.historyReads, reads)
+    assert.equal(state.leases.size, 1)
+    assert.deepEqual(state.expires, [])
+    delay.resume()
+    opened(await slow, open()[0])
+    assert.equal(state.leases.size, 0)
+    assert.equal(state.creates.length, 1)
+  })
+}
+
+await check('renewal before create protects a slow request through confirmation', async () => {
+  const { sessions, state, buy, open } = fake()
+  const history = delayFirst(sessions, 'list')
+  const create = delayFirst(sessions, 'create')
+  const slow = buy()
+  await Promise.race([history.waiting, slow.then(() => assert.fail('missing history'))])
+  state.now += 50_000
+  history.resume()
+  await Promise.race([create.waiting, slow.then(() => assert.fail('missing create'))])
+  state.now += 20_000
+  refused(await buy('yearly'), 409)
+  create.resume()
+  opened(await slow, open()[0])
+  assert.equal(state.creates.length, 1)
+})
+
+await check('an expired reader cannot create or release the new lease', async () => {
+  const { sessions, state, buy, open } = fake()
+  const first = delayFirst(sessions, 'list')
+  const slow = buy()
+  await Promise.race([first.waiting, slow.then(() => assert.fail('missing delayed call'))])
+  state.now += 60_001
+  const next = delayFirst(sessions, 'list')
+  const fresh = buy('yearly')
+  await Promise.race([next.waiting, fresh.then(() => assert.fail('no takeover'))])
+  const holder = state.leases.get(user.id).holder
+  first.resume()
+  refused(await slow, 409)
+  assert.equal(state.creates.length, 0)
+  assert.equal(state.calls.at(-1).name, 'release_checkout_lease')
+  assert.equal(state.calls.at(-1).holder, state.calls[0].holder)
+  assert.equal(state.leases.get(user.id).holder, holder)
+  next.resume()
+  opened(await fresh, open()[0])
+  assert.equal(state.leases.size, 0)
+})
+
+await check('expired snapshot stays invalid even after a successor finishes', async () => {
+  const { sessions, state, buy, open } = fake()
+  const delay = delayFirst(sessions, 'list')
+  const slow = buy()
+  await Promise.race([delay.waiting, slow.then(() => assert.fail('missing delayed call'))])
+  state.now += 60_001
+  opened(await buy('yearly'), open()[0])
+  delay.resume()
+  refused(await slow, 409)
+  assert.equal(state.creates.length, 1)
+  assert.deepEqual(state.expires, [])
+})
+
+await check('expired reader cannot expire a checkout from stale history', async () => {
+  const { sessions, state, buy, add } = fake()
+  add('yearly')
+  const delay = delayFirst(sessions, 'list')
+  const slow = buy()
+  await Promise.race([delay.waiting, slow.then(() => assert.fail('missing delayed call'))])
+  state.now += 60_001
+  delay.resume()
+  refused(await slow, 409)
+  assert.deepEqual([state.expires, state.creates], [[], []])
+})
+
+await check('expiry during confirmation withholds a stale URL even without a successor', async () => {
+  const { sessions, state, buy, open } = fake()
+  const delay = delayFirst(sessions, 'retrieve')
+  const slow = buy()
+  await Promise.race([delay.waiting, slow.then(() => assert.fail('missing confirmation'))])
+  state.now += 60_000
+  delay.resume()
+  refused(await slow, 409)
+  opened(await buy(), open()[0])
+  assert.equal(state.creates.length, 1)
+})
+
+await check('expired creator cannot clean up a session handed to a new holder', async () => {
+  const { sessions, state, buy, open } = fake()
+  const delay = delayFirst(sessions, 'create')
+  const slow = buy()
+  await Promise.race([delay.waiting, slow.then(() => assert.fail('missing create'))])
+  state.now += 60_000
+  const fresh = await buy()
+  sessions.list = reject
+  delay.resume()
+  refused(await slow, 409)
+  assert.deepEqual(state.expires, [])
+  opened(fresh, open()[0])
+})
+
 for (const action of ['replace', 'pay']) {
   await check('slow create response cannot return a dead URL after ' + action, async () => {
-    const { sessions, buy, pay, open } = fake()
+    const { sessions, state, buy, pay, open } = fake()
     const delay = delayFirst(sessions, 'create')
     const slow = buy()
     await Promise.race([delay.waiting, slow.then(() => assert.fail('missing delayed call'))])
     if (action === 'pay') pay(open()[0])
-    else opened(await buy('yearly'), open()[0])
+    else {
+      state.now += 60_001
+      opened(await buy('yearly'), open()[0])
+    }
     delay.resume()
-    refused(await slow)
+    refused(await slow, action === 'pay' ? 503 : 409)
     assert.equal(open().length, action === 'pay' ? 0 : 1)
   })
 }
 
-await check('stale reads cause an actual replay of an expired session, never a redirect', async () => {
+await check('an SDK retry replays an expired create response, never a redirect', async () => {
   const { sessions, buy, state, open } = fake()
-  const delay = delayFirst(sessions, 'list')
-  const slow = buy()
-  await Promise.race([delay.waiting, slow.then(() => assert.fail('missing delayed call'))])
-  opened(await buy(), open()[0])
-  opened(await buy('yearly'), open()[0])
-  delay.resume()
-  refused(await slow)
+  const create = sessions.create
+  sessions.create = async (...args) => {
+    const session = await create(...args)
+    await sessions.expire(session.id)
+    return create(...args)
+  }
+  refused(await buy())
   assert.equal(state.replays, 1)
-  assert.equal(open().length, 1)
-  assert.equal(open()[0].price, 'yearly')
+  assert.equal(open().length, 0)
 })
 
-await check('completed checkout without visible subscription data fails closed', async () => {
-  const { state, add, pay, buy } = fake()
+await check('completed checkout without visible subscription data blocks only subscriptions', async () => {
+  const { state, stripe, add, pay, buy, open } = fake()
   pay(add('monthly'))
   state.subs = []
   refused(await buy('yearly'))
   assert.equal(state.creates.length, 0)
+  stripe.subscriptions.list = reject
+  opened(await buy('founder'), open()[0])
 })
 
 await check('late subscription response cannot sell a plan over a new subscription', async () => {
@@ -341,18 +567,17 @@ await check('late subscription response cannot sell a plan over a new subscripti
 for (const failCleanup of [false, true]) {
   await check('different histories, competing open session, failed expire = ' + failCleanup, async () => {
     const { sessions, buy, state, open, add } = fake()
-    // A stale snapshot omits a previous expired checkout. The two creates now
-    // use different keys, so only the fresh read can catch the other session.
+    // A session from an earlier in-flight Stripe request appears after the snapshot.
     const delay = delayFirst(sessions, 'list')
     const slow = buy()
     await Promise.race([delay.waiting, slow.then(() => assert.fail('missing delayed call'))])
     add('monthly', 'expired')
-    opened(await buy('yearly'), open()[0])
+    add('yearly')
     const expire = sessions.expire
     if (failCleanup) sessions.expire = reject
     delay.resume()
     refused(await slow)
-    assert.equal(state.creates.length, 2)
+    assert.equal(state.creates.length, 1)
     assert.equal(open().length, failCleanup ? 2 : 1)
     if (failCleanup) {
       // Restore Stripe and prove another tap reconciles the leftover session.
@@ -362,6 +587,17 @@ for (const failCleanup of [false, true]) {
     assert.deepEqual(open().map(s => s.price), ['yearly'])
   })
 }
+
+await check('failed confirmation of a reused URL leaves the first tab payable', async () => {
+  const { sessions, buy, open, state } = fake()
+  const first = await buy()
+  sessions.retrieve = reject
+  refused(await buy())
+  assert.deepEqual(state.expires, [])
+  opened(first, open()[0])
+  assert.equal(state.creates.length, 1)
+  assert.equal(state.leases.size, 0)
+})
 
 await check('failed confirmation read withdraws the unverified checkout', async () => {
   const { sessions, buy, open } = fake()
