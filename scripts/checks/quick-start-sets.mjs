@@ -1,6 +1,6 @@
 // FOR-510. Run the player's write and finish paths against an in-memory Supabase fake.
 import assert from 'node:assert/strict'
-import { prepareExercises, createQuickStart, summarizeSets } from '../../src/lib/quickStart.ts'
+import { prepareExercises, createQuickStart, openWorkoutDraft, summarizeSets } from '../../src/lib/quickStart.ts'
 
 const exercises = prepareExercises([
   { id: 'a', name: 'Row', sets: 2 },
@@ -16,7 +16,7 @@ const failure = { error: { code: 'offline' }, data: null }
 const empty = { error: null, data: null }
 const tick = () => new Promise(resolve => setImmediate(resolve))
 
-async function setup(initial = {}, rows = [], before) {
+async function setup(initial = {}, rows = [], before, onLogsChange) {
   const workout = { id: 'w', user_id: 'u', status: 'active' }
   const calls = [], errors = []
   const db = {
@@ -49,7 +49,7 @@ async function setup(initial = {}, rows = [], before) {
         if (action === 'insert') {
           if (rows.some(r => r.id === values.id)) return { error: { code: '23505' } }
           rows.push({ ...values })
-          return { data: { id: values.id } }
+          return { data: project(values) }
         }
         if (matches.length > 1) return failure
         if (!matches.length) return empty
@@ -59,7 +59,7 @@ async function setup(initial = {}, rows = [], before) {
       return query
     },
   }
-  const player = await createQuickStart(db, 'u', 'w', exercises, initial, failed => errors.push(failed))
+  const player = await createQuickStart(db, 'u', 'w', exercises, initial, failed => errors.push(failed), onLogsChange)
   return { ...player, rows, workout, calls, errors, db }
 }
 
@@ -217,6 +217,118 @@ const prior = { id: 'old', workout_id: 'w', user_id: 'u', exercise_name: 'Row', 
 const draft = { 'a-0': { weight: '100', reps: '3', completed: true } }
 const reload = logs => JSON.parse(JSON.stringify(logs))
 
+// Each device has private browser storage. Reload through the same draft reader
+// and change/acknowledgement writer as the page, sharing only the database rows.
+function device(getStorage) {
+  const items = new Map()
+  const storage = { getItem: key => items.get(key), setItem: (key, value) => items.set(key, value) }
+  const open = () => openWorkoutDraft('w', getStorage ?? (() => storage))
+  async function start(rows, before) {
+    const draft = open()
+    const player = await setup(draft.initial.logs, rows, before, logs => draft.save({ logs }))
+    return { ...player, draft }
+  }
+  return { open, start }
+}
+
+// Save 120, lose the next update, then reload with the old row still present.
+// Finish must retry the draft and refuse completion until the write is confirmed.
+{
+  const browser = device()
+  const a = await browser.start()
+  a.change(row, 0, 'weight', '120')
+  a.change(row, 0)
+  await tick()
+  assert.equal(a.rows[0].weight_lbs, 120)
+  a.db.before = ({ action }) => action === 'update' ? failure : undefined
+  a.change(row, 0, 'weight', '135')
+  await tick()
+  assert.equal(a.errors.at(-1), true)
+  a.draft.save({ timer: 42 })
+  const b = await browser.start(a.rows, a.db.before)
+  assert.equal(b.draft.initial.timer, 42)
+  assert.equal(b.errors.at(-1), true)
+  assert.equal(b.getLogs()['a-0'].weight, '135')
+  assert.equal(await b.finish(), 'sets')
+  assert.equal(b.workout.status, 'active')
+  assert.equal(b.calls.some(c => c.action === 'finish'), false)
+  assert.equal(b.rows[0].weight_lbs, 120)
+  assert.equal(b.getLogs()['a-0'].weight, '135')
+  assert.equal(browser.open().initial.logs['a-0'].weight, '135')
+  b.db.before = null
+  assert.equal(await b.finish(), 'saved')
+  assert.equal(b.rows[0].weight_lbs, 135)
+  assert.equal(b.calls.at(-1).action, 'finish')
+}
+
+// A failed uncheck and a failed recheck both survive a round trip through JSON.
+for (const completed of [true, false]) {
+  const browser = device()
+  const a = await browser.start([{ ...prior, completed }])
+  a.db.before = ({ action }) => action === 'update' ? empty : undefined
+  a.change(row, 0)
+  await tick()
+  const b = await browser.start(a.rows)
+  assert.equal(b.getLogs()['a-0'].completed, !completed)
+  assert.equal(await b.finish(), 'saved')
+  assert.equal(b.rows[0].completed, !completed)
+}
+
+// Confirm an older write while the newer reps edit is still in flight. Neither
+// that reply nor a different set's success may clear the newer edit on disk.
+{
+  const browser = device()
+  const a = await browser.start([{ ...prior }])
+  let release
+  const held = new Promise(resolve => { release = resolve })
+  a.db.before = ({ action, values }) => action === 'update' && values.reps === 9 ? held : undefined
+  a.change(row, 0, 'weight', '135')
+  a.change(row, 0, 'reps', '9')
+  a.change(press, 0)
+  await tick()
+  assert.equal(a.rows[0].weight_lbs, 135)
+  assert.equal(a.rows[0].reps, 5)
+  const b = await browser.start(a.rows)
+  release(failure)
+  await tick()
+  assert.equal(b.getLogs()['a-0'].reps, '9')
+  assert.equal(await b.finish(), 'saved')
+  assert.equal(b.rows[0].reps, 9)
+  assert.equal(b.calls.filter(c => c.action === 'update').length, 1)
+}
+
+// A stale returned value cannot confirm an edit even with the right id. This set
+// remains unchecked while its inputs change.
+{
+  const browser = device()
+  const a = await browser.start([{ ...prior, completed: false }])
+  a.db.before = ({ action }) => action === 'update' ? { data: { ...a.rows[0] } } : undefined
+  a.change(row, 0, 'reps', '8')
+  assert.equal(await a.finish(), 'sets')
+  const b = await browser.start(a.rows)
+  assert.equal(b.getLogs()['a-0'].reps, '8')
+  assert.equal(await b.finish(), 'saved')
+  assert.deepEqual(b.rows, [{ ...prior, completed: false, reps: 8 }])
+}
+
+// No storage object, a denied getter, or corrupt JSON plus a full disk must
+// leave both the edit and the Finish retry usable in this session.
+for (const getStorage of [
+  () => undefined,
+  () => { throw Error('denied') },
+  () => ({ getItem: () => '{', setItem: () => { throw Error('quota') } }),
+]) {
+  const s = await device(getStorage).start([{ ...prior }])
+  s.db.before = ({ action }) => action === 'update' ? failure : undefined
+  s.change(row, 0, 'weight', '135')
+  assert.equal(await s.finish(), 'sets')
+  assert.equal(s.getLogs()['a-0'].weight, '135')
+  assert.equal(s.workout.status, 'active')
+  s.db.before = null
+  assert.equal(await s.finish(), 'saved')
+  assert.equal(s.rows[0].weight_lbs, 135)
+}
+
 // Restore all saved sets, including unchecked ones. Only a fresh toggle may
 // uncheck the saved Row. A missing checked set still needs its first save.
 {
@@ -253,41 +365,72 @@ const reload = logs => JSON.parse(JSON.stringify(logs))
 
 // Lose the first reply, then reload before the first insert is visible.
 // Its commit races the new player's insert, with only the primary key unique.
-{
-  const a = await setup()
+// If the user edited before reloading, the delayed insert is now stale.
+for (const edited of [false, true]) {
+  const browser = device()
+  const a = await browser.start()
   let delayed
   a.db.before = ({ action, values }) => {
     if (action !== 'insert') return
+    if (delayed) return failure
     delayed = values
     throw Error('lost response')
   }
   a.change(row, 0, 'weight', '100')
   const saved = reload(a.change(row, 0))
+  if (edited) a.change(row, 0, 'weight', '135')
   await tick()
   assert.equal(a.errors.at(-1), true)
-  const b = await setup(saved, a.rows)
+  assert.equal(saved['a-0'].id, delayed.id)
+  assert.equal(delayed.weight_lbs, 100)
+  const b = await browser.start(a.rows)
   b.db.before = ({ action }) => {
     if (action === 'insert') b.rows.push(delayed)
   }
   assert.equal(await b.finish(), 'saved')
   assert.equal(b.calls.find(c => c.action === 'insert').values.id, delayed.id)
   assert.equal(b.rows.length, 1)
-  assert.equal(b.calls.some(c => c.action === 'update'), false)
+  assert.equal(b.calls.some(c => c.action === 'update'), edited)
+  assert.equal(b.rows[0].weight_lbs, edited ? 135 : 100)
+}
+
+// A successful set retry is acknowledged even when the workout update fails.
+{
+  const browser = device()
+  const a = await browser.start([{ ...prior }])
+  a.db.before = ({ action }) => action === 'update' ? failure : undefined
+  a.change(row, 0, 'weight', '135')
+  await tick()
+  a.db.before = ({ action }) => action === 'finish' ? failure : undefined
+  assert.equal(await a.finish(), 'status')
+  assert.equal(a.rows[0].weight_lbs, 135)
+  a.rows[0].weight_lbs = 140
+  const restored = await browser.start(a.rows)
+  assert.equal(restored.getLogs()['a-0'].weight, '140')
+  assert.equal(await restored.finish(), 'saved')
+  assert.deepEqual(restored.calls.map(c => c.action), ['load', 'finish'])
 }
 
 // Device A's snapshot predates B's edit. Finish must leave B's values
 // alone, even if B makes a further edit after A reloads.
 for (const editAfterReload of [false, true]) {
-  const a = await setup()
+  const browser = device()
+  const a = await browser.start()
   a.change(row, 0, 'weight', '100')
   a.change(row, 0, 'reps', '3')
-  const saved = reload(a.change(row, 0))
+  a.change(row, 0)
   await tick()
+  if (editAfterReload) {
+    a.change(row, 0, 'weight', '105')
+    await tick()
+  }
+  assert.equal(a.rows[0].weight_lbs, editAfterReload ? 105 : 100)
+  assert.equal(browser.open().initial.logs['a-0'].weight, String(a.rows[0].weight_lbs))
   const b = await setup({}, a.rows)
   b.change(row, 0, 'weight', '120')
   b.change(row, 0, 'reps', '5')
   await tick()
-  const restored = await setup(saved, a.rows)
+  const restored = await browser.start(a.rows)
   assert.equal(restored.getLogs()['a-0'].weight, '120')
   assert.equal(summarizeSets(exercises, restored.getLogs(), {}).volume, 600)
   if (editAfterReload) {
@@ -337,4 +480,4 @@ for (const result of [failure, empty, () => { throw Error('network') }]) {
   assert.deepEqual(rows, [prior])
 }
 
-console.log('Quick Start set writes, ordering, retries, reload, duplicates, two devices and finish passed')
+console.log('Quick Start set writes, ordering, retries, reload, storage failures, duplicates, two devices and finish passed')

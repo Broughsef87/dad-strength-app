@@ -2,8 +2,31 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 
 type Input = { id?: string; name: string; sets: number; reps: string }
 export type Exercise = ReturnType<typeof prepareExercises>[number]
-type Log = { id?: string; weight: string; reps: string; completed?: boolean }
+type Log = { id?: string; weight: string; reps: string; completed?: boolean; dirty?: boolean }
 export type Logs = Record<string, Log>
+
+// Keep timer ticks and set acknowledgements writing the same current snapshot.
+export function openWorkoutDraft(workoutId: string, getStorage = () => localStorage) {
+  const key = `workout-state-${workoutId}`
+  let state = { logs: {} as Logs, timer: 0, timerRunning: false, isGraceMode: false }
+  try {
+    const saved = JSON.parse(getStorage().getItem(key) || '{}')
+    state.logs = saved.logs || {}
+    state.timer = saved.timer || 0
+    state.isGraceMode = !!saved.isGraceMode
+  } catch {
+    // Storage can be absent, denied, or contain an unreadable draft.
+  }
+  function save(changes: Partial<typeof state>) {
+    state = { ...state, ...changes }
+    try {
+      getStorage().setItem(key, JSON.stringify({ ...state, lastUpdated: Date.now() }))
+    } catch {
+      // Keep edits and retries working in memory.
+    }
+  }
+  return { initial: state, save }
+}
 
 export function prepareExercises(inputs: Input[]) {
   const ids = new Set<string>()
@@ -43,12 +66,14 @@ export function summarizeSets(exercises: Exercise[], logs: Logs, historical: Rec
   return { volume, newPRs: [...records.values()] }
 }
 
-function savedLog(row: { id: string; weight_lbs: number; reps: number; completed: boolean }): Log {
+type SavedRow = { id: string; weight_lbs: number; reps: number; completed: boolean }
+
+function savedLog(row: SavedRow): Log {
   return { id: row.id, weight: String(row.weight_lbs ?? ''), reps: String(row.reps ?? ''), completed: !!row.completed }
 }
 
 export async function createQuickStart(db: SupabaseClient, userId: string, workoutId: string,
-  exercises: Exercise[], initial: Logs, onSetError: (failed: boolean) => void) {
+  exercises: Exercise[], initial: Logs, onSetError: (failed: boolean) => void, onLogsChange?: (logs: Logs) => void) {
   const scope = { user_id: userId, workout_id: workoutId }
   // Both restore and save use the lowest id when a set has duplicate rows.
   const { data: rows, error } = await db.from('workout_logs')
@@ -57,50 +82,61 @@ export async function createQuickStart(db: SupabaseClient, userId: string, worko
 
   let logs = { ...initial }
   const missingDrafts = new Set<string>()
+  const failed = new Set<string>()
   for (const ex of exercises) {
     for (let i = 0; i < ex.sets; i++) {
       const key = setKey(ex, i)
       const row = rows.find(r => r.exercise_name === ex.name && r.set_number === setNumber(ex, i))
       const draft = logs[key]
-      if (row) logs[key] = savedLog(row)
-      else if (draft?.completed !== undefined) {
-        // Older drafts may predate persisted insert ids.
-        logs[key] = { ...draft, id: draft.id ?? crypto.randomUUID() }
-        missingDrafts.add(key)
+      if (row && !draft?.dirty) {
+        logs[key] = savedLog(row)
+      } else if (draft && (row || draft.completed !== undefined)) {
+        // Keep explicit unchecks and the retry id of any insert still in flight.
+        logs[key] = {
+          ...draft,
+          id: row?.id ?? draft.id ?? crypto.randomUUID(),
+          completed: draft.completed ?? row?.completed,
+        }
+        if (draft.dirty) failed.add(key)
+        else missingDrafts.add(key)
       }
     }
   }
+  onLogsChange?.(logs)
+  onSetError(failed.size > 0)
   let locked = false
   const pending = new Map<string, Promise<void>>()
-  const failed = new Set<string>()
 
-  async function save(ex: Exercise, index: number, key: string, log: Log) {
+  async function save(ex: Exercise, index: number, log: Log): Promise<Log> {
     const where = { ...scope, exercise_name: ex.name, set_number: setNumber(ex, index) }
+    const columns = 'id, weight_lbs, reps, completed'
     const lookup = async () => {
-      const { data, error } = await db.from('workout_logs').select('id, weight_lbs, reps, completed')
+      const { data, error } = await db.from('workout_logs').select(columns)
         .match(where).order('id').limit(1).maybeSingle()
       if (error) throw error
       return data
     }
     const fields = values(log)
+    const matches = (row: SavedRow) => row.weight_lbs === fields.weight_lbs &&
+      row.reps === fields.reps && row.completed === fields.completed
     let row = await lookup()
     if (!row) {
       const { data, error } = await db.from('workout_logs')
-        .insert({ id: log.id, ...where, ...fields }).select('id').single()
-      if (!error && data?.id && data.id === log.id) return
+        .insert({ id: log.id, ...where, ...fields }).select(columns).single()
+      if (!error && data?.id && data.id === log.id && matches(data)) return { ...log, dirty: false }
       if (error?.code !== '23505') throw new Error('Set insert failed')
       row = await lookup()
       if (!row) throw error
     }
     // An untouched draft is insert-only. Another device (or a delayed insert)
     // may have saved this set since the initial read.
-    if (missingDrafts.has(key)) {
-      logs = { ...logs, [key]: savedLog(row) }
-      return
-    }
+    if (!log.dirty) return savedLog(row)
+    // A lost reply can be confirmed by reading back the exact write.
+    if (row.id === log.id && matches(row)) return { ...log, dirty: false }
     const { data, error } = await db.from('workout_logs').update(fields)
-      .match(where).eq('id', row.id).select('id').single()
-    if (error || data?.id !== row.id) throw new Error('Set update failed')
+      .match(where).eq('id', row.id).select(columns).single()
+    if (error || !data?.id || data.id !== row.id || !matches(data)) throw new Error('Set update failed')
+    return { ...log, id: data.id, dirty: false }
   }
 
   function enqueue(ex: Exercise, index: number) {
@@ -109,7 +145,11 @@ export async function createQuickStart(db: SupabaseClient, userId: string, worko
     const previous = pending.get(key) ?? Promise.resolve()
     pending.set(key, previous.then(async () => {
       try {
-        await save(ex, index, key, log)
+        const confirmed = await save(ex, index, log)
+        // A queued newer edit owns the draft even if this request succeeded.
+        if (logs[key] !== log) return
+        logs = { ...logs, [key]: confirmed }
+        onLogsChange?.(logs)
         missingDrafts.delete(key)
         failed.delete(key)
       } catch {
@@ -127,8 +167,10 @@ export async function createQuickStart(db: SupabaseClient, userId: string, worko
     const next = field
       ? { ...prior, [field]: value }
       : { ...prior, id: prior.id ?? crypto.randomUUID(), completed: !prior.completed }
-    logs = { ...logs, [key]: next }
-    if (!field || next.completed) {
+    logs = { ...logs, [key]: { ...next, dirty: true } }
+    onLogsChange?.(logs)
+    // Inputs before the first check are local only. An unchecked saved set is still editable.
+    if (next.completed !== undefined) {
       missingDrafts.delete(key)
       enqueue(ex, index)
     }

@@ -10,13 +10,14 @@ import WorkoutTimer from '../../../components/WorkoutTimer'
 import ActiveSessionHeader from '../../../components/workout/ActiveSessionHeader'
 import ExerciseCard from '../../../components/workout/ExerciseCard'
 import WorkoutSummaryOverlay from '../../../components/workout/WorkoutSummaryOverlay'
-import { createQuickStart, prepareExercises, setKey, summarizeSets, type Exercise, type Logs } from '../../../lib/quickStart'
+import { createQuickStart, openWorkoutDraft, prepareExercises, setKey, summarizeSets, type Exercise, type Logs } from '../../../lib/quickStart'
 
 type Workout = {
   id: string
   name: string
   exercises: Exercise[]
   player: Awaited<ReturnType<typeof createQuickStart>>
+  saveDraft: ReturnType<typeof openWorkoutDraft>['save']
 }
 
 export default function ActiveWorkout() {
@@ -40,22 +41,10 @@ export default function ActiveWorkout() {
   const [historicalMaxes, setHistoricalMaxes] = useState<Record<string, number>>({})
   const { volume, newPRs } = summarizeSets(workout?.exercises ?? [], logs, historicalMaxes)
 
-  // PERSISTENCE: Save state to localStorage
   useEffect(() => {
     if (!workout || showSummary) return
-    const state = {
-      logs,
-      timer,
-      timerRunning: timerRunning && !isGraceMode,
-      isGraceMode,
-      lastUpdated: Date.now()
-    }
-    try {
-      localStorage.setItem(`workout-state-${workout.id}`, JSON.stringify(state))
-    } catch {
-      // Unavailable browser storage must not interrupt in-memory edits or retries.
-    }
-  }, [logs, timer, timerRunning, isGraceMode, workout, showSummary])
+    workout.saveDraft({ timer, timerRunning: timerRunning && !isGraceMode, isGraceMode })
+  }, [timer, timerRunning, isGraceMode, workout, showSummary])
 
   useEffect(() => {
     let interval: ReturnType<typeof setInterval> | undefined
@@ -87,28 +76,22 @@ export default function ActiveWorkout() {
         }
       }
 
-      // Restore before setting workout, which enables the localStorage writer.
-      let restored: Logs = {}
-      let savedTimer = 0
-      let savedGrace = false
-      try {
-        const saved = JSON.parse(localStorage.getItem(`workout-state-${data.id}`) || '{}')
-        restored = saved.logs || {}
-        savedTimer = saved.timer || 0
-        savedGrace = !!saved.isGraceMode
-      } catch {
-        // Ignore unreadable local drafts.
-      }
+      const { initial, save: saveDraft } = openWorkoutDraft(data.id)
       const exercises = prepareExercises(data.exercises)
-      const player = await createQuickStart(supabase, user.id, data.id, exercises, restored, setHasSetError)
+      const player = await createQuickStart(supabase, user.id, data.id, exercises, initial.logs,
+        failed => { if (!cancelled) setHasSetError(failed) },
+        logs => {
+          if (cancelled) return
+          saveDraft({ logs })
+          setLogs(logs)
+        })
       if (cancelled) return
       setHistoricalMaxes(maxes)
       setUserId(user.id)
-      setTimer(savedTimer)
-      setIsGraceMode(savedGrace)
-      setTimerRunning(!savedGrace && Object.keys(restored).length > 0)
-      setLogs(player.getLogs())
-      setWorkout({ ...data, exercises, player })
+      setTimer(initial.timer)
+      setIsGraceMode(initial.isGraceMode)
+      setTimerRunning(!initial.isGraceMode && Object.keys(initial.logs).length > 0)
+      setWorkout({ ...data, exercises, player, saveDraft })
     }
     fetchWorkout().catch(() => {
       if (!cancelled) setWorkout(null)
@@ -139,7 +122,6 @@ export default function ActiveWorkout() {
     setFinishing(true)
     setStatusFailed(false)
     const result = await workout.player.finish()
-    setLogs(workout.player.getLogs())
     setFinishing(false)
     if (result === 'status') setStatusFailed(true)
     if (result !== 'saved') return
@@ -241,12 +223,11 @@ export default function ActiveWorkout() {
                   weight={log.weight}
                   reps={log.reps}
                   isPR={log.completed && newPRs.some(pr => pr.exercise === exercise.name && parseFloat(log.weight) >= pr.weight)}
-                  onWeightChange={(val) => !isGraceMode && setLogs(workout.player.change(exercise, i, 'weight', val))}
-                  onRepsChange={(val) => !isGraceMode && setLogs(workout.player.change(exercise, i, 'reps', val))}
+                  onWeightChange={(val) => !isGraceMode && workout.player.change(exercise, i, 'weight', val)}
+                  onRepsChange={(val) => !isGraceMode && workout.player.change(exercise, i, 'reps', val)}
                   onToggle={() => {
                     if (isGraceMode) return
                     const updated = workout.player.change(exercise, i)
-                    setLogs(updated)
                     if (updated[key].completed) {
                       setRestTime(90)
                       setTimerRunning(true)
