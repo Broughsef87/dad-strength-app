@@ -58,6 +58,7 @@ const SUITES = [
   // root it was never compiled while every source-reading check passed.
   ['middleware wired', 'middleware-wired.mjs'],
   ['stripe webhook', 'stripe-webhook.mjs'],
+  ['stripe checkout (FOR-298)', 'stripe-checkout.mjs'],
   ['week shape', 'week-shape.mjs'],
   ['design system', 'design-system.mjs'],
   ['adherence (FOR-228)', 'adherence.mjs'],
