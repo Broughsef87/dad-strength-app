@@ -196,6 +196,10 @@
     {
       "file": "20261219_training_audible.sql",
       "reason": "Training session completion and undo touch only program and workout tables (FOR-493)."
+    },
+    {
+      "file": "20261220_checkout_lease.sql",
+      "reason": "Checkout serialisation touches only a checkout_leases table and its two functions, no fuel_ table (FOR-298)."
     }
   ]
 }
