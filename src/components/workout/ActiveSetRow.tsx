@@ -53,7 +53,6 @@ export default function ActiveSetRow({
           type="number"
           inputMode="decimal"
           placeholder={previousWeight || "0"}
-          disabled={isDone}
           value={weight}
           className={`w-full bg-background/50 border-2 rounded-xl p-3 text-center font-display font-semibold text-xl stat-num text-foreground outline-none transition-all placeholder:text-gray-800 disabled:text-muted-foreground ${
             isDone
@@ -81,7 +80,6 @@ export default function ActiveSetRow({
           type="number"
           inputMode="numeric"
           placeholder={previousReps || "0"}
-          disabled={isDone}
           value={reps}
           className={`w-full bg-background/50 border-2 rounded-xl p-3 text-center font-display font-semibold text-xl stat-num text-foreground outline-none transition-all placeholder:text-gray-800 disabled:text-muted-foreground ${
             isDone

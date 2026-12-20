@@ -145,7 +145,7 @@ export default function ExerciseCard({
         )}
 
         {/* Sets Area */}
-        <div className={`p-8 pt-4 space-y-4 relative z-10 ${isCompleted ? 'opacity-60 pointer-events-none' : ''}`}>
+        <div className={`p-8 pt-4 space-y-4 relative z-10 ${isCompleted ? 'opacity-60' : ''}`}>
           {children}
         </div>
 
