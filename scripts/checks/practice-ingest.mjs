@@ -340,6 +340,14 @@ ok('reply: title-only never shows a model reply', replyLines('title_only', 'Only
   const r = await dropIn({ url }, deps(s, scripted({ distill: distill(), merge_judge: judge }), reader({ [url]: fullRead('Dropped') })))
   ok('retry dropped: distilled, still dropped, not merged', r.distilled && !r.merged && s.practice_items[1].status === 'dropped' && !s.practice_items[1].merged_into)
 }
+{ // An item dropped while the merge is being judged stays dropped (Codex P2, #149).
+  const s = newState()
+  const base = 'https://example.com/keeper2', url = 'https://example.com/dropped-mid'
+  await dropIn({ url: base }, deps(s, scripted({ distill: distill(), merge_judge: { judgments: [] } }), reader({ [base]: fullRead('Keeper') })))
+  const judge = () => { s.practice_items[1].status = 'dropped'; return { judgments: [{ candidate_id: s.practice_items[0].id, verdict: 'same_idea', confidence: 'high', reason: 'Both say writing shows understanding.' }] } }
+  const r = await dropIn({ url }, deps(s, scripted({ distill: distill(), merge_judge: judge }), reader({ [url]: fullRead('Dropped') })))
+  ok('dropped mid-merge: stays dropped, no merge recorded', !r.merged && s.practice_items[1].status === 'dropped' && !s.practice_item_links.some(l => l.kind === 'merged_into'))
+}
 { // Reddit links with a query still read the thread's JSON (Codex P2, #127).
   const { redditJsonUrl } = await import(P + 'read/fetch.ts')
   ok('reddit: a query on the link goes after .json', redditJsonUrl('https://reddit.com/r/daddit/comments/abc/title?sort=top') === 'https://reddit.com/r/daddit/comments/abc/title.json?sort=top&raw_json=1')

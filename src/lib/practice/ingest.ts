@@ -219,8 +219,11 @@ export async function dropIn(input: DropIn, deps: Deps): Promise<DropInResult> {
 
     const dec = outcome.decision
     if (dec.action === 'merge' && canTransition(item.status, 'merged', 'system', readState).ok) {
-      const { error } = await db.from('practice_items').update({ status: 'merged', merged_into: dec.into }).eq('id', item.id)
-      if (!error) {
+      // Only while it still has the status judged above: the dad may have
+      // dropped or started it during the model call.
+      const { data: filed, error } = await db.from('practice_items').update({ status: 'merged', merged_into: dec.into })
+        .eq('id', item.id).eq('status', item.status).select('id').maybeSingle()
+      if (!error && filed) {
         merged = { into: dec.into, reason: dec.reason }
         links.push({ other: dec.into, kind: 'merged_into', reason: dec.reason, confidence: 'high' })
       }
