@@ -45,6 +45,7 @@ const SUITES = [
   ['autoreg carry', 'autoreg-carry.mjs'],
   ['audible (FOR-493)', 'audible.mjs'],
   ['session lookup', 'session-lookup.mjs'],
+  ['Quick Start sets (FOR-510)', 'quick-start-sets.mjs'],
   ['training analytics', 'analytics-check.mjs'],
   ['onboarding reachability', 'onboarding-check.mjs'],
   ['the 4-set ceiling', 'set-ceiling.mjs'],
@@ -58,6 +59,7 @@ const SUITES = [
   // root it was never compiled while every source-reading check passed.
   ['middleware wired', 'middleware-wired.mjs'],
   ['stripe webhook', 'stripe-webhook.mjs'],
+  ['stripe checkout (FOR-298)', 'stripe-checkout.mjs'],
   ['week shape', 'week-shape.mjs'],
   ['design system', 'design-system.mjs'],
   ['adherence (FOR-228)', 'adherence.mjs'],
@@ -74,6 +76,7 @@ const SUITES = [
   // A trained session shows what it was trained under, whatever buildDay now
   // returns — its own suite, so a revert of the rule cannot take its check (FOR-248).
   ['session plan (FOR-248)', 'session-plan.mjs'],
+  ['set logging (FOR-508, FOR-509)', 'set-logging.mjs'],
   // A dead hook and an empty queue used to look identical — its own suite, so a
   // revert of the logging cannot take the check that would catch it (FOR-246).
   ['bus observability (FOR-246)', 'bus-observability.mjs'],
