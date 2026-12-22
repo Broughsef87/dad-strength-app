@@ -152,6 +152,26 @@ export default function Settings() {
         'brotherhood_contacts',
         'user_recovery_checks',
         'user_learning',
+        'user_max_history',
+        'user_objective_presets',
+        'fuel_meals',
+        'fuel_household',
+        'fuel_plans',
+        'fuel_lists',
+        'fuel_staples',
+        'practice_sources',
+        'practice_items',
+        'practice_item_links',
+        'practice_practices',
+        'practice_practice_items',
+        'practice_stack',
+        'practice_stack_events',
+        'practice_profile',
+        'practice_reading',
+        'practice_plans',
+        'practice_reviews',
+        'practice_checkins',
+        'practice_source_text',
       ] as const
 
       const results = await Promise.all(
@@ -168,6 +188,7 @@ export default function Settings() {
         account_email: user.email,
       }
       tables.forEach((t, i) => {
+        if (results[i].error) throw new Error(`Could not export ${t}: ${results[i].error.message}`)
         payload[t] = results[i].data ?? []
       })
 

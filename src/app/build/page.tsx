@@ -83,6 +83,10 @@ export default function BuildPage() {
       const { error: progErr } = await supabase.from('user_programs').upsert({
         user_id: user.id,
         program_slug: selected.slug,
+        // A changed value marks a start or restart; the database replaces it
+        // with its own clock (20261220_program_started_at_db_clock.sql). A fast
+        // phone clock would otherwise stamp it after the first workout's
+        // created_at, and that workout would fall outside the run.
         started_at: new Date().toISOString(),
         current_week: 1,
         status: 'active',

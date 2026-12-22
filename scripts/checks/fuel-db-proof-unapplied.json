@@ -198,6 +198,10 @@
       "reason": "Training session completion and undo touch only program and workout tables (FOR-493)."
     },
     {
+      "file": "20261220_program_started_at_db_clock.sql",
+      "reason": "not a Fuel migration — it sets user_programs.started_at from the database clock"
+    },
+    {
       "file": "20261220_checkout_lease.sql",
       "reason": "Checkout serialisation touches only a checkout_leases table and its two functions, no fuel_ table (FOR-298)."
     }

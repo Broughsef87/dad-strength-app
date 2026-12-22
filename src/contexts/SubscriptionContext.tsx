@@ -34,6 +34,9 @@ export function SubscriptionProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const supabase = createClient()
 
+    // Whose status is on screen, so a failed refresh can leave it standing.
+    let loadedFor: string | null = null
+
     const load = async () => {
       const { data: { user } } = await supabase.auth.getUser()
       if (!user) {
@@ -41,11 +44,16 @@ export function SubscriptionProvider({ children }: { children: ReactNode }) {
         return
       }
 
-      const { data: profile } = await supabase
+      const { data: profile, error } = await supabase
         .from('user_profiles')
         .select(PRO_FIELDS)
         .eq('id', user.id)
         .maybeSingle()
+
+      // A failed read is not "free": dropping to it would lock a paying dad out
+      // and unmount what he was editing.
+      if (error && loadedFor === user.id) return
+      if (!error) loadedFor = user.id
 
       const isFounder = profile?.founder_pass === true
       const isPro = hasPro(profile)
@@ -61,12 +69,18 @@ export function SubscriptionProvider({ children }: { children: ReactNode }) {
 
     load()
 
-    // Refresh on auth state change (login/logout)
+    // Refresh on auth state change (login/logout), and when the tab is shown
+    // again, so a webhook that landed while the page was open is picked up.
     const { data: { subscription } } = supabase.auth.onAuthStateChange(() => {
       load()
     })
+    const onVisible = () => { if (document.visibilityState === 'visible') load() }
+    document.addEventListener('visibilitychange', onVisible)
 
-    return () => subscription.unsubscribe()
+    return () => {
+      subscription.unsubscribe()
+      document.removeEventListener('visibilitychange', onVisible)
+    }
   }, [])
 
   return (

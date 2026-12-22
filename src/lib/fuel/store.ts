@@ -210,8 +210,8 @@ export async function loadHousehold(db: Db, userId: string): Promise<{ household
   }
 }
 
-export async function saveHousehold(db: Db, userId: string, h: Household) {
-  return db.from('fuel_household').upsert({
+export async function saveHousehold(db: Db, userId: string, h: Household, expectedUpdatedAt?: string | null, expectedInventory?: Household['inventory']) {
+  const row = {
     user_id: userId,
     people_count: h.people_count,
     nights_per_week: h.nights_per_week,
@@ -222,7 +222,24 @@ export async function saveHousehold(db: Db, userId: string, h: Household) {
     inventory: h.inventory,
     store_section_order: h.store_section_order,
     updated_at: new Date().toISOString(),
-  }, { onConflict: 'user_id' })
+  }
+  // A settings page that loaded an older row must not write its inventory
+  // over a newer count from another device. "Have it" leaves updated_at
+  // unchanged, so the inventory this page loaded is checked as well.
+  if (expectedUpdatedAt || expectedInventory) {
+    let query = db.from('fuel_household').update(row).eq('user_id', userId)
+    if (expectedUpdatedAt) query = query.eq('updated_at', expectedUpdatedAt)
+    if (expectedInventory) query = query.eq('inventory', JSON.stringify(expectedInventory))
+    const { data, error } = await query.select('updated_at').maybeSingle()
+    if (error) return { error, updatedAt: null }
+    if (!data) return { error: { message: 'Fuel settings were changed somewhere else since this page loaded — reload, then save again' }, updatedAt: null }
+    return { error: null, updatedAt: typeof data.updated_at === 'string' ? data.updated_at : row.updated_at }
+  }
+  // No household was loaded, so this is the first save: insert, never upsert.
+  // If another tab saved first, the primary key refuses this one.
+  const saved = await db.from('fuel_household').insert(row).select('updated_at').maybeSingle()
+  if (saved.error?.code === '23505') return { error: { message: 'Fuel settings were changed somewhere else since this page loaded — reload, then save again' }, updatedAt: null }
+  return { error: saved.error, updatedAt: typeof saved.data?.updated_at === 'string' ? saved.data.updated_at : row.updated_at }
 }
 
 /**

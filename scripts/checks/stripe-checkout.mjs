@@ -179,7 +179,7 @@ await check('profile error stops before any Stripe write', async () => {
   assert.deepEqual([state.customers, state.creates, state.expires], [[], [], []])
 })
 
-for (const patch of [{ founder_pass: true }, { subscription_tier: 'pro' }]) {
+for (const patch of [{ founder_pass: true }, { subscription_tier: 'pro', subscription_status: 'active' }]) {
   await check('existing premium block ' + Object.keys(patch)[0], async () => {
     const { state, buy } = fake()
     Object.assign(state.profile, patch)
@@ -200,17 +200,31 @@ for (const fail of ['row', 'link', 'readLink']) {
 }
 
 for (const status of ['active', 'trialing', 'past_due', 'unpaid', 'incomplete', 'paused']) {
-  await check('live ' + status + ' beyond the first page blocks subscriptions but allows a Pass', async () => {
-    const { state, buy, open, add } = fake()
+  await check('live ' + status + ' beyond the first page blocks a subscription and a Pass', async () => {
+    const { state, buy, add } = fake()
     state.subs = [{ id: 'a', status: 'canceled' }, { id: 'b', status: 'incomplete_expired' }, { id: 'c', status }]
     add('monthly', 'complete').subscription = 'c'
     refused(await buy(), 409)
     assert.equal(state.creates.length, 0)
-    opened(await buy('founder'), open()[0])
-    assert.equal(open()[0].mode, 'payment')
+    refused(await buy('founder'), 409)
+    assert.equal(state.creates.length, 0)
     assert.equal(state.subs[2].status, status)
   })
 }
+
+await check('expired grace is not premium: an open past_due subscription still refuses, an ended one does not', async () => {
+  const { state, buy, open } = fake()
+  const past = { subscription_tier: 'pro', subscription_status: 'past_due' }
+  Object.assign(state.profile, past, { grace_until: '2099-01-01T00:00:00Z' })
+  refused(await buy(), 400)
+  state.profile.grace_until = '2020-01-01T00:00:00Z'
+  state.subs = [{ id: 'a', status: 'past_due' }]
+  refused(await buy(), 409)
+  refused(await buy('founder'), 409)
+  assert.equal(state.creates.length, 0)
+  state.subs[0].status = 'canceled'
+  opened(await buy(), open()[0])
+})
 
 await check('terminal subscriptions allow a one-time pass, paid pass blocks even before webhook', async () => {
   const { state, buy, pay, open } = fake()
@@ -610,14 +624,15 @@ await check('an SDK retry replays an expired create response, never a redirect',
   assert.equal(open().length, 0)
 })
 
-await check('completed checkout without visible subscription data blocks only subscriptions', async () => {
-  const { state, stripe, add, pay, buy, open } = fake()
+await check('completed checkout without visible subscription data blocks a subscription and a Pass', async () => {
+  const { state, stripe, add, pay, buy } = fake()
   pay(add('monthly'))
   state.subs = []
   refused(await buy('yearly'))
-  assert.equal(state.creates.length, 0)
+  refused(await buy('founder'))
   stripe.subscriptions.list = reject
-  opened(await buy('founder'), open()[0])
+  refused(await buy('founder'))
+  assert.equal(state.creates.length, 0)
 })
 
 await check('late subscription response cannot sell a plan over a new subscription', async () => {

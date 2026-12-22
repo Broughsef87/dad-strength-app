@@ -158,7 +158,11 @@ function fakeDb(state) {
           return { data: null, error: null }
         }
         const hit = rows.filter(r => filters.every(f => f(r)))
-        if (op === 'update') { hit.forEach(r => Object.assign(r, payload)); return { data: null, error: null } }
+        if (op === 'update') {
+          hit.forEach(r => Object.assign(r, payload))
+          const d = hit.map(r => join(table, r, cols))
+          return { data: single ? d[0] ?? null : d, error: null }
+        }
         const d = hit.slice(0, lim).map(r => join(table, r, cols))
         return { data: single ? d[0] ?? null : d, error: single && !d[0] ? { message: 'none' } : null }
       }
@@ -168,11 +172,13 @@ function fakeDb(state) {
         upsert(p) { op = 'upsert'; payload = p; return b },
         update(p) { op = 'update'; payload = p; return b },
         eq(k, v) { filters.push(r => r[k] === v); return b },
+        contains(k, v) { filters.push(r => Array.isArray(r[k]) && v.every(want => r[k].some(have => have?.kind === want?.kind))); return b },
         is(k, v) { filters.push(r => (r[k] ?? null) === v); return b },
         not(k, _o, v) { filters.push(r => (r[k] ?? null) !== v); return b },
         order(k, o) { filters.sort; return b },
         limit(n) { lim = n; return b },
         single() { single = true; return b },
+        maybeSingle() { single = true; return b },
         then(res, rej) { return Promise.resolve(run()).then(res, rej) },
       }
       return b
@@ -299,6 +305,48 @@ ok('reply: title-only never shows a model reply', replyLines('title_only', 'Only
   ok('retry: the stored text is replaced, not doubled', s.practice_source_text.length === 1)
   const third = await dropIn({ url }, deps(s, m, rd))
   ok('retry: after that it is a duplicate', third.status === 'duplicate' && third.itemId === second.itemId)
+}
+{ // An unreadable retry must not clear the failure or the stored read.
+  const s = newState()
+  const url = 'https://example.com/retry-read'
+  const failed = await dropIn({ url }, deps(s, scripted({ distill: null }), reader({ [url]: fullRead('Retry read') })))
+  ok('unreadable retry: the first drop is flagged', !failed.distilled && s.practice_items[0].flags.some(f => f.kind === 'distill_failed') && s.practice_sources[0].read_state === 'full')
+  const blocked = await dropIn({ url }, deps(s, scripted({ distill: distill() }), reader({}))).then(() => 'ok', e => e.code)
+  ok('unreadable retry: the failed read is refused and the flag stays', blocked === 'db' && s.practice_items[0].flags.some(f => f.kind === 'distill_failed') && s.practice_sources[0].read_state === 'full' && s.practice_items[0].core_ideas.length === 0)
+  const recovered = await dropIn({ url }, deps(s, scripted({ distill: distill(), merge_judge: { judgments: [] } }), reader({ [url]: fullRead('Retry read') })))
+  ok('unreadable retry: a later healthy read recovers the distillation', recovered.status === 'added' && recovered.distilled && s.practice_items[0].core_ideas.length === 1 && !s.practice_items[0].flags.some(f => f.kind === 'distill_failed'))
+}
+{ // A retry that fails again, while another one succeeds, writes nothing (Codex P2, #149).
+  const s = newState()
+  const url = 'https://example.com/retry-race'
+  await dropIn({ url }, deps(s, scripted({ distill: null }), reader({ [url]: fullRead('First') })))
+  // The slow retry reads, then its model call is overtaken by a healthy retry.
+  const slow = deps(s, { model: async () => {
+    await dropIn({ url }, deps(s, scripted({ distill: distill(), merge_judge: { judgments: [] } }), reader({ [url]: fullRead('Winner') })))
+    return null
+  } }, reader({ [url]: { ...fullRead('Loser'), text: words(60) } }))
+  const lost = await dropIn({ url }, slow)
+  const item = s.practice_items[0]
+  ok('retry race: the failed retry leaves the good distillation and its source alone', !lost.distilled && lost.itemId === item.id && item.core_ideas.length === 1 && !item.flags.some(f => f.kind === 'distill_failed') &&
+    s.practice_sources[0].title === 'Winner' && s.practice_source_text.length === 1 && s.practice_source_text[0].body !== words(60))
+}
+{ // Retrying a dropped item distills it but never merges it (Codex P2, #149).
+  const s = newState()
+  const base = 'https://example.com/keeper', url = 'https://example.com/dropped'
+  await dropIn({ url: base }, deps(s, scripted({ distill: distill(), merge_judge: { judgments: [] } }), reader({ [base]: fullRead('Keeper') })))
+  await dropIn({ url }, deps(s, scripted({ distill: null }), reader({ [url]: fullRead('Dropped') })))
+  s.practice_items[1].status = 'dropped'
+  const judge = { judgments: [{ candidate_id: s.practice_items[0].id, verdict: 'same_idea', confidence: 'high', reason: 'Both say writing shows understanding.' }] }
+  const r = await dropIn({ url }, deps(s, scripted({ distill: distill(), merge_judge: judge }), reader({ [url]: fullRead('Dropped') })))
+  ok('retry dropped: distilled, still dropped, not merged', r.distilled && !r.merged && s.practice_items[1].status === 'dropped' && !s.practice_items[1].merged_into)
+}
+{ // An item dropped while the merge is being judged stays dropped (Codex P2, #149).
+  const s = newState()
+  const base = 'https://example.com/keeper2', url = 'https://example.com/dropped-mid'
+  await dropIn({ url: base }, deps(s, scripted({ distill: distill(), merge_judge: { judgments: [] } }), reader({ [base]: fullRead('Keeper') })))
+  const judge = () => { s.practice_items[1].status = 'dropped'; return { judgments: [{ candidate_id: s.practice_items[0].id, verdict: 'same_idea', confidence: 'high', reason: 'Both say writing shows understanding.' }] } }
+  const r = await dropIn({ url }, deps(s, scripted({ distill: distill(), merge_judge: judge }), reader({ [url]: fullRead('Dropped') })))
+  ok('dropped mid-merge: stays dropped, no merge recorded', !r.merged && s.practice_items[1].status === 'dropped' && !s.practice_item_links.some(l => l.kind === 'merged_into'))
 }
 { // Reddit links with a query still read the thread's JSON (Codex P2, #127).
   const { redditJsonUrl } = await import(P + 'read/fetch.ts')

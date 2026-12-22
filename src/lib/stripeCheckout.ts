@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type Stripe from 'stripe'
 import type { createClient } from '../utils/supabase/server'
 import type { createAdminClient } from '../utils/supabase/admin'
+import { hasPro, PRO_FIELDS } from './proStatus'
 
 type Request = {
   user: { id: string; email?: string }
@@ -13,16 +14,12 @@ type Reply = { status: number; body: { url: string } | { error: string } }
 type CreatedRedirect = { createdId: string; redirect: Reply }
 type Admin = ReturnType<typeof createAdminClient>
 
-const columns = 'stripe_customer_id, subscription_tier, founder_pass'
+const columns = `stripe_customer_id, ${PRO_FIELDS}` as const
 const unavailable = { status: 503, body: { error: 'Checkout is unavailable right now. You have not been charged.' } }
 const retry = { status: 503, body: { error: 'Could not confirm checkout. Check your billing status before trying again.' } }
 const premium = { status: 400, body: { error: 'Already a premium member' } }
 const busy = { status: 409, body: { error: 'Another checkout is in progress. Please try again shortly.' } }
 const cleanupFailed = { status: 503, body: { error: 'We could not close the new checkout, so we withheld its link. Check your billing status before trying again.' } }
-
-function isPremium(profile: { founder_pass: boolean | null; subscription_tier: string | null }) {
-  return profile.founder_pass || profile.subscription_tier === 'pro'
-}
 
 async function allPages<T extends { id: string }>(
   list: (after?: string) => Promise<{ data: T[]; has_more: boolean }>,
@@ -116,7 +113,9 @@ async function checkoutWithLease(
     const { data: profile, error } = await supabase.from('user_profiles')
       .select(columns).eq('id', user.id).maybeSingle()
     if (error) return unavailable
-    if (profile && isPremium(profile)) return premium
+    // A stored tier of pro after payment grace has expired is not access, so it
+    // is not "already premium". Stripe's subscriptions decide below.
+    if (hasPro(profile)) return premium
 
     if (profile?.stripe_customer_id) {
       customer = profile.stripe_customer_id
@@ -140,7 +139,7 @@ async function checkoutWithLease(
       const { data: linked, error: readError } = await admin.from('user_profiles')
         .select(columns).eq('id', user.id).maybeSingle()
       if (readError || !linked?.stripe_customer_id) return unavailable
-      if (isPremium(linked)) return premium
+      if (hasPro(linked)) return premium
       customer = linked.stripe_customer_id
     }
   } catch {
@@ -163,8 +162,8 @@ async function checkoutWithLease(
     if (rows.some(s => s.status === 'complete' && s.mode === 'payment' && s.payment_status === 'paid')) {
       return premium
     }
-    // A Founder's Pass is available independently of subscription state.
-    if (mode === 'payment') return
+    // This covers the Founder's Pass too: a lifetime purchase beside a
+    // subscription that can still recover would leave both charging.
     const subs = await allPages(after => stripe.subscriptions.list({
       customer, status: 'all', limit: 100, starting_after: after,
     }))

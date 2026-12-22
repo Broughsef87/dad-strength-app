@@ -221,6 +221,12 @@ async function handle(supabase: Admin, stripe: StripeReader, event: Stripe.Event
     // One-time payment (Founder's Pass)
     case 'checkout.session.completed': {
       const session = event.data.object as Stripe.Checkout.Session
+      // A subscription checkout is enough to sync, even if the later
+      // subscription event never arrives. Otherwise a paid customer stays free.
+      if (session.mode === 'subscription' && session.payment_status === 'paid' && session.customer) {
+        await syncCustomer(supabase, stripe, session.customer as string, session.metadata?.supabase_user_id)
+        return
+      }
       if (session.mode !== 'payment' || session.payment_status !== 'paid') return
       const userId = session.metadata?.supabase_user_id
       if (!userId) {

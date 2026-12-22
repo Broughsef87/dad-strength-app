@@ -97,9 +97,13 @@ export async function dropIn(input: DropIn, deps: Deps): Promise<DropInResult> {
   // drops racing on the same source still end with one item.
   let sourceId: string
   const existing = await findSource(db, canonical, hash)
+  let retryItemId: string | null = null
   if (existing) {
-    const dup = await duplicate(db, existing)
-    if (dup.itemId) return dup
+    const prior = await db.from('practice_items').select('id, flags').eq('source_id', existing).limit(1)
+    const row = Array.isArray(prior.data) ? prior.data[0] : prior.data
+    const failed = Array.isArray(row?.flags) && row.flags.some((f: { kind?: string }) => f?.kind === 'distill_failed')
+    if (row?.id && !failed) return duplicate(db, existing)
+    if (row?.id && failed) retryItemId = row.id
     sourceId = existing
   } else {
     const ins = await db.from('practice_sources')
@@ -118,20 +122,27 @@ export async function dropIn(input: DropIn, deps: Deps): Promise<DropInResult> {
   }
 
   // 2. Read it. A failure is a read state, never a guess (spec 2.2).
+  // A retry reads before it writes. An unreadable retry must leave the
+  // failed item and the stored read state alone, or the next healthy retry
+  // looks like a duplicate and a slower failure can mark a good read unread.
   const read = 'url' in input ? await deps.read(canonical!, type) : pastedResult(input.text)
   const cut = truncate(read.text)
   const readState: ReadState = cut.cut && read.readState === 'full' ? 'partial' : read.readState
   const note = cut.cut && read.readState === 'full' ? 'It was long, so I read the first part.' : read.note
-  await db.from('practice_sources').update({
-    read_state: readState, title: read.title, creator: read.creator, published_at: read.publishedAt,
-  }).eq('id', sourceId)
-
-  if (isRead(readState)) {
-    // upsert: a retried drop re-reads and replaces the text it stored before.
-    await deps.admin.from('practice_source_text').upsert({
-      source_id: sourceId, user_id: userId, body: cut.text, comments: read.comments ?? [], read_note: note, truncated: cut.cut,
-    }, { onConflict: 'source_id' })
+  if (retryItemId && !isRead(readState)) {
+    throw new DropInError('db', 'Couldn\'t read that this time. Try again.')
   }
+  const saveRead = async () => {
+    await db.from('practice_sources').update({
+      read_state: readState, title: read.title, creator: read.creator, published_at: read.publishedAt,
+    }).eq('id', sourceId)
+    if (isRead(readState)) {
+      await deps.admin.from('practice_source_text').upsert({
+        source_id: sourceId, user_id: userId, body: cut.text, comments: read.comments ?? [], read_note: note, truncated: cut.cut,
+      }, { onConflict: 'source_id' })
+    }
+  }
+  if (!retryItemId) await saveRead()
 
   // 3. Distill (model), checked by code. Unread sources skip the model entirely.
   const library = await loadLibrary(db)
@@ -153,22 +164,34 @@ export async function dropIn(input: DropIn, deps: Deps): Promise<DropInResult> {
       check: out => distillProblems(out, cfg),
     })
     if (!d) flags.push({ kind: 'distill_failed' })
+    // A retry that failed again writes nothing: the item is already flagged,
+    // and another retry may have distilled it (and saved its read) meanwhile.
+    // Only the retry that clears the flag may write the source.
+    if (!d && retryItemId) return { status: 'added', itemId: retryItemId, lines: replyLines(readState, note, null), distilled: false }
   }
 
   if (d?.weak_evidence) flags.push({ kind: 'weak_evidence', note: d.weak_evidence })
   if (d?.hype_note) flags.push({ kind: 'hype', note: d.hype_note })
 
-  const itemIns = await db.from('practice_items').insert({
+  const itemRow = {
     user_id: userId, source_id: sourceId, title: read.title, creator: read.creator,
     topic: d?.topic ?? null, secondary_topics: d?.secondary_topics ?? [], core_ideas: d?.core_ideas ?? [],
     practice_what: d?.practice?.what ?? null, practice_when: d?.practice?.when ?? null, practice_how_long: d?.practice?.how_long ?? null,
     flags,
-  }).select(ITEM_COLS).single()
+  }
+  const itemIns = retryItemId
+    ? await db.from('practice_items').update(itemRow).eq('id', retryItemId).contains('flags', [{ kind: 'distill_failed' }]).select(ITEM_COLS).maybeSingle()
+    : await db.from('practice_items').insert(itemRow).select(ITEM_COLS).single()
   if (itemIns.error) {
     // The other drop of this source saved its item first.
     if (itemIns.error.code === '23505') return duplicate(db, sourceId)
     throw new DropInError('db', 'Couldn\'t save that. Try again.')
   }
+  // A slower retry that failed must not erase a distillation that already landed.
+  if (retryItemId && !itemIns.data) return duplicate(db, sourceId)
+  // The source is updated only after this retry owns the item, so a losing
+  // retry cannot overwrite a successful read with unreadable.
+  if (retryItemId) await saveRead()
   const item = toItem(itemIns.data as unknown as ItemRow)
 
   // 4. Merge (spec 4). Code shortlists, the model judges, code decides and applies.
@@ -195,9 +218,12 @@ export async function dropIn(input: DropIn, deps: Deps): Promise<DropInResult> {
     for (const c of outcome.contradictions) links.push({ other: c.otherId, kind: 'contradicts', reason: c.reason, confidence: conf(c.otherId) })
 
     const dec = outcome.decision
-    if (dec.action === 'merge' && canTransition('inbox', 'merged', 'system', readState).ok) {
-      const { error } = await db.from('practice_items').update({ status: 'merged', merged_into: dec.into }).eq('id', item.id)
-      if (!error) {
+    if (dec.action === 'merge' && canTransition(item.status, 'merged', 'system', readState).ok) {
+      // Only while it still has the status judged above: the dad may have
+      // dropped or started it during the model call.
+      const { data: filed, error } = await db.from('practice_items').update({ status: 'merged', merged_into: dec.into })
+        .eq('id', item.id).eq('status', item.status).select('id').maybeSingle()
+      if (!error && filed) {
         merged = { into: dec.into, reason: dec.reason }
         links.push({ other: dec.into, kind: 'merged_into', reason: dec.reason, confidence: 'high' })
       }

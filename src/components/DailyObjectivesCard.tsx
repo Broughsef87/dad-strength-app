@@ -220,6 +220,7 @@ export default function DailyObjectivesCard({ bare = false, onProgress }: {
    */
   const toggle = async (i: number) => {
     if (!locked || saving || !listDay) return
+    if (localDay() !== listDay) { window.location.reload(); return }
     const next = [...completed]
     next[i] = !next[i]
     setUnsaved((u) => u.filter((t) => t !== 'tick'))
@@ -248,6 +249,7 @@ export default function DailyObjectivesCard({ bare = false, onProgress }: {
   const addLine = async () => {
     const text = (adding ?? '').trim()
     if (!text || !locked || saving || !listDay) return
+    if (localDay() !== listDay) { window.location.reload(); return }
     setUnsaved((u) => u.filter((t) => t !== 'add'))
     setSaving(true)
     gate.claim()
