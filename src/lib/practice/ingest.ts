@@ -164,6 +164,10 @@ export async function dropIn(input: DropIn, deps: Deps): Promise<DropInResult> {
       check: out => distillProblems(out, cfg),
     })
     if (!d) flags.push({ kind: 'distill_failed' })
+    // A retry that failed again writes nothing: the item is already flagged,
+    // and another retry may have distilled it (and saved its read) meanwhile.
+    // Only the retry that clears the flag may write the source.
+    if (!d && retryItemId) return { status: 'added', itemId: retryItemId, lines: replyLines(readState, note, null), distilled: false }
   }
 
   if (d?.weak_evidence) flags.push({ kind: 'weak_evidence', note: d.weak_evidence })
@@ -214,7 +218,7 @@ export async function dropIn(input: DropIn, deps: Deps): Promise<DropInResult> {
     for (const c of outcome.contradictions) links.push({ other: c.otherId, kind: 'contradicts', reason: c.reason, confidence: conf(c.otherId) })
 
     const dec = outcome.decision
-    if (dec.action === 'merge' && canTransition('inbox', 'merged', 'system', readState).ok) {
+    if (dec.action === 'merge' && canTransition(item.status, 'merged', 'system', readState).ok) {
       const { error } = await db.from('practice_items').update({ status: 'merged', merged_into: dec.into }).eq('id', item.id)
       if (!error) {
         merged = { into: dec.into, reason: dec.reason }

@@ -316,6 +316,30 @@ ok('reply: title-only never shows a model reply', replyLines('title_only', 'Only
   const recovered = await dropIn({ url }, deps(s, scripted({ distill: distill(), merge_judge: { judgments: [] } }), reader({ [url]: fullRead('Retry read') })))
   ok('unreadable retry: a later healthy read recovers the distillation', recovered.status === 'added' && recovered.distilled && s.practice_items[0].core_ideas.length === 1 && !s.practice_items[0].flags.some(f => f.kind === 'distill_failed'))
 }
+{ // A retry that fails again, while another one succeeds, writes nothing (Codex P2, #149).
+  const s = newState()
+  const url = 'https://example.com/retry-race'
+  await dropIn({ url }, deps(s, scripted({ distill: null }), reader({ [url]: fullRead('First') })))
+  // The slow retry reads, then its model call is overtaken by a healthy retry.
+  const slow = deps(s, { model: async () => {
+    await dropIn({ url }, deps(s, scripted({ distill: distill(), merge_judge: { judgments: [] } }), reader({ [url]: fullRead('Winner') })))
+    return null
+  } }, reader({ [url]: { ...fullRead('Loser'), text: words(60) } }))
+  const lost = await dropIn({ url }, slow)
+  const item = s.practice_items[0]
+  ok('retry race: the failed retry leaves the good distillation and its source alone', !lost.distilled && lost.itemId === item.id && item.core_ideas.length === 1 && !item.flags.some(f => f.kind === 'distill_failed') &&
+    s.practice_sources[0].title === 'Winner' && s.practice_source_text.length === 1 && s.practice_source_text[0].body !== words(60))
+}
+{ // Retrying a dropped item distills it but never merges it (Codex P2, #149).
+  const s = newState()
+  const base = 'https://example.com/keeper', url = 'https://example.com/dropped'
+  await dropIn({ url: base }, deps(s, scripted({ distill: distill(), merge_judge: { judgments: [] } }), reader({ [base]: fullRead('Keeper') })))
+  await dropIn({ url }, deps(s, scripted({ distill: null }), reader({ [url]: fullRead('Dropped') })))
+  s.practice_items[1].status = 'dropped'
+  const judge = { judgments: [{ candidate_id: s.practice_items[0].id, verdict: 'same_idea', confidence: 'high', reason: 'Both say writing shows understanding.' }] }
+  const r = await dropIn({ url }, deps(s, scripted({ distill: distill(), merge_judge: judge }), reader({ [url]: fullRead('Dropped') })))
+  ok('retry dropped: distilled, still dropped, not merged', r.distilled && !r.merged && s.practice_items[1].status === 'dropped' && !s.practice_items[1].merged_into)
+}
 { // Reddit links with a query still read the thread's JSON (Codex P2, #127).
   const { redditJsonUrl } = await import(P + 'read/fetch.ts')
   ok('reddit: a query on the link goes after .json', redditJsonUrl('https://reddit.com/r/daddit/comments/abc/title?sort=top') === 'https://reddit.com/r/daddit/comments/abc/title.json?sort=top&raw_json=1')

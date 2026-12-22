@@ -58,8 +58,10 @@ export async function POST(req: NextRequest) {
     // subscription and the Founder's Pass: a lifetime purchase while the
     // old subscription is still open can leave both charging.
     if (customerId) {
-      const open = await stripe.subscriptions.list({ customer: customerId, status: 'all', limit: 20 })
-      const blocking = open.data.find((s) => ['active', 'trialing', 'past_due', 'unpaid', 'incomplete'].includes(s.status))
+      // Every page: a customer with many ended subscriptions can still have an
+      // older one open behind them.
+      const subs = await stripe.subscriptions.list({ customer: customerId, status: 'all', limit: 100 }).autoPagingToArray({ limit: 10_000 })
+      const blocking = subs.some((s) => s.status !== 'canceled' && s.status !== 'incomplete_expired')
       if (blocking) {
         return NextResponse.json({
           error: 'This membership already has a subscription. Update the card in billing instead of starting another one.',

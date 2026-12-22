@@ -8,7 +8,9 @@ returns trigger
 language plpgsql
 as $$
 begin
-  if tg_op = 'INSERT' or new.program_slug is distinct from old.program_slug then
+  -- A changed started_at is a restart, including of the same program.
+  if tg_op = 'INSERT' or new.program_slug is distinct from old.program_slug
+     or new.started_at is distinct from old.started_at then
     new.started_at = now();
   end if;
   return new;

@@ -235,7 +235,10 @@ export async function saveHousehold(db: Db, userId: string, h: Household, expect
     if (!data) return { error: { message: 'Fuel settings were changed somewhere else since this page loaded — reload, then save again' }, updatedAt: null }
     return { error: null, updatedAt: typeof data.updated_at === 'string' ? data.updated_at : row.updated_at }
   }
-  const saved = await db.from('fuel_household').upsert(row, { onConflict: 'user_id' }).select('updated_at').maybeSingle()
+  // No household was loaded, so this is the first save: insert, never upsert.
+  // If another tab saved first, the primary key refuses this one.
+  const saved = await db.from('fuel_household').insert(row).select('updated_at').maybeSingle()
+  if (saved.error?.code === '23505') return { error: { message: 'Fuel settings were changed somewhere else since this page loaded — reload, then save again' }, updatedAt: null }
   return { error: saved.error, updatedAt: typeof saved.data?.updated_at === 'string' ? saved.data.updated_at : row.updated_at }
 }
 

@@ -26,30 +26,30 @@ export default function WorkoutSummaryOverlay({
   const [note, setNote] = useState('');
   const [noteSaved, setNoteSaved] = useState(false);
   const [savingNote, setSavingNote] = useState(false);
+  const [noteFailed, setNoteFailed] = useState(false);
 
   const handleSaveNote = async () => {
     if (!note.trim() || !userId || !workoutId) return;
     setSavingNote(true);
+    setNoteFailed(false);
     try {
-      const today = new Date().toISOString().split('T')[0];
+      // The column is on user_profiles (20260823_reconcile_prod_drift.sql),
+      // one entry per workout. The owner-only policy keeps notes private.
       const { data: existing, error: readError } = await supabase
-        .from('daily_checkins')
+        .from('user_profiles')
         .select('workout_notes')
-        .eq('user_id', userId)
-        .eq('date', today)
+        .eq('id', userId)
         .maybeSingle();
       if (readError) throw readError;
       const notes = { ...(existing?.workout_notes || {}), [workoutId]: note };
       const { error: writeError } = await supabase
-        .from('daily_checkins')
-        .upsert(
-          { user_id: userId, date: today, workout_notes: notes, updated_at: new Date().toISOString() },
-          { onConflict: 'user_id,date' }
-        );
+        .from('user_profiles')
+        .upsert({ id: userId, workout_notes: notes }, { onConflict: 'id' });
       if (writeError) throw writeError;
       setNoteSaved(true);
     } catch (err) {
       console.error('Failed to save note:', err);
+      setNoteFailed(true);
     } finally {
       setSavingNote(false);
     }
@@ -130,6 +130,9 @@ export default function WorkoutSummaryOverlay({
                   >
                     {savingNote ? 'Saving...' : 'Save Note'}
                   </button>
+                )}
+                {noteFailed && !noteSaved && (
+                  <p role="alert" className="text-xs text-muted-foreground">Your note didn&apos;t save. Try again.</p>
                 )}
               </div>
 
