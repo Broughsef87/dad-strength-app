@@ -4,29 +4,75 @@ type Input = { id?: string; name: string; sets: number; reps: string }
 export type Exercise = ReturnType<typeof prepareExercises>[number]
 type Log = { id?: string; weight: string; reps: string; completed?: boolean; dirty?: boolean }
 export type Logs = Record<string, Log>
+type Draft = { logs: Logs; timer: number; timerRunning: boolean; isGraceMode: boolean }
+const scopeKey = (userId: string, workoutId: string) => JSON.stringify([userId, workoutId])
 
-// Keep timer ticks and set acknowledgements writing the same current snapshot.
-export function openWorkoutDraft(workoutId: string, getStorage = () => localStorage) {
-  const key = `workout-state-${workoutId}`
-  let state = { logs: {} as Logs, timer: 0, timerRunning: false, isGraceMode: false }
-  try {
-    const saved = JSON.parse(getStorage().getItem(key) || '{}')
-    state.logs = saved.logs || {}
-    state.timer = saved.timer || 0
-    state.isGraceMode = !!saved.isGraceMode
-  } catch {
-    // Storage can be absent, denied, or contain an unreadable draft.
-  }
-  function save(changes: Partial<typeof state>) {
-    state = { ...state, ...changes }
+export function createQuickStartTab(getStorage = () => localStorage) {
+  const unsavedDrafts = new Map<string, Draft>()
+  const active = new Map<string, () => Promise<void>>()
+
+  // Keep timer ticks and set acknowledgements writing the same current snapshot.
+  function openWorkoutDraft(userId: string, workoutId: string) {
+    const key = `workout-state-${scopeKey(userId, workoutId)}`
+    let state: Draft = { logs: {}, timer: 0, timerRunning: false, isGraceMode: false }
     try {
-      getStorage().setItem(key, JSON.stringify({ ...state, lastUpdated: Date.now() }))
+      // Existing drafts predate user-scoped keys. The page verifies ownership first.
+      const saved = unsavedDrafts.get(key) ?? JSON.parse(
+        getStorage().getItem(key) ?? getStorage().getItem(`workout-state-${workoutId}`) ?? '{}')
+      state.logs = saved.logs || {}
+      state.timer = saved.timer || 0
+      state.isGraceMode = !!saved.isGraceMode
     } catch {
-      // Keep edits and retries working in memory.
+      // Storage can be absent, denied, or contain an unreadable draft.
     }
+    function save(changes: Partial<Draft>) {
+      state = { ...state, ...changes }
+      try {
+        getStorage().setItem(key, JSON.stringify({ ...state, lastUpdated: Date.now() }))
+        unsavedDrafts.delete(key)
+      } catch {
+        // Keep the latest edit or acknowledgement across navigation in this tab.
+        unsavedDrafts.set(key, state)
+      }
+    }
+    return { initial: state, save }
   }
-  return { initial: state, save }
+
+  function openQuickStart(db: SupabaseClient, userId: string, workoutId: string,
+    exercises: Exercise[], onSetError: (failed: boolean) => void, onLogsChange: (logs: Logs) => void) {
+    const key = scopeKey(userId, workoutId)
+    const previous = active.get(key)?.()
+    let disposed = false
+    const ready = (async () => {
+      // Wait even through a mount that was itself disposed while waiting.
+      await previous
+      if (disposed) return
+      const { initial, save } = openWorkoutDraft(userId, workoutId)
+      const player = await createQuickStart(db, userId, workoutId, exercises, initial.logs,
+        failed => { if (!disposed) onSetError(failed) },
+        logs => {
+          // Persist late acknowledgements before the next restore, without notifying the old UI.
+          save({ logs })
+          if (!disposed) onLogsChange(logs)
+        }, () => disposed)
+      if (disposed) return
+      const saveDraft = (changes: Partial<Draft>) => { if (!disposed) save(changes) }
+      return { initial, player, saveDraft }
+    })()
+    async function dispose() {
+      disposed = true
+      // Restore failures reach the caller via ready and have no writes to drain.
+      const session = await ready.catch(() => undefined)
+      await session?.player.drain()
+      if (active.get(key) === dispose) active.delete(key)
+    }
+    active.set(key, dispose)
+    return { ready, dispose }
+  }
+  return { openWorkoutDraft, openQuickStart }
 }
+
+export const { openQuickStart } = createQuickStartTab()
 
 export function prepareExercises(inputs: Input[]) {
   const ids = new Set<string>()
@@ -73,7 +119,8 @@ function savedLog(row: SavedRow): Log {
 }
 
 export async function createQuickStart(db: SupabaseClient, userId: string, workoutId: string,
-  exercises: Exercise[], initial: Logs, onSetError: (failed: boolean) => void, onLogsChange?: (logs: Logs) => void) {
+  exercises: Exercise[], initial: Logs, onSetError: (failed: boolean) => void, onLogsChange?: (logs: Logs) => void,
+  disposed = () => false) {
   const scope = { user_id: userId, workout_id: workoutId }
   // Both restore and save use the lowest id when a set has duplicate rows.
   const { data: rows, error } = await db.from('workout_logs')
@@ -104,10 +151,10 @@ export async function createQuickStart(db: SupabaseClient, userId: string, worko
   }
   onLogsChange?.(logs)
   onSetError(failed.size > 0)
-  let locked = false
+  let finishing: ReturnType<typeof complete> | undefined
   const pending = new Map<string, Promise<void>>()
 
-  async function save(ex: Exercise, index: number, log: Log): Promise<Log> {
+  async function save(ex: Exercise, index: number, log: Log): Promise<Log | undefined> {
     const where = { ...scope, exercise_name: ex.name, set_number: setNumber(ex, index) }
     const columns = 'id, weight_lbs, reps, completed'
     const lookup = async () => {
@@ -120,12 +167,15 @@ export async function createQuickStart(db: SupabaseClient, userId: string, worko
     const matches = (row: SavedRow) => row.weight_lbs === fields.weight_lbs &&
       row.reps === fields.reps && row.completed === fields.completed
     let row = await lookup()
+    if (disposed()) return
     if (!row) {
       const { data, error } = await db.from('workout_logs')
         .insert({ id: log.id, ...where, ...fields }).select(columns).single()
       if (!error && data?.id && data.id === log.id && matches(data)) return { ...log, dirty: false }
       if (error?.code !== '23505') throw new Error('Set insert failed')
+      if (disposed()) return
       row = await lookup()
+      if (disposed()) return
       if (!row) throw error
     }
     // An untouched draft is insert-only. Another device (or a delayed insert)
@@ -144,10 +194,11 @@ export async function createQuickStart(db: SupabaseClient, userId: string, worko
     const log = logs[key]
     const previous = pending.get(key) ?? Promise.resolve()
     pending.set(key, previous.then(async () => {
+      if (disposed()) return
       try {
         const confirmed = await save(ex, index, log)
         // A queued newer edit owns the draft even if this request succeeded.
-        if (logs[key] !== log) return
+        if (!confirmed || logs[key] !== log) return
         logs = { ...logs, [key]: confirmed }
         onLogsChange?.(logs)
         missingDrafts.delete(key)
@@ -160,7 +211,7 @@ export async function createQuickStart(db: SupabaseClient, userId: string, worko
   }
 
   function change(ex: Exercise, index: number, field?: 'weight' | 'reps', value = '') {
-    if (locked) return logs
+    if (finishing || disposed()) return logs
     const key = setKey(ex, index)
     const prior = logs[key] ?? { weight: '', reps: '' }
     // Include the retry id in the draft before starting the first write.
@@ -178,9 +229,14 @@ export async function createQuickStart(db: SupabaseClient, userId: string, worko
   }
 
   async function finish() {
-    if (locked) return 'busy'
-    locked = true
+    if (finishing || disposed()) return 'busy'
+    finishing = complete()
+    return finishing
+  }
+
+  async function complete() {
     await Promise.all(pending.values())
+    if (disposed()) return 'busy'
     for (const ex of exercises) {
       for (let i = 0; i < ex.sets; i++) {
         const key = setKey(ex, i)
@@ -188,8 +244,9 @@ export async function createQuickStart(db: SupabaseClient, userId: string, worko
       }
     }
     await Promise.all(pending.values())
+    if (disposed()) return 'busy'
     if (failed.size) {
-      locked = false
+      finishing = undefined
       return 'sets'
     }
     try {
@@ -200,9 +257,13 @@ export async function createQuickStart(db: SupabaseClient, userId: string, worko
     } catch {
       // A rejected request and an unconfirmed update both leave Finish available.
     }
-    locked = false
+    finishing = undefined
     return 'status'
   }
 
-  return { change, finish, getLogs: () => logs }
+  function drain() {
+    return Promise.all([finishing, ...pending.values()])
+  }
+
+  return { change, finish, getLogs: () => logs, drain }
 }

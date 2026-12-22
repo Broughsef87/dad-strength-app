@@ -1,6 +1,6 @@
 // FOR-510. Run the player's write and finish paths against an in-memory Supabase fake.
 import assert from 'node:assert/strict'
-import { prepareExercises, createQuickStart, openWorkoutDraft, summarizeSets } from '../../src/lib/quickStart.ts'
+import { prepareExercises, createQuickStart, createQuickStartTab, summarizeSets } from '../../src/lib/quickStart.ts'
 
 const exercises = prepareExercises([
   { id: 'a', name: 'Row', sets: 2 },
@@ -16,9 +16,9 @@ const failure = { error: { code: 'offline' }, data: null }
 const empty = { error: null, data: null }
 const tick = () => new Promise(resolve => setImmediate(resolve))
 
-async function setup(initial = {}, rows = [], before, onLogsChange) {
+function database(rows = [], before) {
   const workout = { id: 'w', user_id: 'u', status: 'active' }
-  const calls = [], errors = []
+  const calls = []
   const db = {
     before,
     from(table) {
@@ -59,8 +59,14 @@ async function setup(initial = {}, rows = [], before, onLogsChange) {
       return query
     },
   }
-  const player = await createQuickStart(db, 'u', 'w', exercises, initial, failed => errors.push(failed), onLogsChange)
-  return { ...player, rows, workout, calls, errors, db }
+  return { rows, workout, calls, db }
+}
+
+async function setup(initial = {}, rows = [], before, onLogsChange) {
+  const s = database(rows, before)
+  const errors = []
+  const player = await createQuickStart(s.db, 'u', 'w', exercises, initial, failed => errors.push(failed), onLogsChange)
+  return { ...player, ...s, errors }
 }
 
 {
@@ -222,13 +228,173 @@ const reload = logs => JSON.parse(JSON.stringify(logs))
 function device(getStorage) {
   const items = new Map()
   const storage = { getItem: key => items.get(key), setItem: (key, value) => items.set(key, value) }
-  const open = () => openWorkoutDraft('w', getStorage ?? (() => storage))
+  const { openWorkoutDraft, openQuickStart } = createQuickStartTab(getStorage ?? (() => storage))
+  const open = () => openWorkoutDraft('u', 'w')
   async function start(rows, before) {
     const draft = open()
     const player = await setup(draft.initial.logs, rows, before, logs => draft.save({ logs }))
     return { ...player, draft }
   }
-  return { open, start }
+  return { open, start, openQuickStart }
+}
+
+// Client-side navigation keeps the same tab, storage and database. Use the
+// page's actual open/cleanup boundary, including cleanup before ready resolves.
+function tab(getStorage) {
+  const s = database([{ ...prior }])
+  const { openQuickStart } = device(getStorage)
+  function mount(user = 'u', workout = 'w') {
+    const errors = [], changes = []
+    const page = openQuickStart(s.db, user, workout, exercises,
+      failed => errors.push(failed), logs => changes.push(logs))
+    return { ...page, errors, changes }
+  }
+  return { ...s, mount }
+}
+
+// Leave before the first lookup, during it, during the update, or with 135
+// queued behind a different weight that has already been sent.
+for (const stage of ['queued', 'lookup', 'update', 'behind']) {
+  const s = tab()
+  const a = s.mount()
+  const { player: old } = await a.ready
+  let release
+  const held = new Promise(resolve => { release = resolve })
+  const inFlight = stage !== 'queued'
+  const sent = stage === 'update' || stage === 'behind'
+  s.db.before = ({ action }) => action === (stage === 'lookup' ? 'read' : 'update') ? held : undefined
+  old.change(row, 0, 'weight', stage === 'behind' ? '130' : '135')
+  if (inFlight) await tick()
+  if (stage === 'behind') old.change(row, 0, 'weight', '135')
+  assert.equal(s.calls.some(c => c.action === 'update'), sent)
+  const changesBeforeLeaving = a.changes.length
+  const leaving = a.dispose()
+  const b = s.mount()
+  await tick()
+  assert.equal(s.calls.filter(c => c.action === 'load').length, inFlight ? 1 : 2)
+  assert.equal(s.calls.filter(c => c.action === 'read').length, inFlight ? 1 : 0)
+  if (inFlight) release()
+  const { player } = await b.ready
+  s.db.before = null
+  assert.equal(player.getLogs()['a-0'].weight, '135')
+  assert.equal(b.errors.at(-1), stage !== 'update')
+  assert.equal(s.rows[0].weight_lbs, stage === 'behind' ? 130 : sent ? 135 : 120)
+  player.change(row, 0, 'weight', '140')
+  assert.equal(await player.finish(), 'saved')
+  await leaving
+  old.change(row, 0, 'weight', '150')
+  await tick()
+  assert.equal(a.changes.length, changesBeforeLeaving)
+  assert.deepEqual(a.errors, [false])
+  assert.equal(s.rows[0].weight_lbs, 140)
+  assert.equal(s.calls.at(-1).action, 'finish')
+  assert.equal(s.workout.status, 'completed')
+  await b.dispose()
+}
+
+for (const getStorage of [undefined, () => { throw Error('denied') }]) {
+  const s = tab(getStorage)
+  const a = s.mount()
+  const { player } = await a.ready
+  s.db.before = ({ action }) => action === 'update' ? failure : undefined
+  player.change(row, 0, 'weight', '135')
+  await tick()
+  assert.equal(a.errors.at(-1), true)
+  await a.dispose()
+  const b = s.mount()
+  const reopened = await b.ready
+  assert.equal(reopened.player.getLogs()['a-0'].weight, '135')
+  assert.equal(b.errors.at(-1), true)
+  assert.equal(await reopened.player.finish(), 'sets')
+  assert.equal(s.workout.status, 'active')
+  s.db.before = null
+  assert.equal(await reopened.player.finish(), 'saved')
+  assert.equal(s.rows[0].weight_lbs, 135)
+  assert.equal(b.errors.at(-1), false)
+  await b.dispose()
+}
+
+// StrictMode cleanup/remount and unrelated scopes during a pending save.
+{
+  const s = tab()
+  const abandoned = s.mount()
+  void abandoned.dispose()
+  const a = s.mount()
+  const { player, saveDraft } = await a.ready
+  assert.deepEqual(abandoned.changes, [])
+  assert.deepEqual(abandoned.errors, [])
+  let release
+  const held = new Promise(resolve => { release = resolve })
+  s.db.before = ({ action }) => action === 'update' ? held : undefined
+  saveDraft({ timer: 42 })
+  player.change(row, 0, 'weight', '135')
+  await tick()
+  const finishing = player.finish()
+  void a.dispose()
+  const transient = s.mount()
+  void transient.dispose()
+  const b = s.mount()
+  const otherUser = s.mount('other', 'w')
+  const otherWorkout = s.mount('u', 'other')
+  await tick()
+  for (const other of [otherUser, otherWorkout]) {
+    assert.deepEqual(other.changes, [{}])
+    assert.equal((await other.ready).initial.timer, 0)
+    await other.dispose()
+  }
+  assert.deepEqual(b.changes, [])
+  release(failure)
+  const reopened = await b.ready
+  assert.equal(await finishing, 'busy')
+  assert.equal(s.calls.filter(c => c.action === 'update').length, 1)
+  assert.equal(s.workout.status, 'active')
+  assert.deepEqual(transient.changes, [])
+  assert.equal(reopened.initial.timer, 42)
+  assert.equal(reopened.player.getLogs()['a-0'].weight, '135')
+  assert.equal(b.errors.at(-1), true)
+  await b.dispose()
+}
+
+// An already sent status update also belongs to the outgoing page.
+{
+  const s = tab()
+  const a = s.mount()
+  const { player } = await a.ready
+  let release
+  const held = new Promise(resolve => { release = resolve })
+  s.db.before = ({ action }) => action === 'finish' ? held : undefined
+  const finishing = player.finish()
+  await tick()
+  assert.equal(s.calls.at(-1).action, 'finish')
+  void a.dispose()
+  const b = s.mount()
+  await tick()
+  assert.deepEqual(b.changes, [])
+  release(failure)
+  assert.equal(await finishing, 'status')
+  s.db.before = null
+  const reopened = await b.ready
+  assert.equal(await reopened.player.finish(), 'saved')
+  await b.dispose()
+}
+
+// An older workout-only draft must survive both the key change and a failed restore.
+{
+  const items = new Map([['workout-state-w', JSON.stringify({
+    logs: { 'a-0': { ...draft['a-0'], dirty: true } }, timer: 42,
+  })]])
+  const s = tab(() => ({ getItem: key => items.get(key), setItem: (key, value) => items.set(key, value) }))
+  s.db.before = () => failure
+  const a = s.mount()
+  await assert.rejects(a.ready)
+  void a.dispose()
+  s.db.before = null
+  const b = s.mount()
+  const { initial, player } = await b.ready
+  assert.equal(initial.timer, 42)
+  assert.equal(await player.finish(), 'saved')
+  assert.equal(s.rows[0].weight_lbs, 100)
+  await b.dispose()
 }
 
 // Save 120, lose the next update, then reload with the old row still present.
@@ -480,4 +646,4 @@ for (const result of [failure, empty, () => { throw Error('network') }]) {
   assert.deepEqual(rows, [prior])
 }
 
-console.log('Quick Start set writes, ordering, retries, reload, storage failures, duplicates, two devices and finish passed')
+console.log('Quick Start set writes, navigation, ordering, retries, reload, storage failures, duplicates, two devices and finish passed')

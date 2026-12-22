@@ -10,15 +10,14 @@ import WorkoutTimer from '../../../components/WorkoutTimer'
 import ActiveSessionHeader from '../../../components/workout/ActiveSessionHeader'
 import ExerciseCard from '../../../components/workout/ExerciseCard'
 import WorkoutSummaryOverlay from '../../../components/workout/WorkoutSummaryOverlay'
-import { createQuickStart, openWorkoutDraft, prepareExercises, setKey, summarizeSets, type Exercise, type Logs } from '../../../lib/quickStart'
+import { openQuickStart, prepareExercises, setKey, summarizeSets, type Exercise, type Logs } from '../../../lib/quickStart'
 
+type Session = ReturnType<typeof openQuickStart>
 type Workout = {
   id: string
   name: string
   exercises: Exercise[]
-  player: Awaited<ReturnType<typeof createQuickStart>>
-  saveDraft: ReturnType<typeof openWorkoutDraft>['save']
-}
+} & Pick<NonNullable<Awaited<Session['ready']>>, 'player' | 'saveDraft'>
 
 export default function ActiveWorkout() {
   const router = useRouter()
@@ -58,11 +57,12 @@ export default function ActiveWorkout() {
 
   useEffect(() => {
     let cancelled = false
+    let session: Session | undefined
     const fetchWorkout = async () => {
       const { data, error } = await supabase.from('workouts').select('*').eq('id', params?.id).single()
       if (error || !data) return
       const { data: { user } } = await supabase.auth.getUser()
-      if (!user || cancelled) return
+      if (!user || data.user_id !== user.id || cancelled) return
       const { data: allLogs } = await supabase.from('workout_logs')
         .select('workout_id, exercise_name, weight_lbs')
         .eq('user_id', user.id)
@@ -76,16 +76,11 @@ export default function ActiveWorkout() {
         }
       }
 
-      const { initial, save: saveDraft } = openWorkoutDraft(data.id)
       const exercises = prepareExercises(data.exercises)
-      const player = await createQuickStart(supabase, user.id, data.id, exercises, initial.logs,
-        failed => { if (!cancelled) setHasSetError(failed) },
-        logs => {
-          if (cancelled) return
-          saveDraft({ logs })
-          setLogs(logs)
-        })
-      if (cancelled) return
+      session = openQuickStart(supabase, user.id, data.id, exercises, setHasSetError, setLogs)
+      const opened = await session.ready
+      if (cancelled || !opened) return
+      const { initial, player, saveDraft } = opened
       setHistoricalMaxes(maxes)
       setUserId(user.id)
       setTimer(initial.timer)
@@ -98,7 +93,10 @@ export default function ActiveWorkout() {
     }).finally(() => {
       if (!cancelled) setLoading(false)
     })
-    return () => { cancelled = true }
+    return () => {
+      cancelled = true
+      void session?.dispose()
+    }
   }, [supabase, params?.id])
 
   useEffect(() => {
