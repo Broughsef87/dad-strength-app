@@ -1,5 +1,6 @@
 -- FOR-496 and FOR-515 database proof, on a scratch Postgres:
 --   psql -v ON_ERROR_STOP=1 -f scripts/proofs/auth-shim.sql -f scripts/proofs/small-race-fixes.sql
+--   Both races with two connections: small-race-fixes-concurrent.sql, run after this one.
 -- The tables are the columns these functions touch, then the real migrations.
 create table public.user_programs (id uuid primary key default gen_random_uuid(), user_id uuid, program_slug text, status text, current_week integer, preferences jsonb, started_at timestamptz);
 create table public.generated_workouts (id uuid primary key default gen_random_uuid(), user_id uuid, program_slug text, week_number integer, day_number integer, workout_data jsonb, created_at timestamptz default now());
