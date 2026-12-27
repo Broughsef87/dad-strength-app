@@ -14,6 +14,7 @@ import { haveUnit } from '../../lib/fuel/onhand'
 import { onHandOf } from '../../lib/fuel/havelist'
 import { isCustom, sectionsInOrder } from '../../lib/fuel/custom'
 import { buyableQty, exactQty } from '../../lib/fuel/buyable'
+import { costcoOrder, costcoPack, readCostco, writeCostco } from '../../lib/fuel/costco'
 import { acknowledge, adopt, drop, enqueue, hold, nextExpiry, orphans, outboxKey, outboxPrefix, ORPHAN_AFTER_MS, outstanding, pendingFor, progress, reconcile, released, render, type StoredOutbox, type TickIntent } from '../../lib/fuel/ticks'
 
 // Keys with a write in flight, PER LIST and shared across mounts: a checklist
@@ -346,6 +347,10 @@ export default function Checklist({ listId, version, versions, items: rowItems, 
   // does, the row shows where he put it and takes no second tap. A write that
   // fails puts the row back as it was, and the page says so.
   const [switching, setSwitching] = useState<Map<string, boolean>>(new Map())
+  // Costco sizes and Costco's walk (FOR-442): how the list is shown, never what it holds.
+  const [costco, setCostco] = useState(readCostco)
+  const flipCostco = () => { writeCostco(!costco); setCostco(!costco) }
+
   const [openSome, setOpenSome] = useState<string | null>(null)
   const [someText, setSomeText] = useState('')
   const during = async (key: string, side: boolean, write: () => Promise<boolean>) => {
@@ -369,7 +374,7 @@ export default function Checklist({ listId, version, versions, items: rowItems, 
   // Grouped by aisle in the household's walk, not by adjacency: the athlete's
   // lines are stored after the solver's and must still land in their own
   // aisle, once (FOR-240).
-  const sections: Array<{ title: string; items: typeof rendered; note?: string }> = sectionsInOrder(main, sectionOrder).map((s) => ({ title: s.section, items: s.items }))
+  const sections: Array<{ title: string; items: typeof rendered; note?: string }> = sectionsInOrder(main, costco ? costcoOrder(sectionOrder) : sectionOrder).map((s) => ({ title: s.section, items: s.items }))
   if (trip2.length) sections.push({ title: SECOND_TRIP_SECTION, items: trip2, note: 'the second shop — fresh fish and produce for week two, bought closer to the night' })
   const p = progress(rowItems)
   const had = rowItems.length - p.total
@@ -402,6 +407,14 @@ export default function Checklist({ listId, version, versions, items: rowItems, 
             `est.` fixed the marker and left the explanation contradicting it
             (Codex r2). The legend says what the marker means and claims
             nothing about the lines that lack it. */}
+        <button type="button" role="switch" aria-checked={costco} onClick={flipCostco}
+          className="tap-row row-recessed w-full min-h-[48px] mt-3 px-3 py-2 flex items-center gap-3 text-left">
+          <span className="flex-1 min-w-0">
+            <span className="block text-sm lowercase">shopping at costco</span>
+            <span className="block text-[11px] text-muted-foreground">{costco ? 'sizes and aisles vary by warehouse. no size shown means buy the amount.' : 'bulk sizes, in the order you walk it'}</span>
+          </span>
+          <span className={`pill shrink-0 px-3 py-1 text-[12px] ${costco ? 'bg-foreground text-background font-semibold' : 'pill-quiet text-muted-foreground'}`} aria-hidden="true">{costco ? 'on' : 'off'}</span>
+        </button>
         {estimates && <p className="text-[11px] text-muted-foreground mt-2">est. = not measured yet; your first cook measures it.</p>}
       </div>
 
@@ -417,6 +430,7 @@ export default function Checklist({ listId, version, versions, items: rowItems, 
               const ticked = i.shown && !have
               const part = have ? null : onHandOf(i, full)
               const [amount, wide] = !have && !isCustom(i) && i.qty > 0 ? fmtQtyParts(i) : ['', '']
+              const pack = costco && !have ? costcoPack(i) : null
               const under = have
                 ? (i.stocked && i.stocked_reason && i.stocked_reason !== HAVE_IT_REASON ? i.stocked_reason : 'you have it')
                 : ''
@@ -434,9 +448,10 @@ export default function Checklist({ listId, version, versions, items: rowItems, 
                         <span className="flex flex-wrap items-center gap-x-2 text-[11px] lowercase text-muted-foreground">
                           {under && <span>{under}</span>}
                           {isCustom(i) && <span className="eyebrow-mono-sm">{i.custom === 'staple' ? 'every list' : 'this list'}</span>}
+                          {pack && <span className="data-mono"><b>{pack}</b></span>}
                           {amount && (
                             <span className="data-mono">
-                              <span className="whitespace-nowrap"><b>{amount}</b>{part !== null && ' more ·'}</span>{wide && part === null && <span className="hidden min-[480px]:inline"> · {wide}</span>}{i.inferred && <span className="ml-1">est.</span>}
+                              <span className="whitespace-nowrap">{pack ? `need ${amount}` : <b>{amount}</b>}{part !== null && ' more ·'}</span>{wide && part === null && <span className="hidden min-[480px]:inline"> · {wide}</span>}{i.inferred && <span className="ml-1">est.</span>}
                               {part !== null && <> <span className="whitespace-nowrap">{i.some ? `${i.some} ${haveUnit(i)}` : qtyParts(exactQty({ qty: part, unit: i.unit }))[0]} on hand</span></>}
                             </span>
                           )}

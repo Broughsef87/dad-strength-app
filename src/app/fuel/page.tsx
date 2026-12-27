@@ -48,6 +48,7 @@ import IntakeForm from '../../components/fuel/IntakeForm'
 import PlanBuilder from '../../components/fuel/PlanBuilder'
 import Checklist, { sendQueued } from '../../components/fuel/Checklist'
 import AddItem from '../../components/fuel/AddItem'
+import StarterList from '../../components/fuel/StarterList'
 import WeekView from '../../components/fuel/WeekView'
 import RecipeView from '../../components/fuel/RecipeView'
 import type { Household, ListItem, MealRow, Plan, RotationMealRow, RotationRow } from '../../lib/fuel/types'
@@ -56,6 +57,7 @@ import {
   readItems, removeCustomItem, saveHousehold, saveOnHand, setDinnerDays, setItemChecked, setItemHave, retireOwnMeal, stopStaple, updateOwnMeal, type ListRow, type PlanRow,
 } from '../../lib/fuel/store'
 import { customKey, isCustom, stapleIdFromKey, type StapleRow } from '../../lib/fuel/custom'
+import { answerStarter, starterAnswered } from '../../lib/fuel/starter'
 import { fullLines, rowsForBuild, sayHave, saySome, type HaveLine } from '../../lib/fuel/havelist'
 import { carryDays, dinnerDays, dinnerName, recipeHref, shopped } from '../../lib/fuel/week'
 import { dinnersIcs } from '../../lib/fuel/ics'
@@ -622,6 +624,11 @@ export default function FuelPage() {
     })
     return () => { cancelled = true }
   }, [supabase, userId, listId])
+  // The starter list (FOR-442): offered once, above the list, to someone with no
+  // staples; after that it is a link under "add your own".
+  const [starter, setStarter] = useState<'ask' | 'open' | 'closed'>('ask')
+  const askStarter = starter === 'ask' && customReady && staples.length === 0 && !starterAnswered()
+  const closeStarter = () => { answerStarter(); setStarter('closed') }
   const customOn = customReady || !!list?.items.some((l) => isCustom(l))
   // A list is STALE when the household has changed since it was solved — a
   // rule change invalidates the list (L7), on load as much as on save. A
@@ -763,12 +770,24 @@ export default function FuelPage() {
                   {shopped(list.items) && (
                     <button type="button" className="pill-quiet w-full min-h-[48px] text-[13px] lowercase" onClick={() => setStep('week')}>all bought · see your week</button>
                   )}
+                  {askStarter && (
+                    <section className="tile p-3 space-y-2" aria-label="staples and snacks">
+                      <p className="text-sm px-1 lowercase">staples and snacks, set up once</p>
+                      <p className="text-[12px] text-muted-foreground px-1">coffee, fruit, snacks: pick them now and every list has them.</p>
+                      <div className="flex gap-2">
+                        <button type="button" className="pill-quiet px-4 min-h-[44px] text-[12px] lowercase" onClick={closeStarter}>not now</button>
+                        <button type="button" className="pill-quiet flex-1 min-h-[44px] text-[12px] lowercase font-semibold" onClick={() => setStarter('open')}>set it up</button>
+                      </div>
+                    </section>
+                  )}
+                  {starter === 'open' && customOn && <StarterList sectionOrder={sectionOrder} already={staples.map((x) => x.item)} onAdd={onAddCustom} onClose={closeStarter} />}
                   <Checklist key={listId} listId={listId} version={list.version} versions={versions} items={list.items} sectionOrder={sectionOrder}
                     onRowItems={onRowItems} send={send} refetch={refetch} full={full} onHave={onHave} onSome={onSome}
                     onRegenerate={() => setStep('plan')} paused={refreshing || refreshFailed}
                     onRemoveCustom={customOn ? (key) => void onRemoveCustom(key) : undefined} onStopStaple={customOn ? onStopStapleLine : undefined} />
                   {customOn && (
-                    <AddItem sectionOrder={sectionOrder} staples={staples} busy={adding} onAdd={onAddCustom} onStopStaple={(id) => void onStopStaple(id)} />
+                    <AddItem sectionOrder={sectionOrder} staples={staples} busy={adding} onAdd={onAddCustom} onStopStaple={(id) => void onStopStaple(id)}
+                      onStarter={starter === 'open' || askStarter ? undefined : () => { setStarter('open'); window.scrollTo({ top: 0 }) }} />
                   )}
                 </>
               )}
