@@ -20,8 +20,9 @@ import type { Step } from './model'
 export type Flag =
   | { kind: 'weak_evidence'; note: string }
   | { kind: 'hype'; note: string }
-  | { kind: 'creator_concentration'; note: string }
-  | { kind: 'shiny_object'; note: string }
+  // `on`: the day it was said, which can be later than the day the item was added.
+  | { kind: 'creator_concentration'; note: string; on: string }
+  | { kind: 'shiny_object'; note: string; on: string }
   | { kind: 'distill_failed' }
   | { kind: 'truncated' }
 
@@ -54,7 +55,7 @@ export class DropInError extends Error {
 interface ItemRow {
   id: string; source_id: string; title: string | null; creator: string | null; topic: Topic | null
   secondary_topics: Topic[]; core_ideas: string[]; practice_what: string | null; status: PracticeItem['status']
-  merged_into: string | null; date_added: string; flags?: { kind?: string }[]; practice_sources: { read_state: ReadState } | null
+  merged_into: string | null; date_added: string; flags?: { kind?: string; on?: string }[]; practice_sources: { read_state: ReadState } | null
 }
 
 const toItem = (r: ItemRow): PracticeItem => ({
@@ -283,7 +284,7 @@ async function duplicate(db: SupabaseClient, sourceId: string): Promise<DropInRe
   return { status: 'duplicate', itemId: data?.[0]?.id ?? '', lines: ['That one is already in your library.'], distilled: false }
 }
 
-type LibraryItem = PracticeItem & { title: string | null; flags: { kind?: string }[] }
+type LibraryItem = PracticeItem & { title: string | null; flags: { kind?: string; on?: string }[] }
 
 /**
  * Patterns across his library that this source is part of (spec 4.6): most of
@@ -294,7 +295,8 @@ async function patternFlags(
   db: SupabaseClient, library: LibraryItem[], src: { creator: string | null; topic: Topic; readState: ReadState }, cfg: PracticeConfig, now = new Date(),
 ): Promise<Extract<Flag, { kind: 'creator_concentration' | 'shiny_object' }>[]> {
   const week = new Date(now.getTime() - 7 * 86_400_000).toISOString().slice(0, 10)
-  const said = (kind: Flag['kind']) => library.some(i => i.dateAdded > week && i.flags.some(f => f.kind === kind))
+  const said = (kind: Flag['kind']) => library.some(i => i.flags.some(f => f.kind === kind && (f.on ?? i.dateAdded) > week))
+  const on = now.toISOString().slice(0, 10)
   const all: PracticeItem[] = [...library, {
     id: 'new', sourceId: 'new', creator: src.creator, topic: src.topic, secondaryTopics: [], coreIdeas: [], practiceWhat: null,
     status: 'inbox', mergedInto: null, readState: src.readState, dateAdded: now.toISOString().slice(0, 10),
@@ -302,13 +304,13 @@ async function patternFlags(
   const out: Extract<Flag, { kind: 'creator_concentration' | 'shiny_object' }>[] = []
   if (src.creator && !said('creator_concentration')) {
     const c = creatorConcentration(all, cfg, src.creator)
-    if (c) out.push({ kind: 'creator_concentration', note: `${c.why} come from ${src.creator}. That's one voice. Look for one that disagrees.` })
+    if (c) out.push({ kind: 'creator_concentration', on, note: `${c.why} come from ${src.creator}. That's one voice. Look for one that disagrees.` })
   }
   if (!said('shiny_object')) {
     const { data, error } = await db.from('practice_checkins').select('kind, created_at').in('kind', ['habit_done', 'status_change'])
       .gte('created_at', new Date(now.getTime() - cfg.shinyWindowDays * 86_400_000).toISOString()).limit(1)
     const acts = ((data ?? []) as { kind: string; created_at: string }[]).map(r => ({ kind: r.kind, createdAt: r.created_at }))
-    if (!error && shinyObjectTrap(all, acts, now, cfg)) out.push({ kind: 'shiny_object', note: 'You\'re collecting more than you\'re practicing. Try one idea you already have before adding another source.' })
+    if (!error && shinyObjectTrap(all, acts, now, cfg)) out.push({ kind: 'shiny_object', on, note: 'You\'re collecting more than you\'re practicing. Try one idea you already have before adding another source.' })
   }
   return out
 }

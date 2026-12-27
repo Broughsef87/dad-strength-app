@@ -119,6 +119,24 @@ ok('sounds: one shared word is not the same habit', !sounds('Read 10 pages', 'Re
   ok('swap: a kept habit can be suggested', (await tryItem(db, UID, 'n', 'evening')).suggestOut?.practiceId === 'p-h2')
 }
 
+{
+  const s = fresh(), db = fakeDb(s)
+  add(s, 'a', 'stretch', {}, { days: 8 }); add(s, 'b', 'pray', {}, { days: 30, ticks: 7 }); add(s, 'c', 'journal', {}, { days: 30, ticks: 14 })
+  add(s, 'd', 'walk', {}, { days: 30, ticks: 14 }); add(s, 'e', 'mandarin', {}, { days: 30, ticks: 14 }); add(s, 'n', 'cook')
+  // Ticked every day before he restarted it eight days ago, never since.
+  for (let d = 9; d < 14; d++) s.practice_checkins.push({ kind: 'habit_done', ref_id: 'p-a', created_at: ago(d) })
+  ok('swap: ticks from before a restart do not count', (await tryItem(db, UID, 'n', 'evening')).suggestOut?.practiceId === 'p-a')
+}
+{
+  const s = fresh(), db = fakeDb(s)
+  add(s, 'have', 'Write one idea by hand', {}, { days: 20 })
+  add(s, 'new', 'Write an idea down by hand after dinner')
+  await setItemStatus(db, UID, 'new', 'merged', 'have')
+  ok('combine: two that only sound alike get one link', s.practice_item_links.length === 1 && s.practice_item_links[0].kind === 'merged_into')
+  await setItemStatus(db, UID, 'new', 'inbox')
+  ok('combine: undoing it is remembered, so he is not asked again', (await tryItem(db, UID, 'new', 'evening')).ok)
+}
+
 // ── doesn't work for me ────────────────────────────────────────────────────
 ok('constraint: words match with endings off, in that slot only', hitConstraint(['night: writing'], 'Write one line', 'night') === 'night: writing' && hitConstraint(['night: writing'], 'Write one line', 'morning') === null)
 ok('constraint: any time matches every slot, and all its words are needed', hitConstraint(['any: cold showers'], 'Take a cold shower', 'morning') !== null && hitConstraint(['any: cold showers'], 'Cold brew', 'morning') === null)
@@ -187,6 +205,15 @@ const flagged = (s, kind) => s.practice_items.filter(i => i.flags?.some(f => f.k
   await noteChange(fakeDb(s), UID, null)
   for (let n = 1; n <= 8; n++) await drop(s, n, `Person ${n}`)
   ok('flag: a week with a change he made is not a trap, and many creators are not one voice', s.practice_checkins[0].kind === 'status_change' && flagged(s, 'shiny_object') === 0 && flagged(s, 'creator_concentration') === 0)
+}
+{
+  // The item that carries the warning is old: a failed read that finished today.
+  const s = fresh()
+  for (let n = 1; n <= 8; n++) await drop(s, n, 'Ann')
+  const carrier = s.practice_items.find(i => i.flags.some(f => f.kind === 'creator_concentration'))
+  carrier.date_added = '2026-01-01'
+  const { lines } = await drop(s, 9, 'Ann')
+  ok('flag: the week counts from the day it was said, not the day the item was added', !lines.some(l => l.includes('come from Ann')) && flagged(s, 'creator_concentration') === 1)
 }
 
 console.log(`practice-rules: ${checks - fails}/${checks} checks passed`)
