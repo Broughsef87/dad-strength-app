@@ -42,7 +42,7 @@ function fakeDb(state, fail = {}) {
     }
     const b = {
       select(c = '') { cols = c; return b }, insert(p) { op = 'insert'; payload = p; return b }, update(p) { op = 'update'; payload = p; return b },
-      eq(k, v) { f.push(r => r[k] === v); return b }, is(k, v) { f.push(r => (r[k] ?? null) === v); return b }, or() { f.push(() => false); return b },
+      eq(k, v) { f.push(r => r[k] === v); return b }, gte(k, v) { f.push(r => r[k] >= v); return b }, in(k, v) { f.push(r => v.includes(r[k])); return b }, is(k, v) { f.push(r => (r[k] ?? null) === v); return b }, or() { f.push(() => false); return b },
       limit() { return b }, single() { one = true; return b }, maybeSingle() { one = true; return b },
       then(a, z) { return Promise.resolve().then(run).then(a, z) },
     }

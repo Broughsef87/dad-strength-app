@@ -5,7 +5,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { canonicalUrl, contentHash, sourceTypeOf } from './canonical'
 import { config, type PracticeConfig } from './config'
-import { decide, pairKey, shortlist, type MergeJudgment } from './merge'
+import { counts, creatorConcentration, decide, pairKey, rootOf, shinyObjectTrap, shortlist, type MergeJudgment } from './merge'
 import { pastedResult, truncate, type ReadResult } from './read/parse'
 import { canTransition } from './status'
 import { isRead, type PracticeItem, type ReadState, type SourceType, type Topic } from './types'
@@ -20,6 +20,9 @@ import type { Step } from './model'
 export type Flag =
   | { kind: 'weak_evidence'; note: string }
   | { kind: 'hype'; note: string }
+  // `on`: the day it was said, which can be later than the day the item was added.
+  | { kind: 'creator_concentration'; note: string; on: string }
+  | { kind: 'shiny_object'; note: string; on: string }
   | { kind: 'distill_failed' }
   | { kind: 'truncated' }
 
@@ -52,7 +55,7 @@ export class DropInError extends Error {
 interface ItemRow {
   id: string; source_id: string; title: string | null; creator: string | null; topic: Topic | null
   secondary_topics: Topic[]; core_ideas: string[]; practice_what: string | null; status: PracticeItem['status']
-  merged_into: string | null; date_added: string; practice_sources: { read_state: ReadState } | null
+  merged_into: string | null; date_added: string; flags?: { kind?: string; on?: string }[]; practice_sources: { read_state: ReadState } | null
 }
 
 const toItem = (r: ItemRow): PracticeItem => ({
@@ -61,7 +64,7 @@ const toItem = (r: ItemRow): PracticeItem => ({
   readState: r.practice_sources?.read_state ?? 'unreadable', dateAdded: r.date_added,
 })
 
-const ITEM_COLS = 'id, source_id, title, creator, topic, secondary_topics, core_ideas, practice_what, status, merged_into, date_added, practice_sources(read_state)'
+const ITEM_COLS = 'id, source_id, title, creator, topic, secondary_topics, core_ideas, practice_what, status, merged_into, date_added, flags, practice_sources(read_state)'
 
 /** Code checks on a distill (spec 8.12). An empty list means it may be shown. */
 export function distillProblems(d: Distilled, cfg: PracticeConfig): string[] {
@@ -173,6 +176,9 @@ export async function dropIn(input: DropIn, deps: Deps): Promise<DropInResult> {
   if (d?.weak_evidence) flags.push({ kind: 'weak_evidence', note: d.weak_evidence })
   if (d?.hype_note) flags.push({ kind: 'hype', note: d.hype_note })
 
+  const patterns = d ? await patternFlags(db, library.filter(i => i.id !== retryItemId), { creator: read.creator, topic: d.topic, readState }, cfg) : []
+  flags.push(...patterns)
+
   const itemRow = {
     user_id: userId, source_id: sourceId, title: read.title, creator: read.creator,
     topic: d?.topic ?? null, secondary_topics: d?.secondary_topics ?? [], core_ideas: d?.core_ideas ?? [],
@@ -239,11 +245,14 @@ export async function dropIn(input: DropIn, deps: Deps): Promise<DropInResult> {
     .map(l => ({ user_id: userId, item_id: item.id, other_item_id: l.other, kind: l.kind, reason: l.reason, confidence: l.confidence ?? null }))
   if (rows.length) await db.from('practice_item_links').insert(rows)
 
-  return { status: 'added', itemId: item.id, lines: replyLines(readState, note, d, { merged, ask, contradicts: rows.some(r => r.kind === 'contradicts') }), merged, distilled: !!d }
+  // Counted from the merge links each time, never stored: one home per fact.
+  const now = merged ? [...library.filter(i => i.id !== item.id), { ...item, status: 'merged' as const, mergedInto: merged.into }] : []
+  const sources = merged ? counts(rootOf(item.id, new Map(now.map(i => [i.id, i]))), now).sources : undefined
+  return { status: 'added', itemId: item.id, lines: replyLines(readState, note, d, { merged, ask, contradicts: rows.some(r => r.kind === 'contradicts'), sources, notes: patterns.map(f => f.note) }), merged, distilled: !!d }
 }
 
 /** What the dad reads after a drop-in. Code-built where the model failed or was not called. */
-export function replyLines(rs: ReadState, note: string, d: Distilled | null, rel: { merged?: DropInResult['merged']; ask?: boolean; contradicts?: boolean } = {}): string[] {
+export function replyLines(rs: ReadState, note: string, d: Distilled | null, rel: { merged?: DropInResult['merged']; ask?: boolean; contradicts?: boolean; sources?: number; notes?: string[] } = {}): string[] {
   const lines: string[] = []
   if (rs !== 'full') lines.push(note)
   if (!isRead(rs)) {
@@ -255,9 +264,10 @@ export function replyLines(rs: ReadState, note: string, d: Distilled | null, rel
     return lines
   }
   lines.push(d.reply)
-  if (rel.merged) lines.push('This is close to something already in your library, so I filed it there.')
+  if (rel.merged) lines.push(`This is close to something already in your library, so I filed it there.${(rel.sources ?? 0) > 1 ? ` That idea now has ${rel.sources} sources.` : ''}`)
   else if (rel.ask) lines.push('It looks similar to something in your library. Check it to merge or keep it separate.')
-  if (rel.contradicts) lines.push('It disagrees with something in your library. It\'s flagged for your Sunday review.')
+  if (rel.contradicts) lines.push('It disagrees with something in your library. Below, say which one you keep.')
+  lines.push(...(rel.notes ?? []))
   return lines
 }
 
@@ -274,9 +284,40 @@ async function duplicate(db: SupabaseClient, sourceId: string): Promise<DropInRe
   return { status: 'duplicate', itemId: data?.[0]?.id ?? '', lines: ['That one is already in your library.'], distilled: false }
 }
 
-async function loadLibrary(db: SupabaseClient): Promise<(PracticeItem & { title: string | null })[]> {
+type LibraryItem = PracticeItem & { title: string | null; flags: { kind?: string; on?: string }[] }
+
+/**
+ * Patterns across his library that this source is part of (spec 4.6): most of
+ * it from one creator, or collecting more than practicing. Each is said once a
+ * week, on the item that showed it.
+ */
+async function patternFlags(
+  db: SupabaseClient, library: LibraryItem[], src: { creator: string | null; topic: Topic; readState: ReadState }, cfg: PracticeConfig, now = new Date(),
+): Promise<Extract<Flag, { kind: 'creator_concentration' | 'shiny_object' }>[]> {
+  const week = new Date(now.getTime() - 7 * 86_400_000).toISOString().slice(0, 10)
+  const said = (kind: Flag['kind']) => library.some(i => i.flags.some(f => f.kind === kind && (f.on ?? i.dateAdded) > week))
+  const on = now.toISOString().slice(0, 10)
+  const all: PracticeItem[] = [...library, {
+    id: 'new', sourceId: 'new', creator: src.creator, topic: src.topic, secondaryTopics: [], coreIdeas: [], practiceWhat: null,
+    status: 'inbox', mergedInto: null, readState: src.readState, dateAdded: now.toISOString().slice(0, 10),
+  }]
+  const out: Extract<Flag, { kind: 'creator_concentration' | 'shiny_object' }>[] = []
+  if (src.creator && !said('creator_concentration')) {
+    const c = creatorConcentration(all, cfg, src.creator)
+    if (c) out.push({ kind: 'creator_concentration', on, note: `${c.why} come from ${src.creator}. That's one voice. Look for one that disagrees.` })
+  }
+  if (!said('shiny_object')) {
+    const { data, error } = await db.from('practice_checkins').select('kind, created_at').in('kind', ['habit_done', 'status_change'])
+      .gte('created_at', new Date(now.getTime() - cfg.shinyWindowDays * 86_400_000).toISOString()).limit(1)
+    const acts = ((data ?? []) as { kind: string; created_at: string }[]).map(r => ({ kind: r.kind, createdAt: r.created_at }))
+    if (!error && shinyObjectTrap(all, acts, now, cfg)) out.push({ kind: 'shiny_object', on, note: 'You\'re collecting more than you\'re practicing. Try one idea you already have before adding another source.' })
+  }
+  return out
+}
+
+async function loadLibrary(db: SupabaseClient): Promise<LibraryItem[]> {
   const { data } = await db.from('practice_items').select(ITEM_COLS).order('created_at', { ascending: false }).limit(300)
-  return ((data ?? []) as unknown as ItemRow[]).map(r => ({ ...toItem(r), title: r.title }))
+  return ((data ?? []) as unknown as ItemRow[]).map(r => ({ ...toItem(r), title: r.title, flags: r.flags ?? [] }))
 }
 
 async function loadStackTitles(db: SupabaseClient): Promise<string[]> {

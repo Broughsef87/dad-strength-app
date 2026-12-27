@@ -10,6 +10,7 @@ import { Plus } from 'lucide-react'
 import { PRACTICE_DEFAULTS } from '../lib/practice/config'
 import { SLOTS, SLOT_LABEL, type Slot } from '../lib/practice/types'
 import { nowSlot } from '../lib/today'
+import SwapPicker from './SwapPicker'
 
 interface Props {
   /** What is in his stack, to choose from when it is full. */
@@ -27,17 +28,21 @@ export default function AddHabit({ stack, onAdded }: Props) {
   const [title, setTitle] = useState('')
   const [howLong, setHowLong] = useState('')
   const [slot, setSlot] = useState<Slot>('morning')
-  /** The stack is full: which habit comes out. Null until the server asks. */
+  /** The server said the stack is full, and which habit comes out. */
+  const [full, setFull] = useState(false)
   const [out, setOut] = useState<string | null>(null)
+  /** The server said this looks like one he has. Null until it asks; `separate` once he says it is not. */
+  const [covered, setCovered] = useState<string | null>(null)
+  const [separate, setSeparate] = useState(false)
   const [saving, setSaving] = useState(false)
   const inFlight = useRef(false)
   const [error, setError] = useState<string | null>(null)
   const [added, setAdded] = useState<string | null>(null)
 
   // The clock is read when he opens the form, not when the page last drew.
-  const start = () => { setTitle(''); setHowLong(''); setSlot(nowSlot(new Date().getHours())); setOut(null); setError(null); setAdded(null); setOpen(true) }
+  const start = () => { setTitle(''); setHowLong(''); setSlot(nowSlot(new Date().getHours())); setFull(false); setOut(null); setCovered(null); setSeparate(false); setError(null); setAdded(null); setOpen(true) }
 
-  const save = async () => {
+  const save = async (different = separate) => {
     if (inFlight.current || !title.trim()) return
     inFlight.current = true
     setSaving(true)
@@ -45,17 +50,22 @@ export default function AddHabit({ stack, onAdded }: Props) {
     try {
       const r = await fetch('/api/practice/action', {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ action: 'add_habit', title, slot, ...(howLong.trim() ? { howLong } : {}), ...(out ? { swapOut: out } : {}) }),
+        body: JSON.stringify({ action: 'add_habit', title, slot, ...(howLong.trim() ? { howLong } : {}), ...(out ? { swapOut: out } : {}), ...(different ? { separate: true } : {}) }),
       })
       const d = await r.json().catch(() => ({}))
       if (r.ok) {
         setOpen(false)
         setAdded(`Added to ${SLOT_LABEL[slot]}. We'll ask on day ${TRIAL} whether to keep it.`)
         await onAdded()
-      } else if (d.code === 'swap_required' && d.suggestOut?.practiceId) {
-        setOut(String(d.suggestOut.practiceId))
+      } else if (d.code === 'covered') {
+        setCovered(String(d.message))
+      } else if (d.code === 'swap_required') {
+        const pick = d.suggestOut?.practiceId ? String(d.suggestOut.practiceId) : null
+        setCovered(null)
+        setFull(true)
+        setOut(pick)
         // The list he sees may be older than the stack the server read.
-        if (!stack.some(h => h.practiceId === d.suggestOut.practiceId)) await onAdded()
+        if (stack.length < CAP || (pick && !stack.some(h => h.practiceId === pick))) await onAdded()
       } else {
         setError(String(d.message ?? d.error ?? 'That habit did not save. Try again.'))
       }
@@ -83,7 +93,7 @@ export default function AddHabit({ stack, onAdded }: Props) {
       <div>
         <label htmlFor={`${id}-what`} className="eyebrow-mono-sm eyebrow-mono">habit</label>
         <input id={`${id}-what`} type="text" autoFocus value={title} maxLength={120} readOnly={saving}
-          onChange={e => setTitle(e.target.value)} placeholder="read 10 pages" className={`${FIELD} mt-1`} />
+          onChange={e => { setTitle(e.target.value); setCovered(null); setSeparate(false) }} placeholder="read 10 pages" className={`${FIELD} mt-1`} />
       </div>
       <fieldset>
         <legend className="eyebrow-mono-sm eyebrow-mono">when</legend>
@@ -98,28 +108,24 @@ export default function AddHabit({ stack, onAdded }: Props) {
         <input id={`${id}-long`} type="text" value={howLong} maxLength={40} readOnly={saving}
           onChange={e => setHowLong(e.target.value)} placeholder="10 minutes" className={`${FIELD} mt-1`} />
       </div>
-      {out && (
-        <fieldset data-check="add-habit-swap">
-          <legend className="text-sm">Your stack is full, {CAP} of {CAP}. Which one comes out?</legend>
-          <div className="mt-1">
-            {stack.map(h => (
-              <label key={h.practiceId} className="min-h-12 flex items-center gap-3 text-sm">
-                <input type="radio" name={`${id}-out`} checked={out === h.practiceId} disabled={saving}
-                  onChange={() => setOut(h.practiceId)} className="h-5 w-5 shrink-0 accent-foreground" />
-                <span className="min-w-0">{h.title}</span>
-              </label>
-            ))}
-          </div>
-          <p className="text-[12px] text-muted-foreground">It goes back to your ideas. Nothing is lost.</p>
-        </fieldset>
-      )}
+      {full && <SwapPicker stack={stack} out={out} disabled={saving} onPick={setOut} />}
       {error && <p role="alert" className="text-xs text-status-danger-ink">{error}</p>}
-      <div className="flex gap-2">
-        <button type="submit" disabled={saving || !title.trim()} className="pill-volt flex-1 min-h-12 text-sm disabled:saturate-[.15]">
-          {saving ? 'saving…' : out ? 'swap and add' : `add for ${TRIAL} days`}
-        </button>
-        <button type="button" disabled={saving} onClick={() => setOpen(false)} className="pill-quiet px-4 min-h-12 text-sm">cancel</button>
-      </div>
+      {covered ? (
+        <div data-check="add-habit-covered" role="status">
+          <p className="text-sm">{covered}</p>
+          <div className="flex flex-wrap gap-2 mt-2">
+            <button type="button" disabled={saving} onClick={() => setOpen(false)} className="pill-quiet px-4 min-h-12 text-sm">keep the one I have</button>
+            <button type="button" disabled={saving} onClick={() => { setSeparate(true); setCovered(null); void save(true) }} className="pill-quiet px-4 min-h-12 text-sm">they&apos;re different, add it</button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex gap-2">
+          <button type="submit" disabled={saving || !title.trim() || (full && !out)} className="pill-volt flex-1 min-h-12 text-sm disabled:saturate-[.15]">
+            {saving ? 'saving…' : full ? 'swap and add' : `add for ${TRIAL} days`}
+          </button>
+          <button type="button" disabled={saving} onClick={() => setOpen(false)} className="pill-quiet px-4 min-h-12 text-sm">cancel</button>
+        </div>
+      )}
     </form>
   )
 }

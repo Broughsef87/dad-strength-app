@@ -171,7 +171,7 @@ function fakeDb(state) {
         insert(p) { op = 'insert'; payload = p; return b },
         upsert(p) { op = 'upsert'; payload = p; return b },
         update(p) { op = 'update'; payload = p; return b },
-        eq(k, v) { filters.push(r => r[k] === v); return b },
+        eq(k, v) { filters.push(r => r[k] === v); return b }, gte(k, v) { filters.push(r => r[k] >= v); return b }, in(k, v) { filters.push(r => v.includes(r[k])); return b },
         contains(k, v) { filters.push(r => Array.isArray(r[k]) && v.every(want => r[k].some(have => have?.kind === want?.kind))); return b },
         is(k, v) { filters.push(r => (r[k] ?? null) === v); return b },
         not(k, _o, v) { filters.push(r => (r[k] ?? null) !== v); return b },
@@ -283,7 +283,7 @@ const deps = (state, m, read, extra = {}) => ({ db: fakeDb(state), admin: fakeDb
   const m3 = scripted({ distill: distill(), merge_judge: judge('contradicts', 'high') })
   const r3 = await dropIn({ url: 'https://example.com/five' }, deps(s, m3, reader({ 'https://example.com/five': fullRead('five') })))
   const five = s.practice_items[4]
-  ok('contradiction: flagged for review, not merged', five.status === 'inbox' && s.practice_item_links.some(l => l.item_id === five.id && l.kind === 'contradicts') && r3.lines.some(l => l.includes('Sunday review')))
+  ok('contradiction: flagged for review, not merged', five.status === 'inbox' && s.practice_item_links.some(l => l.item_id === five.id && l.kind === 'contradicts') && r3.lines.some(l => l.includes('say which one you keep')))
 
   const m5 = scripted({ distill: distill({ repeats_item_id: 'made-up-id' }), merge_judge: { judgments: [] } })
   await dropIn({ url: 'https://example.com/seven' }, deps(s, m5, reader({ 'https://example.com/seven': fullRead('seven') })))

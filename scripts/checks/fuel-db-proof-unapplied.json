@@ -206,6 +206,10 @@
       "reason": "Checkout serialisation touches only a checkout_leases table and its two functions, no fuel_ table (FOR-298)."
     },
     {
+      "file": "20261228_practice_link_note.sql",
+      "reason": "not a Fuel migration: it adds one nullable note column to practice_item_links (FOR-419)"
+    },
+    {
       "file": "20261229_small_race_fixes.sql",
       "reason": "not a Fuel migration: two functions for skipping a day and saving a workout note (FOR-496, FOR-515), proved in scripts/proofs/small-race-fixes.sql"
     },

@@ -41,7 +41,7 @@ export interface Candidate {
 export type AddResult =
   | { kind: 'merge'; into: string }
   | { kind: 'add'; nowFull: boolean }
-  | { kind: 'swap_required'; suggestOut: string }
+  | { kind: 'swap_required'; suggestOut: string | null }
   | { kind: 'refused'; reason: string }
 
 /** Rank current habits weakest first: lowest completion, fewest sources, longest without being kept. */
@@ -54,13 +54,19 @@ export function weakestFirst(stack: StackHabit[]): StackHabit[] {
   )
 }
 
+/** Habits a swap may name: kept ones, and ones whose trial has run. Weakest first. He can still pick any other himself. */
+export function swappable(stack: StackHabit[], now: Date, cfg: PracticeConfig): StackHabit[] {
+  return weakestFirst(stack).filter(h =>
+    h.status === 'kept' || now.getTime() - new Date(h.addedAt).getTime() >= cfg.trialDays * 86_400_000)
+}
+
 /** Merge before you add; one in, one out at the cap. The dad's own add uses the same rules. */
-export function tryAdd(stack: StackHabit[], c: Candidate, cfg: PracticeConfig): AddResult {
+export function tryAdd(stack: StackHabit[], c: Candidate, cfg: PracticeConfig, now: Date = new Date()): AddResult {
   if (c.coveredBy) return { kind: 'merge', into: c.coveredBy }
   if (c.hitsConstraint) return { kind: 'refused', reason: 'you said this slot does not work for you' }
   if (c.contradictsKept) return { kind: 'refused', reason: 'it contradicts a habit you kept' }
   if (stack.some(h => h.practiceId === c.practiceId)) return { kind: 'refused', reason: 'already in your stack' }
-  if (stack.length >= cfg.stackCap) return { kind: 'swap_required', suggestOut: weakestFirst(stack)[0].practiceId }
+  if (stack.length >= cfg.stackCap) return { kind: 'swap_required', suggestOut: swappable(stack, now, cfg)[0]?.practiceId ?? null }
   return { kind: 'add', nowFull: stack.length + 1 >= cfg.stackCap }
 }
 
@@ -89,9 +95,7 @@ export function proposePromotion(
   const best = pool[0]
   if (!best) return null
   if (stack.length < cfg.stackCap) return { add: best.practiceId, out: null }
-  const outOfTrial = weakestFirst(stack).filter(h =>
-    h.status === 'kept' || now.getTime() - new Date(h.addedAt).getTime() >= cfg.trialDays * 86_400_000)
-  const weakest = outOfTrial[0]
+  const weakest = swappable(stack, now, cfg)[0]
   if (!weakest) return null
   const ahead = best.dadAsked || best.sources > weakest.sources
   return ahead ? { add: best.practiceId, out: weakest.practiceId } : null

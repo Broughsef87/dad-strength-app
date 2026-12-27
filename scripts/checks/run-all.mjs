@@ -34,6 +34,7 @@ const SUITES = [
   ['daily practice rules (FOR-415..421)', 'daily-practice.mjs'],
   ['daily practice drop-in (FOR-417, FOR-424)', 'practice-ingest.mjs'],
   ['daily practice actions (FOR-418, FOR-420)', 'practice-actions.mjs'],
+  ['merge check, constraints and flags (FOR-419, FOR-420)', 'practice-rules.mjs'],
   ['add a habit (FOR-532)', 'add-habit.mjs'],
   ['practice idea cards (FOR-418, FOR-455)', 'practice-card-labels.mjs'],
   ['home Today list (FOR-455)', 'today-checklist.mjs'],

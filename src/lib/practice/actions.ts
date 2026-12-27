@@ -5,12 +5,19 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { config, type PracticeConfig } from './config'
 import { canTransition } from './status'
 import { contentHash } from './canonical'
-import { statusAfterRemoval, tryAdd, weakestFirst, type StackHabit } from './stack'
-import { SLOTS, SLOT_LABEL, type ReadState, type Slot, type Status } from './types'
+import { constraintLabel, hitConstraint } from './constraints'
+import { counts, rootOf } from './merge'
+import { statusAfterRemoval, swappable, tryAdd, type StackHabit } from './stack'
+import { SLOTS, SLOT_LABEL, type PracticeItem, type ReadState, type Slot, type Status } from './types'
+import { sounds } from './words'
 
 export type ActionResult =
   | { ok: true; message: string }
-  | { ok: false; code: 'not_found' | 'refused' | 'swap_required' | 'db'; message: string; suggestOut?: { practiceId: string; title: string } }
+  | { ok: false; code: 'not_found' | 'refused' | 'swap_required' | 'covered' | 'db'; message: string
+      /** swap_required: the one to take out. Absent when every habit is still in its trial: he picks. */
+      suggestOut?: { practiceId: string; title: string }
+      /** covered: the habits in his stack this looks like. */
+      covers?: { practiceId: string; title: string; itemId: string | null }[] }
 
 const refused = (message: string): ActionResult => ({ ok: false, code: 'refused', message })
 const dbFail: ActionResult = { ok: false, code: 'db', message: 'Couldn\'t save that. Try again.' }
@@ -55,8 +62,10 @@ export async function setItemStatus(db: SupabaseClient, userId: string, id: stri
     if (!target || target.status === 'merged') return refused('That item can\'t take a merge.')
     if (!changed(await db.from('practice_items').update({ status: 'merged', merged_into: into }).eq('id', id).select('id'))) return dbFail
     // The pair's link, whichever way round it was filed, now records the merge.
-    await db.from('practice_item_links').update({ kind: 'merged_into', confidence: 'high', dad_resolution: null })
-      .or(`and(item_id.eq.${id},other_item_id.eq.${into}),and(item_id.eq.${into},other_item_id.eq.${id})`)
+    // Two that only sounded alike have no link yet, and undo needs one to remember he split them.
+    const linked = await db.from('practice_item_links').update({ kind: 'merged_into', confidence: 'high', dad_resolution: null })
+      .or(`and(item_id.eq.${id},other_item_id.eq.${into}),and(item_id.eq.${into},other_item_id.eq.${id})`).select('id')
+    if (!changed(linked)) await db.from('practice_item_links').insert({ user_id: userId, item_id: id, other_item_id: into, kind: 'merged_into', reason: 'You combined these.', confidence: 'high' })
     return { ok: true, message: 'Merged.' }
   }
 
@@ -86,24 +95,82 @@ export async function setItemStatus(db: SupabaseClient, userId: string, id: stri
   return { ok: true, message: words[to] ?? 'Saved.' }
 }
 
-interface StackRow { id: string; practice_id: string; slot: Slot; added_at: string; practice_practices: { title: string; status: string; primary_item_id: string | null } | null }
+interface StackRow { id: string; practice_id: string; slot: Slot; added_at: string; practice_practices: { title: string; what: string; status: string; primary_item_id: string | null } | null }
 
 async function loadStack(db: SupabaseClient): Promise<StackRow[]> {
   const { data } = await db.from('practice_stack')
-    .select('id, practice_id, slot, added_at, practice_practices(title, status, primary_item_id)')
+    .select('id, practice_id, slot, added_at, practice_practices(title, what, status, primary_item_id)')
     .is('removed_at', null)
   return (data ?? []) as unknown as StackRow[]
 }
 
-const asHabits = (rows: StackRow[]): StackHabit[] => rows.map(r => ({
-  practiceId: r.practice_id, title: r.practice_practices?.title ?? '', slot: r.slot,
-  status: r.practice_practices?.status === 'kept' ? 'kept' : 'trying', addedAt: r.added_at,
-  recentCompletion: 0, sources: 1,
-}))
+interface PairLink { item_id: string; other_item_id: string; kind: string; dad_resolution: string | null }
+interface Facts { rows: StackRow[]; stack: StackHabit[]; library: PracticeItem[]; links: PairLink[]; constraints: string[] }
 
-const askSwap = (out: StackHabit, cfg: PracticeConfig): ActionResult => ({
+const DONE_WINDOW_DAYS = 14
+const DAY = 86_400_000
+
+/** What the rules decide from: his stack with real completion and source counts, his library, pairs and constraints. Null when a read failed. */
+async function loadFacts(db: SupabaseClient, now = new Date()): Promise<Facts | null> {
+  const [rows, items, links, profile, done] = await Promise.all([
+    loadStack(db),
+    db.from('practice_items').select('id, source_id, creator, status, merged_into, practice_sources(read_state)'),
+    db.from('practice_item_links').select('item_id, other_item_id, kind, dad_resolution'),
+    db.from('practice_profile').select('constraints').maybeSingle(),
+    db.from('practice_checkins').select('ref_id, created_at').eq('kind', 'habit_done').gte('created_at', new Date(now.getTime() - DONE_WINDOW_DAYS * DAY).toISOString()),
+  ])
+  if (items.error || links.error || profile.error || done.error) return null
+  const library = ((items.data ?? []) as unknown as { id: string; source_id: string; creator: string | null; status: Status; merged_into: string | null; practice_sources: { read_state: ReadState } | null }[])
+    .map((r): PracticeItem => ({
+      id: r.id, sourceId: r.source_id, creator: r.creator, topic: null, secondaryTopics: [], coreIdeas: [], practiceWhat: null,
+      status: r.status, mergedInto: r.merged_into, readState: r.practice_sources?.read_state ?? 'unreadable', dateAdded: '',
+    }))
+  const ticks = (done.data ?? []) as { ref_id: string; created_at: string }[]
+  const stack = rows.map((r): StackHabit => {
+    // A tick is one row a day, so the rows are the days. A habit added 4 days ago is
+    // judged on those 4, and ticks from an earlier run of it do not count.
+    const days = Math.min(DONE_WINDOW_DAYS, Math.max(1, Math.ceil((now.getTime() - Date.parse(r.added_at)) / DAY)))
+    const itemId = r.practice_practices?.primary_item_id
+    return {
+      practiceId: r.practice_id, title: r.practice_practices?.title ?? '', slot: r.slot,
+      status: r.practice_practices?.status === 'kept' ? 'kept' : 'trying', addedAt: r.added_at,
+      recentCompletion: Math.min(1, ticks.filter(t => t.ref_id === r.practice_id && Date.parse(t.created_at) >= Date.parse(r.added_at)).length / days),
+      sources: itemId ? counts(itemId, library).sources : 0,
+    }
+  })
+  return { rows, stack, library, links: (links.data ?? []) as PairLink[], constraints: (profile.data as { constraints: string[] | null } | null)?.constraints ?? [] }
+}
+
+type Cover = { practiceId: string; title: string; itemId: string | null }
+
+/**
+ * Habits in the stack that already cover this one (spec 5.1, merge before you
+ * add): the merge judge marked the pair as similar, or the words are the same.
+ * A pair he has called different, or that disagrees, is not covered.
+ */
+function coveredBy(f: Facts, id: string | null, what: string, leaving?: string): Cover[] {
+  const byId = new Map(f.library.map(i => [i.id, i]))
+  return f.rows.filter(r => r.practice_id !== leaving).flatMap((r): Cover[] => {
+    const p = r.practice_practices
+    if (!p) return []
+    const pair = id && p.primary_item_id ? f.links.filter(l => {
+      const other = l.item_id === id ? l.other_item_id : l.other_item_id === id ? l.item_id : null
+      return other !== null && rootOf(other, byId) === p.primary_item_id
+    }) : []
+    const settled = pair.some(l => l.kind === 'contradicts' || !!l.dad_resolution)
+    const similar = !settled && (pair.some(l => l.kind === 'overlaps') || sounds(what, p.title) || sounds(what, p.what ?? ''))
+    return similar ? [{ practiceId: r.practice_id, title: p.title, itemId: p.primary_item_id }] : []
+  })
+}
+
+const askCovered = (covers: Cover[]): ActionResult => ({
+  ok: false, code: 'covered', covers, message: `This looks like ${covers.map(c => `"${c.title}"`).join(' and ')}, already in your stack.`,
+})
+const ruledOut = (raw: string): ActionResult => refused(`Not added: "${constraintLabel(raw)}" is on your "doesn't work for me" list.`)
+
+const askSwap = (out: StackHabit | undefined, cfg: PracticeConfig): ActionResult => ({
   ok: false, code: 'swap_required', message: `Your stack holds ${cfg.stackCap}. Take one out to add this.`,
-  suggestOut: { practiceId: out.practiceId, title: out.title },
+  ...(out ? { suggestOut: { practiceId: out.practiceId, title: out.title } } : {}),
 })
 
 export const HABIT_MAX = 120
@@ -117,7 +184,7 @@ const oneLine = (s: string) => s.trim().replace(/\s+/g, ' ')
  * its history on the month page carries on.
  */
 export async function addHabit(
-  db: SupabaseClient, userId: string, typed: string, slot: Slot, howLong?: string, swapOut?: string, cfgOver: Partial<PracticeConfig> = {},
+  db: SupabaseClient, userId: string, typed: string, slot: Slot, howLong?: string, swapOut?: string, cfgOver: Partial<PracticeConfig> = {}, separate = false,
 ): Promise<ActionResult> {
   const cfg = config(cfgOver)
   if (!SLOTS.includes(slot)) return refused('Pick a time of day.')
@@ -128,16 +195,24 @@ export async function addHabit(
   const same = title.toLowerCase()
 
   // Refuse or ask before anything is written, so a "not now" leaves nothing behind.
-  const stack = asHabits(await loadStack(db))
+  const facts = await loadFacts(db)
+  if (!facts) return dbFail
+  const { stack } = facts
   if (stack.some(h => oneLine(h.title).toLowerCase() === same)) return refused('That habit is already in your stack.')
-  if (stack.length >= cfg.stackCap && !stack.some(h => h.practiceId === swapOut)) return askSwap(weakestFirst(stack)[0], cfg)
 
   // "habit:" keeps this apart from the same words pasted as a source to read.
   const hash = await contentHash(`habit:${same}`)
   const findSource = async () => db.from('practice_sources').select('id').eq('user_id', userId).eq('content_hash', hash).maybeSingle()
   const found = await findSource()
   if (found.error) return dbFail
-  let sourceId = (found.data as { id: string } | null)?.id
+  const known = (found.data as { id: string } | null)?.id
+  const covers = separate ? [] : coveredBy(facts, facts.library.find(i => i.sourceId === known)?.id ?? null, title, swapOut)
+  if (covers.length) return askCovered(covers)
+  const no = hitConstraint(facts.constraints, title, slot)
+  if (no) return ruledOut(no)
+  if (stack.length >= cfg.stackCap && !stack.some(h => h.practiceId === swapOut)) return askSwap(swappable(stack, new Date(), cfg)[0], cfg)
+
+  let sourceId = known
   if (!sourceId) {
     const ins = await db.from('practice_sources').insert({ user_id: userId, content_hash: hash, source_type: 'text', title, read_state: 'full' }).select('id').single()
     // Two taps at once: the unique index refuses the second, which uses the first's.
@@ -166,12 +241,12 @@ export async function addHabit(
     if (put.error) return dbFail
     if (changed(put) && (await db.from('practice_practices').update({ title, what: title, how_long }).eq('primary_item_id', item.id)).error) return dbFail
   }
-  return tryItem(db, userId, item.id, slot, swapOut, cfgOver)
+  return tryItem(db, userId, item.id, slot, swapOut, cfgOver, separate)
 }
 
 /** Put an inbox item's practice in the stack, swapping one out when the stack is full and the dad chose which. */
 export async function tryItem(
-  db: SupabaseClient, userId: string, id: string, slot: Slot, swapOut?: string, cfgOver: Partial<PracticeConfig> = {},
+  db: SupabaseClient, userId: string, id: string, slot: Slot, swapOut?: string, cfgOver: Partial<PracticeConfig> = {}, separate = false,
 ): Promise<ActionResult> {
   const cfg = config(cfgOver)
   if (!SLOTS.includes(slot)) return refused('Pick a time of day.')
@@ -187,31 +262,30 @@ export async function tryItem(
   let practiceId: string | undefined = existing?.[0]?.id
   const title = item.title ?? item.practice_what.slice(0, 80)
 
-  const stackRows = await loadStack(db)
-  const stack = asHabits(stackRows)
+  const facts = await loadFacts(db)
+  if (!facts) return dbFail
+  const { rows: stackRows, stack, links } = facts
+  const covers = coveredBy(facts, id, item.practice_what, swapOut)
 
-  // Does it contradict a habit he kept? (spec 5.2)
-  const keptItems = stackRows.filter(r => r.practice_practices?.status === 'kept').map(r => r.practice_practices?.primary_item_id).filter(Boolean) as string[]
-  let contradictsKept = false
-  if (keptItems.length) {
-    const { data: links } = await db.from('practice_item_links').select('item_id, other_item_id, kind').eq('kind', 'contradicts')
-    contradictsKept = (links ?? []).some((l: { item_id: string; other_item_id: string }) =>
-      (l.item_id === id && keptItems.includes(l.other_item_id)) || (l.other_item_id === id && keptItems.includes(l.item_id)))
-  }
+  // Does it contradict a habit he kept, and did he not choose this one? (spec 4.4, 5.2)
+  const keptItems = stackRows.filter(r => r.practice_practices?.status === 'kept' && r.practice_id !== swapOut).map(r => r.practice_practices?.primary_item_id)
+  const contradictsKept = links.some(l => l.kind === 'contradicts' &&
+    ((l.item_id === id && keptItems.includes(l.other_item_id) && (!l.dad_resolution || l.dad_resolution === 'keep_mine')) ||
+      (l.other_item_id === id && keptItems.includes(l.item_id) && (!l.dad_resolution || l.dad_resolution === 'switch'))))
+  const no = hitConstraint(facts.constraints, [title, item.practice_what, item.practice_when].join(' '), slot)
 
   const decision = tryAdd(stack, {
-    practiceId: practiceId ?? `new:${id}`, title, slot, sources: 1, dadAsked: true, fitsWindow: true,
-    contradictsKept, coveredBy: null, minutes: minutesOf(item.practice_how_long), hitsConstraint: false,
+    practiceId: practiceId ?? `new:${id}`, title, slot, sources: counts(id, facts.library).sources, dadAsked: true, fitsWindow: true,
+    contradictsKept, coveredBy: separate ? null : covers[0]?.practiceId ?? null, minutes: minutesOf(item.practice_how_long), hitsConstraint: no !== null,
   }, cfg)
 
-  if (decision.kind === 'refused') return refused(`Not added: ${decision.reason}.`)
-  if (decision.kind === 'merge') return refused('A habit in your stack already covers this.')
+  if (decision.kind === 'merge') return askCovered(covers)
+  if (decision.kind === 'refused') return no ? ruledOut(no) : refused(`Not added: ${decision.reason}.`)
   let swapped: { stackId: string; practiceId: string; practiceStatus: string; itemId: string | null; itemStatus: Status | null } | null = null
   if (decision.kind === 'swap_required') {
     const out = swapOut && stack.find(h => h.practiceId === swapOut)
     if (!out) {
-      const s = stack.find(h => h.practiceId === decision.suggestOut)!
-      return askSwap(s, cfg)
+      return askSwap(stack.find(h => h.practiceId === decision.suggestOut), cfg)
     }
     const row = stackRows.find(r => r.practice_id === out.practiceId)!
     const outItem = row.practice_practices?.primary_item_id ? await loadItem(db, row.practice_practices.primary_item_id) : null
@@ -263,6 +337,8 @@ export async function tryItem(
     return okPractice ? refused('That item changed while you were adding it. Try again.') : dbFail
   }
   await db.from('practice_stack_events').insert({ user_id: userId, practice_id: practiceId, kind: 'add', actor: 'dad' })
+  // He said they are different: that settles each pair, so it is not asked again.
+  if (separate) for (const c of covers) if (c.itemId) await settleDifferent(db, userId, id, c.itemId)
   return { ok: true, message: `Added to your ${SLOT_LABEL[slot]} habits for a ${cfg.trialDays}-day trial.` }
 }
 
@@ -317,4 +393,40 @@ export async function keepBoth(db: SupabaseClient, id: string, other: string): P
   if (error) return dbFail
   if (!data?.length) return refused('Those two are not marked as similar.')
   return { ok: true, message: 'Kept both. You won\'t be asked about these two again.' }
+}
+
+const pairFilter = (a: string, b: string) => `and(item_id.eq.${a},other_item_id.eq.${b}),and(item_id.eq.${b},other_item_id.eq.${a})`
+
+async function settleDifferent(db: SupabaseClient, userId: string, id: string, other: string): Promise<void> {
+  const { data } = await db.from('practice_item_links').update({ dad_resolution: 'keep_both' }).eq('kind', 'overlaps').or(pairFilter(id, other)).select('id')
+  if (!data?.length) await db.from('practice_item_links').insert({ user_id: userId, item_id: id, other_item_id: other, kind: 'overlaps', reason: 'You said these are different.', dad_resolution: 'keep_both' })
+}
+
+export const NOTE_MAX = 300
+
+/**
+ * His answer to two ideas that disagree (FOR-419; spec 4.4): keep one of them,
+ * or both with a note. The answer is stored on the pair, which clears the flag
+ * for good. No status and no habit changes by itself.
+ */
+export async function answerContradiction(db: SupabaseClient, id: string, other: string, keep: string, note?: string): Promise<ActionResult> {
+  if (id === other || (keep !== 'both' && keep !== id && keep !== other)) return refused('Pick one of the two, or both.')
+  const words = oneLine(note ?? '')
+  if (words.length > NOTE_MAX) return refused(`Keep the note under ${NOTE_MAX} characters.`)
+  const read = await db.from('practice_item_links').select('id, item_id, dad_resolution').eq('kind', 'contradicts').or(pairFilter(id, other)).maybeSingle()
+  if (read.error) return dbFail
+  const link = read.data as { id: string; item_id: string; dad_resolution: string | null } | null
+  if (!link) return refused('Those two are not marked as disagreeing.')
+  // The link runs from the newer idea to the one he had: "switch" takes the newer.
+  const dad_resolution = keep === 'both' ? 'keep_both' : keep === link.item_id ? 'switch' : 'keep_mine'
+  const put = await db.from('practice_item_links').update({ dad_resolution, dad_note: words || null }).eq('id', link.id).is('dad_resolution', null).select('id')
+  if (put.error) return dbFail
+  if (!changed(put)) return refused('You already answered this one.')
+  return { ok: true, message: 'Saved. You won\'t be asked about these two again.' }
+}
+
+/** A change he made himself counts as practicing, not collecting (spec 4.6). Never fails the change it records. */
+export async function noteChange(db: SupabaseClient, userId: string, refId: string | null): Promise<void> {
+  const { error } = await db.from('practice_checkins').insert({ user_id: userId, kind: 'status_change', ref_id: refId })
+  if (error) console.error('practice status_change not recorded', error.code)
 }
