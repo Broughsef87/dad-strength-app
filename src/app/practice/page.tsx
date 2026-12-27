@@ -36,22 +36,28 @@ const addedText = (a: unknown): string | null =>
 
 type Filter<T> = T | 'all'
 
-// What the server takes: PDFs and these pictures, up to 4 MB. A bigger picture,
-// or one in another format the browser can open, is redrawn smaller here.
-const FILE_MAX = 4 * 1024 * 1024
-async function fitFile(f: File): Promise<File | null> {
-  const known = /^(application\/pdf|image\/(jpeg|png|webp|gif))$/.test(f.type)
-  if (known && f.size <= FILE_MAX) return f
-  if (!f.type.startsWith('image/')) return null
+// What the server takes: PDFs and these pictures, up to 4 MB, and the model
+// takes no side over 8000 pixels. A bigger picture, or one in another format
+// the browser can open, is redrawn smaller here. A very long screenshot would
+// shrink until nobody could read it, so he is asked to split it. A string says
+// why a file was refused.
+const FILE_MAX = 4 * 1024 * 1024, SIDE_MAX = 8000
+const FILE_WRONG = 'Couldn\'t use that file. Add a PDF under 4 MB or a picture, or paste the text.'
+async function fitFile(f: File): Promise<File | string> {
+  if (f.type === 'application/pdf') return f.size <= FILE_MAX ? f : FILE_WRONG
+  if (!f.type.startsWith('image/')) return FILE_WRONG
   try {
     const img = await createImageBitmap(f)
-    const k = Math.min(1, 2000 / Math.max(img.width, img.height))
+    const long = Math.max(img.width, img.height), short = Math.min(img.width, img.height)
+    if (long > 2000 && long > short * 5) return 'That screenshot is too long to read in one go. Crop it into parts and add each one.'
+    if (f.size <= FILE_MAX && long <= SIDE_MAX && /^image\/(jpeg|png|webp|gif)$/.test(f.type)) return f
+    const k = Math.min(1, 2000 / long)
     const c = document.createElement('canvas')
     c.width = Math.round(img.width * k); c.height = Math.round(img.height * k)
     c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height)
     const blob = await new Promise<Blob | null>(done => c.toBlob(done, 'image/jpeg', 0.88))
-    return blob && blob.size <= FILE_MAX ? new File([blob], 'picture.jpg', { type: 'image/jpeg' }) : null
-  } catch { return null }
+    return blob && blob.size <= FILE_MAX ? new File([blob], 'picture.jpg', { type: 'image/jpeg' }) : FILE_WRONG
+  } catch { return FILE_WRONG }
 }
 
 async function post(path: string, body: unknown): Promise<{ ok: boolean; status: number; data: Record<string, unknown> }> {
@@ -154,7 +160,7 @@ export default function PracticePage() {
     let body: unknown = /^https?:\/\/\S+$/i.test(v) ? { url: v } : { text: v }
     if (file) {
       const fit = await fitFile(file)
-      if (!fit) { setAdding(false); setDropLines(['Couldn\'t use that file. Add a PDF under 4 MB or a picture, or paste the text.']); return }
+      if (typeof fit === 'string') { setAdding(false); setDropLines([fit]); return }
       const form = new FormData()
       form.append('file', fit)
       body = form

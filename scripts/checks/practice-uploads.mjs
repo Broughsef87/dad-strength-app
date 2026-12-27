@@ -41,6 +41,8 @@ ok('the bytes are left intact for the hash', good.length === copy.length && good
 ok('with no title inside, the file name is the title', (await readPdf(pdf([Array(4).fill(line)]), 'Sleep guide.pdf')).title === 'Sleep guide')
 const scan = await readPdf(pdf([[]]), 'scan.pdf')
 ok('a scan with no text is unreadable, and says what to do', scan.readState === 'unreadable' && scan.text === '' && /screenshot/.test(scan.note))
+const mixed = await readPdf(pdf([Array(4).fill(line), []]), 'half.pdf')
+ok('a PDF with a scanned page reads partial and says how much', mixed.readState === 'partial' && mixed.note.startsWith('I read 1 of 2 pages.') && mixed.text.includes('plain words'))
 ok('a broken PDF is unreadable, not a crash', (await readPdf(bytes('%PDF-1.4 nothing here'), 'x.pdf')).readState === 'unreadable')
 
 // ── Pictures ───────────────────────────────────────────────────────────────

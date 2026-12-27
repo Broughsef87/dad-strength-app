@@ -32,11 +32,15 @@ export async function readPdf(bytes: Uint8Array, name: string): Promise<ReadResu
   try {
     // The parser takes over the bytes it is given, so it gets a copy.
     pdf = await getDocumentProxy(bytes.slice())
-    const { text, totalPages } = await extractText(pdf, { mergePages: true })
+    const { text: pages, totalPages } = await extractText(pdf, { mergePages: false })
+    const text = pages.join('\n\n'), empty = pages.filter(p => !words(p)).length
     const info = (await getMeta(pdf).catch(() => null))?.info
     const named = line(info?.Title) ?? title
     if (words(text) < 30) return unreadable('This PDF is pictures of pages, so there was no text to read. Add a screenshot of the part you want, or paste the text.', named)
-    return { readState: 'full', title: named, creator: line(info?.Author), publishedAt: null, text: text.trim(), note: `I read the PDF, ${totalPages} ${totalPages === 1 ? 'page' : 'pages'}.` }
+    return {
+      readState: empty ? 'partial' : 'full', title: named, creator: line(info?.Author), publishedAt: null, text: text.trim(),
+      note: empty ? `I read ${totalPages - empty} of ${totalPages} pages. The rest had no text I could read. Add a screenshot of any you want.` : `I read the PDF, ${totalPages} ${totalPages === 1 ? 'page' : 'pages'}.`,
+    }
   } catch {
     return unreadable('I couldn\'t open this PDF. It may be locked. Paste the text instead.', title)
   } finally {
