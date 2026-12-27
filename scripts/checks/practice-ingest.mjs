@@ -172,7 +172,7 @@ function fakeDb(state) {
         insert(p) { op = 'insert'; payload = p; return b },
         upsert(p) { op = 'upsert'; payload = p; return b },
         update(p) { op = 'update'; payload = p; return b },
-        eq(k, v) { filters.push(r => r[k] === v); return b }, gte(k, v) { filters.push(r => r[k] >= v); return b }, in(k, v) { filters.push(r => v.includes(r[k])); return b },
+        eq(k, v) { filters.push(k === 'flags' ? r => JSON.stringify(r[k] ?? []) === v : r => r[k] === v); return b }, gte(k, v) { filters.push(r => r[k] >= v); return b }, in(k, v) { filters.push(r => v.includes(r[k])); return b },
         contains(k, v) { filters.push(r => Array.isArray(r[k]) && v.every(want => r[k].some(have => have?.kind === want?.kind))); return b },
         is(k, v) { filters.push(r => (r[k] ?? null) === v); return b },
         not(k, _o, v) { filters.push(r => (r[k] ?? null) !== v); return b },
@@ -354,10 +354,38 @@ ok('reply: title-only never shows a model reply', replyLines('title_only', 'Only
   const r = await dropIn({ url }, deps(s, good(), rd('Third')))
   ok('half saved: the next retry finishes both', r.status === 'added' && r.distilled && !flagged() && s.practice_sources[0].title === 'Third' && s.practice_items.length === 1)
 }
+{ // Two healthy retries at once: the one that claims the item also owns the source text (Codex P2, #159).
+  const s = newState()
+  const url = 'https://example.com/two-retries'
+  const good = () => scripted({ distill: distill(), merge_judge: { judgments: [] } })
+  await dropIn({ url }, deps(s, scripted({ distill: null }), reader({ [url]: fullRead('First') })))
+  // B starts and finishes inside A's save: after A's item write, before A's source write.
+  let b = null
+  const a = await dropIn({ url }, deps(s, good(), reader({ [url]: { ...fullRead('A'), text: words(60) } }), { db: { from(t) {
+    const q = fakeDb(s).from(t), up = q.update
+    if (t === 'practice_sources') q.update = p => {
+      const run = async () => { b ??= await dropIn({ url }, deps(s, good(), reader({ [url]: { ...fullRead('B'), text: words(90) } }))) }
+      up(p); const then = q.then; q.then = (res, rej) => run().then(() => then(res, rej)); return q
+    }
+    return q
+  } } }))
+  ok('two retries: the second is turned away while the first is saving', b?.status === 'duplicate' && a.status === 'added' && a.distilled)
+  ok('two retries: item, source and text all come from the same one', s.practice_items[0].title === 'A' && s.practice_sources[0].title === 'A' && s.practice_source_text[0].body === words(60) && !s.practice_items[0].flags.length)
+  // A claim left behind by a retry that died runs out.
+  s.practice_items[0].flags = [{ kind: 'distill_failed', claimed: new Date(Date.now() - 5 * 60_000).toISOString() }]
+  const late = await dropIn({ url }, deps(s, good(), reader({ [url]: fullRead('Late') })))
+  ok('two retries: a claim left behind runs out', late.status === 'added' && late.distilled && s.practice_items[0].title === 'Late' && !s.practice_items[0].flags.length)
+}
 { // Pasting "habit:walk" is not the same source as a habit called walk (FOR-533).
   const s = newState()
   await dropIn({ text: 'habit:walk' }, deps(s, scripted({ distill: distill() }), reader({})))
   ok('pasted "habit:walk" does not take the typed habit\'s key', s.practice_sources[0].content_hash !== await contentHash('habit:walk'))
+  // Texts saved before this rule keep the key they were saved with.
+  const old = newState()
+  await dropIn({ text: 'text:habit:walk' }, deps(old, scripted({ distill: distill() }), reader({})))
+  ok('a saved "text:habit:walk" keeps its plain key', old.practice_sources[0].content_hash === await contentHash('text:habit:walk'))
+  ok('and is not mistaken for "habit:walk"', (await dropIn({ text: 'habit:walk' }, deps(old, scripted({ distill: distill(), merge_judge: { judgments: [] } }), reader({})))).status === 'added' &&
+    (await dropIn({ text: 'text:habit:walk' }, deps(old, scripted({ distill: distill() }), reader({})))).status === 'duplicate')
   ok('and pasting it again is still a duplicate', (await dropIn({ text: ' habit:walk ' }, deps(s, scripted({ distill: distill() }), reader({})))).status === 'duplicate')
 }
 { // Retrying a dropped item distills it but never merges it (Codex P2, #149).

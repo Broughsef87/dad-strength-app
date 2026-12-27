@@ -24,7 +24,8 @@ export type Flag =
   // `on`: the day it was said, which can be later than the day the item was added.
   | { kind: 'creator_concentration'; note: string; on: string }
   | { kind: 'shiny_object'; note: string; on: string }
-  | { kind: 'distill_failed' }
+  // `claimed`: a retry is saving its result now (an ISO time; see CLAIM_MS).
+  | { kind: 'distill_failed'; claimed?: string }
   | { kind: 'truncated' }
 
 export type DropIn = { url: string } | { text: string } | { file: UploadedFile }
@@ -78,6 +79,9 @@ export function distillProblems(d: Distilled, cfg: PracticeConfig): string[] {
   return out
 }
 
+/** How long a retry's claim on an item holds, in case it died before letting go. */
+const CLAIM_MS = 60_000
+
 export async function dropIn(input: DropIn, deps: Deps): Promise<DropInResult> {
   const cfg = config(deps.cfg)
   const { db, userId } = deps
@@ -96,10 +100,11 @@ export async function dropIn(input: DropIn, deps: Deps): Promise<DropInResult> {
   } else {
     const text = input.text.trim()
     if (!text) throw new DropInError('empty', 'Nothing to add.')
-    // Typed habits are keyed "habit:<words>" (actions.ts), so the same words
-    // pasted here are keyed "text:habit:<words>". Repeating "text:" keeps
-    // every pasted text on a key of its own.
-    hash = await contentHash(/^(text:)*habit:/.test(text) ? `text:${text}` : text)
+    // Typed habits are keyed on the hash of "habit:<words>" (actions.ts). The
+    // same words pasted here get a key that is not a bare hash, so it can equal
+    // no other text's key, nor one saved before this rule.
+    const h = await contentHash(text)
+    hash = text.startsWith('habit:') ? `pasted:${h}` : h
     type = 'text'
   }
 
@@ -110,12 +115,15 @@ export async function dropIn(input: DropIn, deps: Deps): Promise<DropInResult> {
   let sourceId: string
   const existing = await findSource(db, canonical, hash)
   let retryItemId: string | null = null
+  let priorFlags: unknown[] = []
   if (existing) {
     const prior = await db.from('practice_items').select('id, flags').eq('source_id', existing).limit(1)
     const row = Array.isArray(prior.data) ? prior.data[0] : prior.data
-    const failed = Array.isArray(row?.flags) && row.flags.some((f: { kind?: string }) => f?.kind === 'distill_failed')
-    if (row?.id && !failed) return duplicate(db, existing)
-    if (row?.id && failed) retryItemId = row.id
+    const flagged = (Array.isArray(row?.flags) ? row.flags : []) as { kind?: string; claimed?: string }[]
+    const failed = flagged.find(f => f?.kind === 'distill_failed')
+    // Not failed, or another retry is saving its result right now.
+    if (row?.id && (!failed || (failed.claimed && Date.now() - Date.parse(failed.claimed) < CLAIM_MS))) return duplicate(db, existing)
+    if (row?.id) { retryItemId = row.id; priorFlags = flagged }
     sourceId = existing
   } else {
     const ins = await db.from('practice_sources')
@@ -191,33 +199,40 @@ export async function dropIn(input: DropIn, deps: Deps): Promise<DropInResult> {
   const patterns = d ? await patternFlags(db, library.filter(i => i.id !== retryItemId), { creator: read.creator, topic: d.topic, readState }, cfg) : []
   flags.push(...patterns)
 
-  // A retry keeps its failed flag until its source is saved too (below).
+  // A retry keeps its failed flag until its source is saved too (below), and
+  // claims the item with it: each write lands only on the flags it last saw, so
+  // one retry at a time can write the item and its source text.
+  const claim: Flag[] = [...flags, { kind: 'distill_failed', claimed: new Date().toISOString() }]
   const itemRow = {
     user_id: userId, source_id: sourceId, title: read.title, creator: read.creator,
     topic: d?.topic ?? null, secondary_topics: d?.secondary_topics ?? [], core_ideas: d?.core_ideas ?? [],
     practice_what: d?.practice?.what ?? null, practice_when: d?.practice?.when ?? null, practice_how_long: d?.practice?.how_long ?? null,
-    flags: retryItemId ? [...flags, { kind: 'distill_failed' }] : flags,
+    flags: retryItemId ? claim : flags,
   }
-  const stillFailed = (patch: Record<string, unknown>) => db.from('practice_items').update(patch)
-    .eq('id', retryItemId!).contains('flags', [{ kind: 'distill_failed' }]).select(ITEM_COLS).maybeSingle()
+  const ifFlags = (seen: unknown[], patch: Record<string, unknown>) => db.from('practice_items').update(patch)
+    .eq('id', retryItemId!).eq('flags', JSON.stringify(seen)).select(ITEM_COLS).maybeSingle()
   const itemIns = retryItemId
-    ? await stillFailed(itemRow)
+    ? await ifFlags(priorFlags, itemRow)
     : await db.from('practice_items').insert(itemRow).select(ITEM_COLS).single()
   if (itemIns.error) {
     // The other drop of this source saved its item first.
     if (itemIns.error.code === '23505') return duplicate(db, sourceId)
     throw new DropInError('db', 'Couldn\'t save that. Try again.')
   }
-  // A slower retry that failed must not erase a distillation that already landed.
+  // Another retry claimed or finished it during the model call: it owns the source.
   if (retryItemId && !itemIns.data) return duplicate(db, sourceId)
   // The source is updated only after this retry owns the item, so a losing
   // retry cannot overwrite a successful read with unreadable.
   let saved = itemIns.data
   if (retryItemId) {
-    await saveRead()
-    const done = await stillFailed({ flags })
+    try { await saveRead() } catch (e) {
+      // Let go, so the next drop can finish it straight away.
+      await ifFlags(claim, { flags: [...flags, { kind: 'distill_failed' }] })
+      throw e
+    }
+    const done = await ifFlags(claim, { flags })
     if (done.error) throw new DropInError('db', 'Couldn\'t save that. Try again.')
-    // Another retry finished it in between.
+    // This claim ran out and another retry took over.
     if (!done.data) return duplicate(db, sourceId)
     saved = done.data
   }
