@@ -28,7 +28,8 @@ const DAY = ['', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']
 const PAGE = 1000
 const MAX_PAGES = 50
 
-export default function WeekPulse({ compact = false }: { compact?: boolean }) {
+/** `inset` draws it as the lower part of another card, with no tile of its own. */
+export default function WeekPulse({ compact = false, inset = false }: { compact?: boolean; inset?: boolean }) {
   const [supabase] = useState(() => createClient())
   const { user } = useUser()
   const [loaded, setLoaded] = useState(false)
@@ -81,7 +82,7 @@ export default function WeekPulse({ compact = false }: { compact?: boolean }) {
 
   return (
     <WeekPulseView
-      loaded={loaded} board={board} compact={compact}
+      loaded={loaded} board={board} compact={compact} inset={inset}
       programName={programName} currentWeek={currentWeek}
     />
   )
@@ -89,15 +90,17 @@ export default function WeekPulse({ compact = false }: { compact?: boolean }) {
 
 /** Pure render, so the proof harness can drive it outside the auth wall. */
 export function WeekPulseView({
-  loaded, board, compact = false, programName, currentWeek,
+  loaded, board, compact = false, inset = false, programName, currentWeek,
 }: {
   loaded: boolean
   board: TonnageBoard | null
   compact?: boolean
+  inset?: boolean
   programName?: string
   currentWeek?: number
 }) {
-  if (!loaded) return <div className={`tile ${compact ? 'p-4' : 'p-5'}`}><div className="skeleton h-28" /></div>
+  const frame = inset ? 'mt-5 pt-5 border-t border-border' : `tile ${compact ? 'p-4' : 'p-5'}`
+  if (!loaded) return <div className={frame}><div className="skeleton h-28" /></div>
   if (!board || board.allTimeSets === 0) return null
 
   const sessions = board.runSessions.slice(-10)
@@ -113,7 +116,7 @@ export function WeekPulseView({
   ]
 
   return (
-    <div className={`tile ${compact ? 'p-4' : 'p-5'}`}>
+    <div className={frame}>
       <p className="eyebrow-mono mb-3">the load · lb lifted</p>
 
       <div className="flex items-baseline gap-2">

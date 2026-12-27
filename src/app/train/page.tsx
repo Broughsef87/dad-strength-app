@@ -3,7 +3,8 @@
 import { motion } from 'framer-motion'
 import { staggerContainer, fadeUp } from '../../components/ui/motion'
 import ActiveProgram from '../../components/ActiveProgram';
-import RecordsBoard from '../../components/RecordsBoard';
+import MaxTrend from '../../components/MaxTrend';
+import RecoveryProtocol from '../../components/RecoveryProtocol';
 import TrainingData from '../../components/TrainingData';
 import StrengthCalc from '../../components/StrengthCalc';
 import BottomNav from '../../components/BottomNav';
@@ -31,11 +32,15 @@ export default function TrainPage() {
           </motion.div>
 
           <motion.div variants={fadeUp}>
-            <RecordsBoard />
+            <MaxTrend compact />
           </motion.div>
 
           <motion.div variants={fadeUp}>
             <TrainingData />
+          </motion.div>
+
+          <motion.div variants={fadeUp}>
+            <RecoveryProtocol />
           </motion.div>
 
           <motion.div variants={fadeUp}>

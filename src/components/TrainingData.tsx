@@ -5,7 +5,7 @@
 // derived from sets already logged — no new input, ever.
 //
 // Deliberately NOT shown, because something else on this page already owns it:
-//   · all-time PRs per rep bracket → RecordsBoard, directly above
+//   · maxes over time              → MaxTrend, directly above
 //   · sessions this week / streak  → BodyVitals
 //   · week + meso position         → the mission schedule
 //   · weekly tonnage               → the battle log (and it reads another table,

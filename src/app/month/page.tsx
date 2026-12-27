@@ -13,18 +13,15 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { Check, ChevronLeft, ChevronRight, Plus, X } from 'lucide-react'
 import BottomNav from '../../components/BottomNav'
-import MonthGrid, { MarkCell } from '../../components/MonthGrid'
+import { MonthCardView } from '../../components/MonthCard'
 import { createClient } from '../../utils/supabase/client'
 import { patchCheckin, setMorning } from '../../lib/checkins'
 import { localMidnightIso } from '../../lib/today'
-import { isAudible, type Completion } from '../../lib/programs/completion'
-import type { Slot } from '../../lib/practice/types'
+import { readMonth, type MonthData } from '../../lib/monthData'
 import {
-  addMonths, GOALS_CAP, GOAL_MAX, monthBounds, monthDays, monthOf, monthRows, readGoals, sameMonth, yesterdayBlocks, yesterdayHabits,
-  type DayRow, type Goal, type Month, type MonthInput, type StackSpan,
+  addMonths, GOALS_CAP, GOAL_MAX, monthDays, monthOf, monthRows, readGoals, sameMonth, yesterdayBlocks, yesterdayHabits,
+  type Goal, type Month,
 } from '../../lib/month'
-
-type Loaded = Omit<MonthInput, 'now'>
 
 const yesterdayOf = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1)
 
@@ -32,7 +29,7 @@ export default function MonthPage() {
   const router = useRouter()
   const [now, setNow] = useState(() => new Date())
   const [month, setMonth] = useState<Month>(() => monthOf(new Date()))
-  const [data, setData] = useState<Loaded | null>(null)
+  const [data, setData] = useState<MonthData | null>(null)
   const [failed, setFailed] = useState(false)
   const [goals, setGoals] = useState<Goal[]>([])
   const [draft, setDraft] = useState<string | null>(null)
@@ -52,29 +49,12 @@ export default function MonthPage() {
       const supabase = createClient()
       const { data: { user } } = await supabase.auth.getUser()
       if (!user) { router.push('/'); return }
-      const { from, to } = monthBounds(mo)
-      const keys = monthDays(mo)
-      const [st, ck, tr, dc, pg] = await Promise.all([
-        supabase.from('practice_stack').select('practice_id, slot, added_at, removed_at, practice_practices(title)').eq('user_id', user.id).order('position'),
-        supabase.from('practice_checkins').select('ref_id, created_at').eq('user_id', user.id).eq('kind', 'habit_done').gte('created_at', from).lt('created_at', to),
-        supabase.from('ares_session_logs').select('id, notes, log_type, created_at').eq('user_id', user.id).eq('log_type', 'session_complete').gte('created_at', from).lt('created_at', to),
-        supabase.from('daily_checkins').select('date, spirit_state, mind_state').eq('user_id', user.id).gte('date', keys[0]).lte('date', keys[keys.length - 1]),
-        supabase.from('user_programs').select('id').eq('user_id', user.id).eq('status', 'active').limit(1),
-      ])
+      const read = await readMonth(supabase, user.id, mo)
       if (mine !== seq.current) return
       // A failed read is not a month of blanks.
-      if (st.error || ck.error || tr.error || dc.error || pg.error) { setFailed(true); return }
-      const days = (dc.data ?? []) as DayRow[]
-      setData({
-        month: mo,
-        stack: ((st.data ?? []) as unknown as { practice_id: string; slot: Slot; added_at: string; removed_at: string | null; practice_practices: { title: string } | null }[])
-          .map((r): StackSpan => ({ practiceId: r.practice_id, title: r.practice_practices?.title ?? 'habit', slot: r.slot, addedAt: r.added_at, removedAt: r.removed_at })),
-        ticks: (ck.data ?? []) as Loaded['ticks'],
-        sessions: ((tr.data ?? []) as Completion[]).map(r => ({ created_at: r.created_at, audible: isAudible(r) })),
-        days,
-        hasProgram: (pg.data ?? []).length > 0,
-      })
-      setGoals(readGoals(days, mo))
+      if (!read) { setFailed(true); return }
+      setData(read)
+      setGoals(readGoals(read.days, mo))
       setNow(new Date())
     } catch { if (mine === seq.current) setFailed(true) }
   }, [router])
@@ -92,7 +72,6 @@ export default function MonthPage() {
   const current = sameMonth(month, monthOf(now))
   const name = new Date(month.y, month.m - 1, 1).toLocaleDateString('en-US', { month: 'long' }).toLowerCase()
   const rows = data ? monthRows({ ...data, now }) : []
-  const total = rows.reduce((a, r) => a + r.done, 0)
   const y = yesterdayOf(now)
   // On the 1st, yesterday is on last month's page.
   const showY = data !== null && sameMonth(month, monthOf(y))
@@ -204,18 +183,7 @@ export default function MonthPage() {
               </section>
             )}
 
-            <section className="tile p-4 sm:p-6" aria-label={`${name} grid`}>
-              <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-2 mb-4">
-                <p><span className="stat-num text-[44px]">{total}</span> <span className="text-[12px] text-muted-foreground">done this month</span></p>
-                <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
-                  {([['done', 'done'], ['part', 'partly'], ['audible', 'audible']] as const)
-                    .filter(([m]) => m === 'done' || rows.some(r => r.marks.includes(m)))
-                    .map(([m, w]) => <span key={m} className="inline-flex items-center gap-1.5"><span className="w-3"><MarkCell mark={m} /></span>{w}</span>)}
-                </p>
-              </div>
-              <MonthGrid rows={rows} dayCount={monthDays(month).length} today={current ? now.getDate() : null} />
-              <p className="mt-5 text-[12px] text-muted-foreground">Fills in from the Today list. Nothing to tick here.</p>
-            </section>
+            <MonthCardView rows={rows} month={month} now={now} />
 
             {yRows.length > 0 && (
               <section className="tile p-5" aria-label="yesterday">

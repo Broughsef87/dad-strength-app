@@ -1,165 +1,149 @@
 'use client'
 
-// ── Recovery Protocol (Chassis) ────────────────────────────────────────────────
-// Weekly target: 4 recovery sessions in ANY combination — 3 cold plunges and a
-// stretch counts the same as one of each. Tap a modality to log a session
-// (tap − to take one back). Hits 4 → RECOVERY GREEN. Resets Monday, DB-synced.
+// ── Recovery ─────────────────────────────────────────────────────────────────
+// Weekly target: 4 sessions in ANY combination. A tap marks it done today, and
+// another tap takes it back. Shown as a card on Train and, with `bare`, as the
+// drop-down under the training box on Today (Andrew 2026-12-27). Both write
+// the same day's row (src/lib/recovery.ts), and the month tracker reads it.
 
-import { useEffect, useState, useCallback } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import { Snowflake, StretchHorizontal, Cylinder, Flame, Wind, Droplets, PersonStanding, Check } from 'lucide-react'
 import { createClient } from '../utils/supabase/client'
+import { localDay } from '../utils/day'
 import { useUser } from '../contexts/UserContext'
-import { Snowflake, StretchHorizontal, Cylinder, Flame, Wind, Droplets, PersonStanding, Minus, Plus } from 'lucide-react'
+import { patchCheckin, usePaintGate } from '../lib/checkins'
+import { readRecovery, recoveryCounts, recoveryWeek, WEEKLY_TARGET, type RecoveryDay, type RecoveryKey } from '../lib/recovery'
 
-interface RecoverySession {
-  key: string
-  name: string
-  detail: string
-  Icon: React.ComponentType<{ size?: number; className?: string }>
+const SESSIONS: Record<RecoveryKey, { name: string; detail: string; Icon: typeof Snowflake }> = {
+  cold: { name: 'cold plunge', detail: '2 to 5 min. A contrast shower counts.', Icon: Snowflake },
+  stretch: { name: 'full-body stretch', detail: '15 to 20 min. Hips, hams, T-spine.', Icon: StretchHorizontal },
+  foam: { name: 'foam roll', detail: '10 to 15 min. Quads, glutes, back.', Icon: Cylinder },
+  sauna: { name: 'sauna', detail: '15 to 20 min after the session.', Icon: Flame },
+  breath: { name: 'breathwork', detail: '10 min box breathing.', Icon: Wind },
+  epsom: { name: 'epsom bath', detail: '20 min soak, the night before a hard day.', Icon: Droplets },
+  hips: { name: 'hip mobility', detail: 'Couch stretch and 90/90, 12 to 15 min.', Icon: PersonStanding },
 }
+const KEYS = Object.keys(SESSIONS) as RecoveryKey[]
 
-const SESSIONS: RecoverySession[] = [
-  { key: 'cold',    name: 'Cold Plunge',       detail: '2-5 min. Contrast shower counts.', Icon: Snowflake },
-  { key: 'stretch', name: 'Full-Body Stretch', detail: '15-20 min. Hips, hams, T-spine.', Icon: StretchHorizontal },
-  { key: 'foam',    name: 'Foam Roll',         detail: '10-15 min. Quads, glutes, back.', Icon: Cylinder },
-  { key: 'sauna',   name: 'Sauna',             detail: '15-20 min post-session.', Icon: Flame },
-  { key: 'breath',  name: 'Breathwork',        detail: '10 min box breathing, down-regulate.', Icon: Wind },
-  { key: 'epsom',   name: 'Epsom Bath',        detail: '20 min soak, night before a hard day.', Icon: Droplets },
-  { key: 'hips',    name: 'Hip Mobility',      detail: 'Couch stretch + 90/90, 12-15 min.', Icon: PersonStanding },
-]
-
-const WEEKLY_TARGET = 4
-const GREEN = '#10B981'
-
-function mondayKey(): string {
-  const d = new Date()
-  const day = d.getDay()
-  d.setDate(d.getDate() - day + (day === 0 ? -6 : 1))
-  d.setHours(0, 0, 0, 0)
-  const y = d.getFullYear()
-  const m = String(d.getMonth() + 1).padStart(2, '0')
-  const dd = String(d.getDate()).padStart(2, '0')
-  return `${y}-${m}-${dd}`
-}
-
-export default function RecoveryProtocol() {
-  const [supabase] = useState(() => createClient())
+export default function RecoveryProtocol({ bare = false, onSaved }: { bare?: boolean; onSaved?: () => void }) {
   const { user } = useUser()
-  const [weekKey] = useState(() => mondayKey())
-  const [counts, setCounts] = useState<Record<string, number>>({})
-  const [loaded, setLoaded] = useState(false)
+  const [day, setDay] = useState(() => localDay())
+  const [days, setDays] = useState<RecoveryDay[] | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [busy, setBusy] = useState<RecoveryKey | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const gate = usePaintGate()
 
   const load = useCallback(async () => {
-    if (!user) { setLoaded(true); return }
-    const { data } = await supabase
-      .from('user_recovery_checks')
-      .select('session_key, count')
-      .eq('user_id', user.id)
-      .eq('week_key', weekKey)
-    const next: Record<string, number> = {}
-    for (const r of (data ?? []) as Array<{ session_key: string; count: number | null }>) {
-      next[r.session_key] = r.count ?? 1
-    }
-    setCounts(next)
-    setLoaded(true)
-  }, [user, supabase, weekKey])
-
-  useEffect(() => { load() }, [load])
-
-  const setCount = async (key: string, n: number) => {
     if (!user) return
-    const next = { ...counts }
-    if (n <= 0) delete next[key]
-    else next[key] = n
-    setCounts(next)
-    if (n <= 0) {
-      await supabase.from('user_recovery_checks').delete()
-        .eq('user_id', user.id).eq('week_key', weekKey).eq('session_key', key)
-    } else {
-      await supabase.from('user_recovery_checks').upsert(
-        { user_id: user.id, week_key: weekKey, session_key: key, count: n },
-        { onConflict: 'user_id,week_key,session_key' },
-      )
-    }
+    const claim = gate.claim()
+    const now = new Date()
+    const week = recoveryWeek(now)
+    setFailed(false)
+    try {
+      const { data, error: e } = await createClient().from('daily_checkins').select('date, mind_state')
+        .eq('user_id', user.id).gte('date', week[0]).lte('date', week[6])
+      if (!gate.mayPaint(claim)) return
+      if (e) { setFailed(true); return }
+      setDay(localDay(now))
+      setDays((data ?? []) as RecoveryDay[])
+    } catch { if (gate.mayPaint(claim)) setFailed(true) }
+  }, [user, gate])
+  useEffect(() => { void load() }, [load])
+  // Left open overnight: read the new day.
+  useEffect(() => {
+    const onShow = () => { if (document.visibilityState === 'visible' && localDay() !== day) void load() }
+    document.addEventListener('visibilitychange', onShow)
+    return () => document.removeEventListener('visibilitychange', onShow)
+  }, [load, day])
+
+  const today = readRecovery(days?.find(d => d.date === day)?.mind_state)
+  const { by, total } = recoveryCounts(days ?? [], recoveryWeek(new Date(`${day}T12:00:00`)))
+
+  const toggle = async (key: RecoveryKey) => {
+    if (busy || !days) return
+    if (localDay() !== day) { setError('A new day started. Your list is fresh now.'); await load(); return }
+    const done = !today.includes(key)
+    setBusy(key)
+    setError(null)
+    // The screen moves only when the row does.
+    const landed = await patchCheckin('mind_state', day, [{ path: ['recovery', key], value: done }]) === 'landed'
+    setBusy(null)
+    if (!landed) { setError('That did not save. Tap it again.'); return }
+    gate.claim()
+    setDays(ds => {
+      const old = ds?.find(d => d.date === day)
+      const recovery = { ...(old?.mind_state?.recovery as Record<string, unknown> | undefined), [key]: done }
+      return [...(ds ?? []).filter(d => d.date !== day), { date: day, mind_state: { ...old?.mind_state, recovery } }]
+    })
+    onSaved?.()
   }
 
-  const total = Object.values(counts).reduce((a, b) => a + b, 0)
-  const complete = total >= WEEKLY_TARGET
+  const problem = failed ? (
+    <div className="status-msg danger text-[12px] mt-2 flex items-center justify-between gap-3">
+      <span>Could not load recovery.</span>
+      <button type="button" className="btn-ghost text-xs shrink-0 min-h-11" onClick={() => void load()}>Retry</button>
+    </div>
+  ) : error ? <p className="text-xs mt-2 text-status-danger-ink" role="status">{error}</p> : null
+
+  if (bare) {
+    return (
+      <div data-check="recovery-drop">
+        <p className="text-[12px] text-muted-foreground">
+          What did you do to recover? <span className="font-mono text-foreground">{total}/{WEEKLY_TARGET}</span> this week
+        </p>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {KEYS.map(k => {
+            const { name, Icon } = SESSIONS[k]
+            const on = today.includes(k)
+            return (
+              <button key={k} type="button" aria-pressed={on} disabled={!days || busy !== null} onClick={() => void toggle(k)}
+                className={`min-h-11 px-3 inline-flex items-center gap-2 rounded-full border text-[13px] disabled:saturate-[.15] ${on ? 'bg-brand border-brand text-brand-ink font-medium' : 'border-border bg-card text-foreground'}`}>
+                {on ? <Check size={14} strokeWidth={3} aria-hidden /> : <Icon size={14} aria-hidden />}{name}
+              </button>
+            )
+          })}
+        </div>
+        {problem}
+      </div>
+    )
+  }
 
   return (
-    <div className="tile relative rounded-xl p-6 pt-8">
-      <div className="flex items-center justify-between mb-1.5">
-        <div className="flex items-center gap-2">
-          <Snowflake size={16} className={complete ? 'text-status-good-ink' : 'text-brand'} />
-          <h3 className="font-display font-semibold text-sm lowercase">Recovery Protocol</h3>
-        </div>
-        <span className="eyebrow-mono">{total}/{WEEKLY_TARGET} THIS WK</span>
+    <section className="tile p-5" aria-label="recovery">
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="eyebrow-mono">recovery · this week</h3>
+        <span className="font-mono text-[12px] text-foreground">{total}/{WEEKLY_TARGET}</span>
       </div>
-      <p className="text-xs text-muted-foreground leading-relaxed mb-4">
-        {WEEKLY_TARGET} sessions a week, any combination — stack what works for you. Resets Monday.
+      <p className="mt-2 text-[13px] text-muted-foreground">
+        {total >= WEEKLY_TARGET ? 'The week is covered. More still counts.' : `${WEEKLY_TARGET} sessions a week, any mix. Tap what you did today.`}
       </p>
-
-      {complete ? (
-        /* ── weekly target hit — volt marks what's earned ── */
-        <div className="mb-4 flex flex-col items-center gap-2 py-3">
-          <span className="chip-live text-sm px-4 py-2">recovery done</span>
-          <p className="eyebrow-mono">
-            {total} of {WEEKLY_TARGET} logged · absorbing the work
-          </p>
-        </div>
-      ) : (
-        <div className="mb-4">
-          <div className="led-bar">
-            {Array.from({ length: WEEKLY_TARGET }).map((_, i) => (
-              <span key={i} className={`led-cell ${i < total ? 'lit' : ''}`} />
-            ))}
-          </div>
-        </div>
-      )}
-
-      <div className="space-y-2">
-        {SESSIONS.map(s => {
-          const n = counts[s.key] ?? 0
-          const active = n > 0
+      <div className="led-bar mt-3" aria-hidden>
+        {Array.from({ length: WEEKLY_TARGET }, (_, i) => <span key={i} className={`led-cell ${i < total ? 'lit' : ''}`} />)}
+      </div>
+      <ul className="mt-3">
+        {KEYS.map(k => {
+          const { name, detail, Icon } = SESSIONS[k]
+          const on = today.includes(k)
           return (
-            <div
-              key={s.key}
-              className={`flex items-center gap-3 border px-3.5 py-2.5 transition-colors ${
- active ? 'border-status-good-fill/40 bg-status-good-fill/5' : 'border-border/60 bg-background/40'
- }`}
-            >
-              <button
-                onClick={() => void setCount(s.key, n + 1)}
-                disabled={!loaded}
-                className="flex items-center gap-3 flex-1 min-w-0 text-left"
-                title="Log a session"
-              >
-                <s.Icon size={15} className={active ? 'text-status-good-ink' : 'text-muted-foreground'} />
-                <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-semibold text-foreground">{s.name}</span>
-                  <span className="block text-[11px] text-muted-foreground truncate">{s.detail}</span>
+            <li key={k} className="my-1 rounded-2xl bg-surface-2">
+              <button type="button" aria-pressed={on} disabled={!days || busy !== null} onClick={() => void toggle(k)}
+                className="w-full min-h-12 px-3 py-2 flex items-center gap-3 text-left disabled:saturate-[.15]">
+                {on
+                  ? <span aria-hidden className="h-6 w-6 shrink-0 rounded-full bg-brand text-brand-ink flex items-center justify-center"><Check size={14} strokeWidth={3} /></span>
+                  : <span aria-hidden className="h-6 w-6 shrink-0 rounded-full border-[1.5px] border-muted-foreground" />}
+                <span className="flex-1 min-w-0">
+                  <span className="block text-sm text-foreground">{name}</span>
+                  <span className="block text-[12px] text-muted-foreground">{detail}</span>
                 </span>
+                {by[k] ? <span className="shrink-0 font-mono text-[12px] text-foreground">{by[k]}<span className="sr-only"> this week</span><span aria-hidden>×</span></span>
+                  : <Icon size={15} aria-hidden className="shrink-0 text-muted-foreground" />}
               </button>
-              <div className="flex items-center gap-1.5 shrink-0">
-                {active && (
-                  <>
-                    <span className="stat-num text-sm" style={{ color: GREEN }}>×{n}</span>
-                    <button onClick={() => void setCount(s.key, n - 1)} title="Remove one"
-                      className="p-1.5 border border-border/60 text-muted-foreground hover:text-foreground transition-colors">
-                      <Minus size={11} />
-                    </button>
-                  </>
-                )}
-                <button onClick={() => void setCount(s.key, n + 1)} disabled={!loaded} title="Log a session"
-                  className={`p-1.5 border transition-colors ${
- active ? 'border-status-good-fill/50 text-status-good-ink hover:bg-status-good-fill/10' : 'border-border/60 text-muted-foreground hover:text-brand hover:border-brand/50'
- }`}>
-                  <Plus size={11} />
-                </button>
-              </div>
-            </div>
+            </li>
           )
         })}
-      </div>
-    </div>
+      </ul>
+      {problem}
+    </section>
   )
 }

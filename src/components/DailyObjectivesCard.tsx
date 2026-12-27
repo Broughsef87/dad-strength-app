@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { createClient } from '../utils/supabase/client'
-import { CheckCircle2, Circle, Plus, Target } from 'lucide-react'
+import { Check, CheckCircle2, Circle, Plus, Target } from 'lucide-react'
 import { motion } from 'framer-motion'
 import { localDay } from '../utils/day'
 import { addObjective, patchCheckin, tickObjective, usePaintGate } from '../lib/checkins'
@@ -351,7 +351,7 @@ export default function DailyObjectivesCard({ bare = false, onProgress }: {
            only exists once an AI protocol has been generated, so anyone with no
            protocol yet, or out of free AI quota, or who already passed that
            step, hit a dead end on a feature that needs no AI at all. */
-        <div className="space-y-2 relative z-10">
+        <div className={`space-y-2 relative z-10 ${bare ? 'my-1 rounded-2xl bg-surface-2 p-3' : ''}`}>
           <p className="text-xs text-muted-foreground">What would make today a win.</p>
           {draft.map((v, i) => (
             <input
@@ -397,9 +397,13 @@ export default function DailyObjectivesCard({ bare = false, onProgress }: {
               onClick={() => toggle(i)}
               disabled={saving}
               whileTap={{ scale: 0.98 }}
-              className="w-full min-h-12 flex items-center gap-3 text-left group disabled:saturate-[.15]"
+              className={`w-full min-h-12 flex items-center gap-3 text-left group disabled:saturate-[.15] ${bare ? 'my-1 rounded-2xl bg-surface-2 px-3 py-2' : ''}`}
             >
-              {completed[i]
+              {/* In the Today list the tick matches the habit rows'. */}
+              {bare ? (completed[i]
+                ? <span aria-hidden className="h-6 w-6 shrink-0 rounded-full bg-brand text-brand-ink flex items-center justify-center"><Check size={14} strokeWidth={3} /></span>
+                : <span aria-hidden className="h-6 w-6 shrink-0 rounded-full border-[1.5px] border-muted-foreground" />
+              ) : completed[i]
                 ? <CheckCircle2 size={16} className="text-brand shrink-0" />
                 : <Circle size={16} className="text-muted-foreground shrink-0 group-hover:text-foreground transition-colors" />
               }
@@ -415,7 +419,7 @@ export default function DailyObjectivesCard({ bare = false, onProgress }: {
               onClick={() => setAdding('')}
               disabled={saving}
               aria-label="Add an objective"
-              className="inline-flex items-center gap-1.5 eyebrow-mono text-muted-foreground hover:text-foreground transition-colors pt-1"
+              className="inline-flex items-center gap-1.5 eyebrow-mono text-muted-foreground hover:text-foreground transition-colors min-h-11"
             >
               <Plus size={12} strokeWidth={2.5} /> add
             </button>

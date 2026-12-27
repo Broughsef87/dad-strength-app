@@ -5,6 +5,7 @@
 import { localDay } from '../utils/day'
 import { isRecordRow, protocolCompleteDays, type MorningState } from './adherence'
 import { readEntry } from './evening'
+import { readRecovery, RECOVERY_SINCE } from './recovery'
 import { FIXED_MORNING, type MorningPlan } from './morning'
 import { SLOTS, type Slot } from './practice/types'
 
@@ -73,6 +74,7 @@ export function monthRows({ month, stack, ticks, sessions, days, hasProgram, now
     return isRecordRow(s) && Array.isArray(s.morning?.completed) && s.morning.completed.some(Boolean)
   }).map(d => d.date))
   const evening = new Set(days.filter(d => readEntry(d.mind_state?.evening, d.date)).map(d => d.date))
+  const recovered = new Set(days.filter(d => readRecovery(d.mind_state).length > 0).map(d => d.date))
   const dayOf = (s: { created_at: string }) => localDay(new Date(s.created_at))
   const trained = new Set(sessions.filter(s => !s.audible).map(dayOf))
   const called = new Set(sessions.filter(s => s.audible).map(dayOf))
@@ -104,6 +106,11 @@ export function monthRows({ month, stack, ticks, sessions, days, hasProgram, now
     if (slot === 'morning') out.push(row('morning', 'morning blocks', slot, day => (morningDone.has(day) ? 'done' : morningPart.has(day) ? 'part' : 'open')))
     if (slot === 'training' && (hasProgram || sessions.length > 0)) out.push(row('training', 'training', slot, day => (trained.has(day) ? 'done' : called.has(day) ? 'audible' : 'open')))
     out.push(...habitRows.filter(r => r.slot === slot))
+    // Before RECOVERY_SINCE no day was recorded, so those days are blank, not missed.
+    if (slot === 'training' && (hasProgram || recovered.size > 0)) {
+      const r = row('recovery', 'recovery', slot, day => (recovered.has(day) ? 'done' : day < RECOVERY_SINCE ? 'off' : 'open'))
+      if (r.marks.some(x => x !== 'off')) out.push(r)
+    }
     if (slot === 'evening') out.push(row('evening', 'evening review', slot, day => (evening.has(day) ? 'done' : 'open')))
   }
   return out

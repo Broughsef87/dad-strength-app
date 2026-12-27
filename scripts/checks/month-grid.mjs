@@ -115,7 +115,11 @@ ok('the month starts and ends at local midnight', monthBounds(DEC).from === '202
   ok('each row says its days in words', html.includes('training: 2 of 19 days. done on 1. audible on 2') && html.includes('partly on 3'))
   ok('the grid has nothing to tap, so training cannot be ticked here', !/<(button|a|input)\b/.test(html))
   const page = readFileSync(new URL('../../src/app/month/page.tsx', import.meta.url), 'utf8')
-  ok('a failed read of any record shows an error', /st\.error \|\| ck\.error \|\| tr\.error \|\| dc\.error \|\| pg\.error\) \{ setFailed\(true\)/.test(page))
+  ok('a failed read shows an error on the page, not a month of blanks', /if \(!read\) \{ setFailed\(true\); return \}/.test(page))
+  const { readMonth } = await import('../../src/lib/monthData.ts')
+  const client = (bad) => ({ from: (t) => { const q = new Proxy({}, { get: (_, k) => k === 'then' ? (res) => res(t === bad ? { data: null, error: { message: 'x' } } : { data: [], error: null }) : () => q }); return q } })
+  const tables = ['practice_stack', 'practice_checkins', 'ares_session_logs', 'daily_checkins', 'user_programs']
+  ok('a failed read of any one record fails the whole month', (await Promise.all(tables.map(t => readMonth(client(t), 'u', DEC)))).every(r => r === null) && (await readMonth(client(null), 'u', DEC)) !== null)
 }
 
 console.log(fails ? `${fails} of ${checks} checks FAILED` : `${checks} checks, 0 failures`)
