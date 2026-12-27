@@ -62,8 +62,10 @@ export async function setItemStatus(db: SupabaseClient, userId: string, id: stri
     if (!target || target.status === 'merged') return refused('That item can\'t take a merge.')
     if (!changed(await db.from('practice_items').update({ status: 'merged', merged_into: into }).eq('id', id).select('id'))) return dbFail
     // The pair's link, whichever way round it was filed, now records the merge.
-    await db.from('practice_item_links').update({ kind: 'merged_into', confidence: 'high', dad_resolution: null })
-      .or(`and(item_id.eq.${id},other_item_id.eq.${into}),and(item_id.eq.${into},other_item_id.eq.${id})`)
+    // Two that only sounded alike have no link yet, and undo needs one to remember he split them.
+    const linked = await db.from('practice_item_links').update({ kind: 'merged_into', confidence: 'high', dad_resolution: null })
+      .or(`and(item_id.eq.${id},other_item_id.eq.${into}),and(item_id.eq.${into},other_item_id.eq.${id})`).select('id')
+    if (!changed(linked)) await db.from('practice_item_links').insert({ user_id: userId, item_id: id, other_item_id: into, kind: 'merged_into', reason: 'You combined these.', confidence: 'high' })
     return { ok: true, message: 'Merged.' }
   }
 
@@ -123,15 +125,16 @@ async function loadFacts(db: SupabaseClient, now = new Date()): Promise<Facts | 
       id: r.id, sourceId: r.source_id, creator: r.creator, topic: null, secondaryTopics: [], coreIdeas: [], practiceWhat: null,
       status: r.status, mergedInto: r.merged_into, readState: r.practice_sources?.read_state ?? 'unreadable', dateAdded: '',
     }))
-  const ticks = (done.data ?? []) as { ref_id: string }[]
+  const ticks = (done.data ?? []) as { ref_id: string; created_at: string }[]
   const stack = rows.map((r): StackHabit => {
-    // A tick is one row a day, so the rows are the days. A habit added 4 days ago is judged on 4.
+    // A tick is one row a day, so the rows are the days. A habit added 4 days ago is
+    // judged on those 4, and ticks from an earlier run of it do not count.
     const days = Math.min(DONE_WINDOW_DAYS, Math.max(1, Math.ceil((now.getTime() - Date.parse(r.added_at)) / DAY)))
     const itemId = r.practice_practices?.primary_item_id
     return {
       practiceId: r.practice_id, title: r.practice_practices?.title ?? '', slot: r.slot,
       status: r.practice_practices?.status === 'kept' ? 'kept' : 'trying', addedAt: r.added_at,
-      recentCompletion: Math.min(1, ticks.filter(t => t.ref_id === r.practice_id).length / days),
+      recentCompletion: Math.min(1, ticks.filter(t => t.ref_id === r.practice_id && Date.parse(t.created_at) >= Date.parse(r.added_at)).length / days),
       sources: itemId ? counts(itemId, library).sources : 0,
     }
   })
