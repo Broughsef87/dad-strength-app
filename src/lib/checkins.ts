@@ -151,7 +151,7 @@ export async function setMorning(
       p_date: date,
       p_protocol: protocol,
       p_flags: flags,
-      p_gratitude: gratitude ? gratitude.map((l) => l.slice(0, GRATITUDE_MAX)) : null,
+      p_gratitude: gratitude ? gratitude.map((l) => Array.from(l).slice(0, GRATITUDE_MAX).join('')) : null,
     })
     if (error) return null
     const m = data as MorningRow | null

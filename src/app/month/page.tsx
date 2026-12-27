@@ -16,7 +16,7 @@ import BottomNav from '../../components/BottomNav'
 import { MonthCardView } from '../../components/MonthCard'
 import { createClient } from '../../utils/supabase/client'
 import { patchCheckin, setMorning } from '../../lib/checkins'
-import { localMidnightIso } from '../../lib/today'
+import { localDay, localMidnightIso } from '../../lib/today'
 import { readMonth, type MonthData } from '../../lib/monthData'
 import {
   addMonths, GOALS_CAP, GOAL_MAX, monthDays, monthOf, monthRows, readGoals, sameMonth, yesterdayBlocks, yesterdayHabits,
@@ -106,7 +106,7 @@ export default function MonthPage() {
     try {
       const r = await fetch('/api/practice/action', {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ action: 'checkin', practiceId, done, since: localMidnightIso(y) }),
+        body: JSON.stringify({ action: 'checkin', practiceId, done, ...localDay(y) }),
       })
       if (r.ok) return null
       const d = await r.json().catch(() => ({}))

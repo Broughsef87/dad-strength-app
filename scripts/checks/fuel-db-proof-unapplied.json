@@ -208,6 +208,10 @@
     {
       "file": "20261228_practice_link_note.sql",
       "reason": "not a Fuel migration: it adds one nullable note column to practice_item_links (FOR-419)"
+    },
+    {
+      "file": "20261230_set_versions.sql",
+      "reason": "not a Fuel migration: it adds a version column to workout_logs and ares_session_logs (FOR-513)"
     }
   ]
 }
