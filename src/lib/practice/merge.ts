@@ -127,15 +127,16 @@ export function counts(parentId: string, library: PracticeItem[]): { sources: nu
 /**
  * One creator backs more than half of a topic's items, or more than
  * `concentrationOfFirst` of the dad's first `concentrationFirstN` items.
- * Returns the creator, or null.
+ * Returns the creator, or null. With `only`, asks about that one creator.
  */
-export function creatorConcentration(library: PracticeItem[], cfg: PracticeConfig): { creator: string; why: string } | null {
+export function creatorConcentration(library: PracticeItem[], cfg: PracticeConfig, only?: string): { creator: string; why: string } | null {
   const ordered = library.filter(i => isRead(i.readState) && i.creator).sort((a, b) => a.dateAdded.localeCompare(b.dateAdded))
   const first = ordered.slice(0, cfg.concentrationFirstN)
+  const who = only?.trim().toLowerCase()
   const tally = (xs: PracticeItem[]) => {
     const m = new Map<string, number>()
     for (const x of xs) m.set(x.creator!.trim().toLowerCase(), (m.get(x.creator!.trim().toLowerCase()) ?? 0) + 1)
-    return m
+    return who === undefined ? m : new Map([...m].filter(([c]) => c === who))
   }
   for (const [c, n] of tally(first)) {
     if (n >= cfg.concentrationOfFirst && n / first.length > cfg.concentrationShare) {

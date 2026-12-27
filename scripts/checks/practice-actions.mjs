@@ -50,7 +50,7 @@ function fakeDb(state, { capTrigger = true } = {}) {
         select(c = '*') { cols = c; return b },
         insert(p) { op = 'insert'; payload = p; return b },
         update(p) { op = 'update'; payload = p; return b },
-        eq(k, v) { filters.push(r => r[k] === v); return b },
+        eq(k, v) { filters.push(r => r[k] === v); return b }, gte(k, v) { filters.push(r => r[k] >= v); return b }, in(k, v) { filters.push(r => v.includes(r[k])); return b },
         is(k, v) { filters.push(r => (r[k] ?? null) === v); return b },
         or(expr) { // only the and(a.eq.x,b.eq.y),and(...) shape the actions use
           const alts = [...expr.matchAll(/and\(([^)]*)\)/g)].map(m => m[1].split(',').map(c => { const [k, , v] = c.split('.'); return [k, v] }))
