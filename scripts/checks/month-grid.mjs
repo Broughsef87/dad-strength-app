@@ -95,7 +95,7 @@ ok('the month starts and ends at local midnight', monthBounds(DEC).from === '202
   ok('and it can be taken back without touching today', (await tick(19, false)).ok && cell()[18] === 'open' && cell()[19] === 'done')
   ok('yesterday is still open one minute before midnight', (await tick(19, true, new Date(2026, 11, 20, 23, 59))).ok)
   const n = rows.length
-  ok('the day before yesterday is refused, in and out', !(await tick(18, true, new Date(2026, 11, 20, 2))).ok && !(await tick(18, false)).ok && rows.length === n)
+  ok('the day before yesterday is refused, in and out', !(await tick(18, true, new Date(2026, 11, 20, 0, 30))).ok && !(await tick(18, false, new Date(2026, 11, 20, 0, 0))).ok && !(await tick(18, false)).ok && rows.length === n)
   ok('a day before the habit was added is refused', !(await tick(17, true, new Date(2026, 11, 18, 9))).ok && rows.length === n)
 }
 

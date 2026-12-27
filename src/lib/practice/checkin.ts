@@ -14,16 +14,17 @@ import type { ActionResult } from './actions'
 
 /**
  * How far back `since` may reach: yesterday's local midnight, so the month page
- * can add a tick he forgot (FOR-529). At the end of today that is 48 hours ago,
- * 49 on the day the clocks go back.
+ * can add a tick he forgot (FOR-529). That is always under 48 hours ago, and
+ * the midnight before it never is, even just after midnight (Codex, PR #150).
+ * On the one 25-hour day a year, its last hour is refused rather than let in.
  */
-export const MAX_DAY_MS = 49 * 60 * 60 * 1000
+export const MAX_DAY_MS = 48 * 60 * 60 * 1000
 
 /** `since` must be a real time, not in the future, and no older than yesterday. */
 export function validSince(since: string, now: Date): boolean {
   const t = Date.parse(since)
   if (Number.isNaN(t)) return false
-  return t <= now.getTime() && now.getTime() - t <= MAX_DAY_MS
+  return t <= now.getTime() && now.getTime() - t < MAX_DAY_MS
 }
 
 export async function checkInHabit(

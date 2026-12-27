@@ -40,8 +40,12 @@ export default function MonthPage() {
   const [error, setError] = useState<{ at: 'goals' | 'yesterday'; text: string } | null>(null)
   // Only the newest read may paint: flicking through months must not land an older one.
   const seq = useRef(0)
+  // The month on screen. A save that lands after he has moved on must not
+  // paint its own month under the new heading (Codex, PR #150).
+  const shown = useRef(month)
 
   const load = useCallback(async (mo: Month) => {
+    if (!sameMonth(mo, shown.current)) return
     const mine = ++seq.current
     setFailed(false)
     try {
@@ -83,7 +87,7 @@ export default function MonthPage() {
     return () => document.removeEventListener('visibilitychange', onShow)
   }, [load, month])
 
-  const go = (n: number) => { setError(null); setDraft(null); setData(null); setMonth(m => addMonths(m, n)) }
+  const go = (n: number) => { setError(null); setDraft(null); setData(null); shown.current = addMonths(shown.current, n); setMonth(shown.current) }
 
   const current = sameMonth(month, monthOf(now))
   const name = new Date(month.y, month.m - 1, 1).toLocaleDateString('en-US', { month: 'long' }).toLowerCase()
@@ -103,8 +107,11 @@ export default function MonthPage() {
     setError(null)
     const landed = await patchCheckin('mind_state', monthDays(month)[0], [{ path: ['monthGoals', id], value }]) === 'landed'
     setBusy(null)
+    if (!sameMonth(month, shown.current)) return landed
     if (!landed) { setError({ at: 'goals', text: 'That goal did not save. Try again.' }); return false }
     setGoals(g => (value ? [...g, { id, text: value.text }] : g.filter(x => x.id !== id)))
+    // Read again, so a read that started before this write cannot paint over it.
+    void load(month)
     return true
   }
   const addGoal = async () => {
@@ -138,8 +145,8 @@ export default function MonthPage() {
     setBusy(key)
     setError(null)
     const problem = await save()
-    if (problem) setError({ at: 'yesterday', text: problem })
-    else await load(month)
+    if (problem && sameMonth(month, shown.current)) setError({ at: 'yesterday', text: problem })
+    else if (!problem) await load(month)
     setBusy(null)
   }
 
