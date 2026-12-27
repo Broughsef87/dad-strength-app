@@ -26,7 +26,7 @@ const Body = z.discriminatedUnion('action', [
   z.object({ action: z.literal('constraint'), slot: z.enum(['any', ...SLOTS]), what: z.string().max(CONSTRAINT_MAX * 2), on: z.boolean(), tz: z.string().max(64).optional() }),
   z.object({ action: z.literal('answer'), reviewId: z.string().uuid(), answer: z.string().max(1000) }),
   // FOR-455: tick or untick a habit on the home Today list.
-  z.object({ action: z.literal('checkin'), practiceId: z.string().uuid(), done: z.boolean(), since: z.string().datetime({ offset: true }) }),
+  z.object({ action: z.literal('checkin'), practiceId: z.string().uuid(), done: z.boolean(), since: z.string().datetime({ offset: true }), until: z.string().datetime({ offset: true }).optional() }),
 ])
 
 export async function POST(request: Request) {
@@ -51,7 +51,7 @@ export async function POST(request: Request) {
     : b.action === 'keep_both' ? await keepBoth(supabase, b.id, b.other)
     : b.action === 'contradiction' ? await answerContradiction(supabase, b.id, b.other, b.keep, b.note)
     : b.action === 'constraint' ? await setConstraint(supabase, user.id, b.slot, b.what, b.on, b.tz)
-    : b.action === 'checkin' ? await checkInHabit(supabase, createAdminClient(), user.id, b.practiceId, b.done, b.since)
+    : b.action === 'checkin' ? await checkInHabit(supabase, createAdminClient(), user.id, b.practiceId, b.done, b.since, new Date(), b.until)
     : await answerReview(supabase, b.reviewId, b.answer)
 
   if (result.ok && (b.action === 'status' || b.action === 'try' || b.action === 'add_habit' || b.action === 'remove')) {

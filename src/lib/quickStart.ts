@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { updateSet } from './setVersion'
 
 type Input = { id?: string; name: string; sets: number; reps: string }
 export type Exercise = ReturnType<typeof prepareExercises>[number]
@@ -156,12 +157,13 @@ export async function createQuickStart(db: SupabaseClient, userId: string, worko
 
   async function save(ex: Exercise, index: number, log: Log): Promise<Log | undefined> {
     const where = { ...scope, exercise_name: ex.name, set_number: setNumber(ex, index) }
-    const columns = 'id, weight_lbs, reps, completed'
+    const columns = 'id, weight_lbs, reps, completed, version'
+    type Row = SavedRow & { version: number }
     const lookup = async () => {
       const { data, error } = await db.from('workout_logs').select(columns)
         .match(where).order('id').limit(1).maybeSingle()
       if (error) throw error
-      return data
+      return data as Row | null
     }
     const fields = values(log)
     const matches = (row: SavedRow) => row.weight_lbs === fields.weight_lbs &&
@@ -177,16 +179,18 @@ export async function createQuickStart(db: SupabaseClient, userId: string, worko
       row = await lookup()
       if (disposed()) return
       if (!row) throw error
+      // A lost reply to this insert can be confirmed by reading it back.
+      if (log.dirty && row.id === log.id && matches(row)) return { ...log, dirty: false }
     }
     // An untouched draft is insert-only. Another device (or a delayed insert)
     // may have saved this set since the initial read.
     if (!log.dirty) return savedLog(row)
-    // A lost reply can be confirmed by reading back the exact write.
-    if (row.id === log.id && matches(row)) return { ...log, dirty: false }
-    const { data, error } = await db.from('workout_logs').update(fields)
-      .match(where).eq('id', row.id).select(columns).single()
-    if (error || !data?.id || data.id !== row.id || !matches(data)) throw new Error('Set update failed')
-    return { ...log, id: data.id, dirty: false }
+    // Write even when the row already holds these values: an earlier edit may
+    // still be on its way, and only a newer version makes it miss.
+    const { data, error } = await updateSet(db, 'workout_logs', row, fields, columns)
+    const saved = data as Row | null
+    if (error || !saved || saved.id !== row.id || !matches(saved)) throw new Error('Set update failed')
+    return { ...log, id: saved.id, dirty: false }
   }
 
   function enqueue(ex: Exercise, index: number) {
