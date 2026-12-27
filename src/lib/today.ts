@@ -99,8 +99,17 @@ export function trialDay(addedAt: string, now: Date, trialDays: number): number 
 // when habits were first put in it, so one that names only a length of time
 // ("About 90 minutes, most days") is the training one.
 const TRAINING_WORDS = /\b(train|training|work\s?out|workouts?|lift|lifting|gym|exercise)\b/i
-const ONLY_A_LENGTH = /^(about|around|at least|~)?\s*\d+\s*(m|mins?|minutes?|h|hrs?|hours?)\b(?!\s*(of|on|in|with|walk|read))/i
+// Only how often or when may follow the length: "20 minutes learning Spanish" is its own thing.
+const ONLY_A_LENGTH = new RegExp(
+  String.raw`^(?:(?:about|around|at least|up to)\s+|~\s*)?\d+(?:\s*(?:-|to)\s*\d+)?\s*(?:m|mins?|minutes?|h|hrs?|hours?)\b` +
+  String.raw`(?:[\s,.()]+(?:a|per|each|every|most|week)?\s*(?:days?|daily|weekdays?|mornings?|afternoons?|week|(?:before|after|at)\s+(?:lunch|work|noon)|\d+\s*(?:x|times|days?)))*[\s,.()]*$`, 'i')
 
 export function isTrainingHabit(h: Pick<TodayHabit, 'slot' | 'title'>): boolean {
   return h.slot === 'training' && (TRAINING_WORDS.test(h.title) || ONLY_A_LENGTH.test(h.title.trim()))
+}
+
+/** The one that opens recovery. A habit that says training beats one that only gives a length of time. */
+export function findTrainingHabit<T extends Pick<TodayHabit, 'slot' | 'title'>>(habits: T[]): T | undefined {
+  const all = habits.filter(isTrainingHabit)
+  return all.find(h => TRAINING_WORDS.test(h.title)) ?? all[0]
 }

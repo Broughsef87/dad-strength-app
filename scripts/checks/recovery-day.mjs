@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 process.env.TZ = 'America/Denver'
 const { readRecovery, recoveryWeek, recoveryCounts, RECOVERY_KEYS } = await import('../../src/lib/recovery.ts')
 const { monthRows } = await import('../../src/lib/month.ts')
-const { isTrainingHabit } = await import('../../src/lib/today.ts')
+const { isTrainingHabit, findTrainingHabit } = await import('../../src/lib/today.ts')
 
 let checks = 0, fails = 0
 const ok = (label, cond) => { checks++; if (!cond) { fails++; console.log(`FAIL  ${label}`) } }
@@ -33,10 +33,18 @@ ok('the week is seven days across a clock change', new Set(recoveryWeek(new Date
 const t = (title, slot = 'training') => isTrainingHabit({ title, slot })
 ok('the training box is known by its words or its bare length', t('About 90 minutes, most days') && t('Lift before lunch') && t('90 min') && t('Work out'))
 ok('the other midday habits are not it', !t('Daily session in the Li app: https://li-mandarin.vercel.app') && !t('Ten minute walk after lunch') && !t('20 minutes of Mandarin') && !t('Read 10 pages'))
+ok('only how often or when may follow a bare length (FOR-540)',
+  ['90 minutes a day', '60-90 min, 5 days a week', '1 hour before lunch', '~45 min daily', '90 minutes (weekdays)', 'at least 30 minutes every day'].every(x => t(x)) &&
+  ['20 minutes learning Spanish', '20 minutes Mandarin', '15 min nap', '10 minutes outside', '30 minutes a day of Spanish', '2 hours deep work'].every(x => !t(x)))
+{
+  const h = (practiceId, title) => ({ practiceId, title, slot: 'training' })
+  ok('a habit that says training beats a bare length above it', findTrainingHabit([h('a', '20 minutes a day'), h('b', 'Lift')])?.practiceId === 'b')
+  ok('a bare length is used when nothing says training', findTrainingHabit([h('x', 'Read'), h('a', '90 minutes')])?.practiceId === 'a' && findTrainingHabit([h('x', 'Read')]) === undefined)
+}
 ok('a length of time in another slot is not training', !t('About 20 minutes in bed, every night', 'night'))
 
 const card = src('components/TodayCard.tsx'), rec = src('components/RecoveryProtocol.tsx'), dash = src('app/dashboard/page.tsx'), train = src('app/train/page.tsx')
-ok('checking the training box opens recovery and keeps the group open', /if \(isTrainingHabit\(h\)\) \{\s*setRecoveryOpen\(done\)[\s\S]{0,160}setUnfolded\(u => new Set\(u\)\.add\(h\.slot\)\)/.test(card))
+ok('checking the training box opens recovery and keeps the group open', /if \(h\.practiceId === findTrainingHabit\(habits\)\?\.practiceId\) \{\s*setRecoveryOpen\(done\)[\s\S]{0,160}setUnfolded\(u => new Set\(u\)\.add\(h\.slot\)\)/.test(card))
 ok('a habit, recovery and evening save each refresh the month card', (card.match(/onDayChanged\(\)/g) ?? []).length >= 3 && /<RecoveryProtocol bare onSaved=\{onDayChanged\}/.test(card) && /<EveningReview onSaved=\{dayChanged\}/.test(dash) && /<MonthCard refresh=\{dayNonce \+ protocolTick\}/.test(dash))
 ok('each session is written at its own path, on the day', /patchCheckin\('mind_state', day, \[\{ path: \['recovery', key\], value: done \}\]\)/.test(rec))
 ok('nothing still writes the weekly count', !/user_recovery_checks/.test(rec + card + dash + train))
