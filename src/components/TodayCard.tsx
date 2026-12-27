@@ -189,15 +189,18 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
   useEffect(() => { if (loadedFor && loadedFor !== localMidnightIso(now)) void load() }, [now, loadedFor, load])
 
   // A new day has its own session: the page's next one was yesterday's, and an
-  // audible aimed at it is refused as already done (FOR-496). Runs once per
-  // day change, after this card's own read has landed.
+  // audible aimed at it is refused as already done (FOR-496). Runs after this
+  // card's own read has landed. The day counts as handled only once the program
+  // read succeeds; until then it is tried again each minute, not each render.
   const sessionDay = useRef<string | null>(null)
+  const triedAt = useRef<Date | null>(null)
   useEffect(() => {
     if (!loadedFor || sessionDay.current === loadedFor) return
-    const rolled = sessionDay.current !== null
-    sessionDay.current = loadedFor
-    if (rolled) void onTrainingSaved().catch(() => {})
-  }, [loadedFor, onTrainingSaved])
+    if (sessionDay.current === null) { sessionDay.current = loadedFor; return }
+    if (triedAt.current === now) return
+    triedAt.current = now
+    void onTrainingSaved().then(() => { sessionDay.current = loadedFor }).catch(() => {})
+  }, [loadedFor, onTrainingSaved, now])
 
   const refreshTraining = () => {
     setCompletions(null)
