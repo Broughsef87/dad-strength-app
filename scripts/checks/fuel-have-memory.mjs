@@ -2,7 +2,7 @@
 // basics as "have it".   npx tsx scripts/checks/fuel-have-memory.mjs
 //
 // Executes the real solver on the fixture library: draftList → startRows →
-// rememberRows → listWith, the same chain HaveStep runs. Its own file, so a
+// rememberRows → listWith, the chain a build runs (rowsForBuild, FOR-446). Its own file, so a
 // revert of the step-2 wiring cannot take the check along with it.
 
 import { readFileSync } from 'node:fs'
@@ -85,10 +85,10 @@ ok('a line covered by stock last time is not remembered once the stock is gone',
 const solved = listWith(hh, meals, plan, second.rows)
 ok('the solver marks a ticked line with the reason memory reads', solved.items.find((l) => l.key === salmon.key)?.stocked_reason === 'you have it')
 
-// Wired: HaveStep runs the chain and the page hands it the newest list.
-const hs = read('src/components/fuel/HaveStep.tsx'), pg = read('src/app/fuel/page.tsx')
-ok('HaveStep opens on rememberRows over startRows', /rememberRows\(startRows\(household\.inventory, draft\.items, counts, prior\), draft\.items, basics, last, household\.inventory\)/.test(hs))
-ok('the page passes the newest stored list as last', /last=\{last\}/.test(pg) && /solverLines\(list\.items\)/.test(pg))
+// Wired: a build runs the chain, on the newest stored list (fuel-have-list.mjs runs it end to end).
+const hl = read('src/lib/fuel/havelist.ts'), pg = read('src/app/fuel/page.tsx')
+ok('a build opens on startRows, then rememberRows', /let rows = startRows\(household\.inventory, draft, true, o\.prior\)/.test(hl) && /return rememberRows\(rows, draft, pantryBasics\(meals\), last \? \{ items: last \} : null, household\.inventory\)\.rows/.test(hl))
+ok('the page hands it the newest stored list', /rowsForBuild\(\{[^}]*last: list\?\.items \?\? null/.test(pg) && /solverLines\(o\.last\)/.test(hl))
 
 console.log(`fuel have memory: ${pass} passed, ${fails.length} failed`)
 for (const f of fails) console.log('  ✗ ' + f)

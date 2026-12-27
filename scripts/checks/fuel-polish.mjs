@@ -62,14 +62,14 @@ const plan = { entries: rotationEntries('rotation-a', members, meals, andrew), r
 // ── H3 / H4 / H6 / M6 ──
 {
   const built = buildShoppingList(andrew, meals, plan)
-  const html = renderToStaticMarkup(createElement(Checklist, { listId: 'l1', version: 1, versions: [1], items: built.items, sectionOrder: andrew.store_section_order, onRowItems: () => {}, send: async () => null, refetch: async () => null, onRegenerate: () => {} }))
+  const html = renderToStaticMarkup(createElement(Checklist, { listId: 'l1', version: 1, versions: [1], items: built.items, sectionOrder: andrew.store_section_order, onRowItems: () => {}, send: async () => null, refetch: async () => null, full: new Map(), onHave: async () => true, onSome: async () => true, onRegenerate: () => {} }))
   const rows = html.match(/<button[^>]*role="checkbox"[^>]*>/g) || []
   const bought = built.items.filter((i) => i.qty > 0).length
   assert(rows.length > 0 && rows.length >= bought, `H3: every list row is a checkbox — ${rows.length} of ${bought}`)
   assert(rows.every((r) => /aria-checked="(true|false)"/.test(r) && /tap-row/.test(r)), 'H3/M6: each row carries aria-checked and the tap-row class')
   assert((html.match(/class="check-box/g) || []).length === rows.length, 'H3: each row draws a real box, not a dash')
   assert(!/day-pill/.test(html), 'H3: the low-contrast dash is gone from the list')
-  assert(/class="data-mono shrink-0 whitespace-nowrap text-right"/.test(html), 'H4: the quantity is right-aligned and never wraps')
+  assert(/<span class="whitespace-nowrap"><b>/.test(html), 'H4: the quantity never wraps (it sits under the name since FOR-446, to give the have/need switch its room)')
   const [phone, wide] = fmtQtyParts({ qty: 42, unit: 'oz' })
   assert(phone === '2.6 lb' && wide === '42 oz', `H4: 42 oz shows one unit on a phone (${phone}) and both when wide (${wide})`)
   const [one, none] = fmtQtyParts({ qty: 2.5, unit: 'each', item: 'yellow onion' })
@@ -83,7 +83,7 @@ const plan = { entries: rotationEntries('rotation-a', members, meals, andrew), r
   assert(/\.tap-row \{[^}]*user-select: none;[^}]*-webkit-tap-highlight-color: transparent;[^}]*touch-action: manipulation/.test(css), 'M6: rows suppress selection and the tap flash')
   assert(/:focus-visible \{\s*outline: 2px solid hsl\(var\(--foreground\)\)/.test(css), 'H6: focus is an ink ring')
   const cl = readLF('src/components/fuel/Checklist.tsx')
-  assert(/text-\[11px\] lowercase text-foreground flex items-center gap-1" aria-label=\{`save state/.test(cl), 'H6: the "saved" tag is ink')
+  assert(/className="text-foreground inline-flex items-center gap-1" aria-label=\{`save state/.test(cl), 'H6: the "saved" tag is ink')
 }
 
 // ── L1 / M1 ──

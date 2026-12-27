@@ -457,7 +457,7 @@ assert(usableInventoryFraction(50) === 0.5, 'at 50% only half of meat on hand co
   assert(/export const maxServings = \(household: Pick<Household, 'people_count'>\) => Math\.max\(8, household\.people_count \* 3\)/.test(pb) && /Math\.min\(cap, e\.servings \+ 1\)/.test(pb), 'cooked servings can reach three per person for the largest household intake allows')
   assert(/Math\.min\(defaultServings\(meal, household\), cap\)/.test(readLF('src/lib/fuel/planner.ts')) && /m && e\.servings < household\.people_count \? \{ \.\.\.e, servings: defaultServings\(m, household\) \} : e/.test(pb),
     'a new night defaults to what the household needs; a saved night is raised only if it no longer feeds everyone, otherwise kept as chosen (Codex r2, r3)')
-  assert(/const startingNext = !!\(liveCycle && nextCycle\)/.test(pg) && /if \(carriesKept && !startingNext && plan && list && plan\.week_start === weekStart && !changed\(/.test(pg) && /planningMode\(/.test(pg),
+  assert(/const startingNext = !!\(liveCycle && nextCycle\)/.test(pg) && /if \(carriesKept && rebuild && plan && list && !changed\(/.test(pg) && /planningMode\(/.test(pg),
     'the page can plan the NEXT cycle — keyed to where the live one ends (or the cycle already planned ahead), defaulting to it on the final day, never short-circuited by the unchanged-plan shortcut')
   assert(/rebuildKey\(liveCycle, household\.shop_cadence_days, now\)/.test(pg) && /const buildTarget = \(now: Date\): string =>/.test(pg), 'a rebuild keys through rebuildKey, so a shortened cadence cannot snapshot an expired cycle')
   // round 10: the builder is told the steak nights already planned in other cycles, for the target the build would land on
@@ -466,29 +466,21 @@ assert(usableInventoryFraction(50) === 0.5, 'at 50% only half of meat on hand co
   assert(/validatePlan\(\{ entries \}, meals, household, \{ cycles \}\)/.test(pb), 'the builder judges the monthly steak rule across cycles')
   // round 14: validated again at build time, against the target the build lands on
   assert(/const late = validatePlan\(p, meals, household, \{ cycles: \{ history: recent, targetStart: weekStart, cadenceDays: household\.shop_cadence_days \} \}\)/.test(pg) && /if \(late\.length\) \{ setError\(planIssueSentences\(late, p\.entries, meals\)\.join\(' · '\)\); return \}/.test(pg)
-    && pg.indexOf('const weekStart = buildTarget(new Date())') < pg.indexOf('const late = validatePlan(') && pg.indexOf('const late = validatePlan(') < pg.indexOf('plan.week_start === weekStart && !changed('),
+    && pg.indexOf('const weekStart = buildTarget(new Date())') < pg.indexOf('const late = validatePlan(') && pg.indexOf('const late = validatePlan(') < pg.indexOf('if (carriesKept && rebuild && plan && list && !changed('),
     'the plan is validated again at build time against the target the build lands on — before the shortcut, before any write')
   const st10 = readLF('src/lib/fuel/store.ts')
   assert(/recent: PlanRow\[\]/.test(st10) && /const recent = rows as PlanRow\[\]/.test(st10), 'loadActive hands back every recent cycle, all versions')
   // round 9: the next-cycle target is checked against today, and a cycle planned ahead that the build passed is let go
   assert(/nextCycleKey\(liveCycle, upcoming\?\.week_start \?\? null, household\.shop_cadence_days, now\)/.test(pg) && /if \(upcoming && \(upcoming\.week_start === weekStart \|\| weekStart > upcoming\.week_start\)\) setUpcoming\(null\)/.test(pg), 'a next-cycle build keys through nextCycleKey — checked against today — and drops an upcoming cycle it has passed')
   // round 11: the shortcut stands only when a fresh solve comes out identical — the library can have been corrected
-  assert(/&& listUnchanged\(buildShoppingList\(householdFor\(h, inventoryCounted\), meals, p\)\.items, list\.items\)\) \{\n/.test(pg), 'the unchanged-plan shortcut re-solves before it stands — the way the stored plan was built — so a library correction is never skipped')
-  // round 15: what is on hand counts against a next cycle only on say-so, recorded in the snapshot
-  assert(/const inventoryCounted = askNow \? opts\.countInventory : true/.test(pg) && /createVersion\(supabase, weekStart, h, meals, p, inventoryCounted\)/.test(pg) && /const h: Household = opts\.onHand \? \{ \.\.\.household, inventory: opts\.onHand \} : household/.test(pg),
-    'a next cycle counts what is on hand only on say-so; a rebuild always; the say-so goes into the version')
-  // FOR-281: the ask is no longer a toggle under the planner. It is step 2, where saved stock always opens ticked
-  // (Andrew, 2026-10-12) and any line can be untapped (fuel-flow.mjs runs that; this pins where it is wired).
-  const hs = readLF('src/components/fuel/HaveStep.tsx')
-  assert(/const counts = true\n/.test(hs) && /rememberRows\(startRows\(household\.inventory, draft\.items, counts, prior\), draft\.items, basics, last, household\.inventory\)/.test(hs) && /const opened = remembered\.rows\n/.test(hs) && /useState<InventoryItem\[\]>\(\(\) => resumed\?\.rows \?\? opened\)/.test(hs) && /onBuild\(drafted, \{ countInventory: true, onHand: rows, skipKeys, keepKeys, drawnFor: target \}\)/.test(pg) && !/countInventory/.test(pb),
-    'step 2 opens with saved stock counted on every build (FOR-281, Andrew 2026-10-12), and what it hands the build is counted on say-so')
-  // round 16: the saved choice stands on a rebuild unless changed, and a changed choice is never short-cut
-  // round 17: the ask is shown for anything but a rebuild of a plan that already counted it — a fresh start after an expired cycle asks too (it defaulted to freshness until FOR-281; step 2 now always opens counted)
-  assert(/const rebuildOfCounted = \(start: string\) => !!plan && !startingNextNow && start === plan\.week_start && \(plan\.rules_snapshot\?\.inventory_counted \?\? true\)/.test(pg) && /const askInventory = \(household\?\.inventory\.length \?\? 0\) > 0 && !rebuildOfCounted\(buildTarget\(new Date\(\)\)\)/.test(pg),
-    'a rebuild of a plan built without counting what is on hand asks again — the saved choice stands unless changed — and a fresh start asks too')
-  // round 18: the ask is judged on the start the build would land on, and judged again at build time
-  assert(/const askNow = household\.inventory\.length > 0 && !rebuildOfCounted\(weekStart\)/.test(pg) && /if \(askNow !== askInventory\) \{ setError\(/.test(pg) && /const inventoryCounted = askNow \? opts\.countInventory : true/.test(pg),
-    'the ask is based on the target the build would land on — a shortened fortnight is a new start — and rechecked at build time')
+  assert(/&& listUnchanged\(buildShoppingList\(h, meals, p\)\.items, list\.items\)\) \{\n/.test(pg), 'the unchanged-plan shortcut re-solves before it stands — the way the stored plan was built — so a library correction is never skipped')
+  // FOR-446: there is no step that asks. Saved stock counts on every build (Andrew, 2026-10-12), each covered line is
+  // on the list as "have", one tap from "need", and the build works its rows out for the start it lands on (fuel-have-list.mjs runs that).
+  assert(/createVersion\(supabase, weekStart, h, meals, p, true\)/.test(pg) && /const h: Household = \{ \.\.\.household, inventory: onHand \}/.test(pg) && /const onHand = rowsForBuild\(\{ household, meals, plan: p, prior, last: list\?\.items \?\? null, rebuild, savedSince \}\)/.test(pg) && !/countInventory|askInventory/.test(pg) && !/countInventory/.test(pb),
+    'every build counts what is on hand, from rows worked out at the build — nothing asks first, and the version says it was counted')
+  // rounds 16 to 18: what is a REBUILD is judged on the start the build would land on, at build time
+  assert(/const rebuildOf = \(start: string\) => !!plan && !\(liveCycle && nextCycle\) && start === plan\.week_start/.test(pg) && /const rebuild = rebuildOf\(weekStart\)/.test(pg),
+    'a rebuild is judged on the target the build lands on — a shortened fortnight is a new start')
   assert(!/countByDefault/.test(pg) && /const savedSince = inventoryFresh\(householdSavedAt, newestPlanAt, newestPlanKnown\)/.test(pg) && /setHousehold\(h\.household\); setHouseholdSavedAt\(h\.updatedAt\)/.test(pg) && /setHousehold\(h\); setHouseholdSavedAt\(updatedAt\)/.test(pg),
     'whether what is on hand was saved after the newest plan no longer sets step 2\'s default (FOR-281) — it only says what a rebuild lets stand')
   const st18 = readLF('src/lib/fuel/store.ts')
@@ -509,13 +501,13 @@ assert(usableInventoryFraction(50) === 0.5, 'at 50% only half of meat on hand co
   // Pinned by how many times the code NAMES `refresh`, not by trigger names: a trigger re-added in any form has to name it to call it (FOR-233, review of ad68a14).
   const code17 = pg.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n')
   assert(/const refresh = useCallback\(async \(\) => \{/.test(pg) && !/visibilitychange/.test(pg) && !/pageshow/.test(pg) && !/addEventListener\(['"]online['"]/.test(pg)
-    && (code17.match(/\brefresh\b/g) || []).length === 4 && /if \(superseded && listIdRef\.current === listId\) void refresh\(\)\n/.test(code17) && /\}, \[supabase, listId, refresh\]\)/.test(code17) && /onClick=\{\(\) => void refresh\(\)\}>retry</.test(code17)
+    && (code17.match(/\brefresh\b/g) || []).length === 5 && /if \(r\.superseded\) \{ if \(listIdRef\.current === id\) void refresh\(\); return false \}/.test(code17) && /if \(superseded && listIdRef\.current === listId\) void refresh\(\)\n/.test(code17) && /\}, \[supabase, listId, refresh\]\)/.test(code17) && /onClick=\{\(\) => void refresh\(\)\}>retry</.test(code17)
     && /setStep\(\(s\) => \(s === 'list' && \(!nextList \|\| persistedStale\) \? 'plan' : s\)\)/.test(pg) && /paused=\{refreshing \|\| refreshFailed\}/.test(pg) && /if \(!userId \|\| busyRef\.current\) return/.test(pg),
-    'the page does NOT re-read on waking or reconnecting — the wake refresh is deleted; `refresh` is named in exactly four places in code — its definition, the refused-tick answer and its dependency list, the retry — so no trigger can come back in any form; never mid-build, leaves a superseded list, and pauses the checklist meanwhile')
+    'the page does NOT re-read on waking or reconnecting — the wake refresh is deleted; `refresh` is named in exactly five places in code — its definition, the refused-tick answer and its dependency list, the refused have/need answer (FOR-446), the retry — so no trigger can come back in any form; never mid-build, leaves a superseded list, and pauses the checklist meanwhile')
   const cl17 = readLF('src/components/fuel/Checklist.tsx')
   assert(/const pausedRef = useRef\(paused\)/.test(cl17) && /&& !pausedRef\.current\) \{/.test(cl17) && /\[online, listId, refetch, onRowItems, flush, wake, paused\]/.test(cl17),
     'a paused checklist sends nothing, and flushes when the pause lifts')
-  assert(/if \(carriesKept && !startingNext && plan && list && plan\.week_start === weekStart && !changed\(plan\.rules_snapshot, h, p\) && \(plan\.rules_snapshot\?\.inventory_counted \?\? true\) === inventoryCounted && listUnchanged\(/.test(pg) && /listUnchanged\(buildShoppingList\(householdFor\(h, inventoryCounted\), meals, p\)\.items, list\.items\)\) \{\n/.test(pg),
+  assert(/if \(carriesKept && rebuild && plan && list && !changed\(plan\.rules_snapshot, h, p\) && \(plan\.rules_snapshot\?\.inventory_counted \?\? true\) && listUnchanged\(/.test(pg) && /listUnchanged\(buildShoppingList\(h, meals, p\)\.items, list\.items\)\) \{\n/.test(pg),
     'a changed inventory choice is never short-cut to the stored list')
   const st15 = readLF('src/lib/fuel/store.ts')
   assert(/buildShoppingList\(householdFor\(household, inventoryCounted\), meals, plan\)/.test(st15) && (st15.match(/snapshot\(household, plan, inventoryCounted\)/g) || []).length === 2, 'the version is solved and snapshotted the way it was asked for')
@@ -528,7 +520,7 @@ assert(usableInventoryFraction(50) === 0.5, 'at 50% only half of meat on hand co
       'the same list, ticks and key order aside; a corrected quantity or a missing line is a different list')
   }
   // round 8: the key is decided before the shortcut, and the list is reused only while the plan's start is still the start a rebuild would get
-  assert(pg.indexOf('const weekStart = buildTarget(new Date())') < pg.indexOf('plan.week_start === weekStart && !changed(') && pg.indexOf('const weekStart = buildTarget(new Date())') > 0,
+  assert(pg.indexOf('const weekStart = buildTarget(new Date())') < pg.indexOf('if (carriesKept && rebuild && plan && list && !changed(') && pg.indexOf('const weekStart = buildTarget(new Date())') > 0,
     'the unchanged-plan shortcut cannot hand back an expired cycle\'s list — it runs after the target key is known and only while the plan\'s start is still the start a rebuild would get')
   const pl7 = readLF('src/lib/fuel/planner.ts')
   assert(/export const setServings = \(entries: PlanEntry\[\], slug: string, week: number, servings: number\): PlanEntry\[\] => entries\.map\(\(e\) => \(e\.slug === slug && e\.week === week \? \{ \.\.\.e, servings \} : e\)\)/.test(pl7) && /return existing \? existing\.servings : Math\.min\(defaultServings\(meal, household\), cap\)/.test(pl7) && /nights, each/.test(pb),
@@ -838,7 +830,7 @@ assert(usableInventoryFraction(50) === 0.5, 'at 50% only half of meat on hand co
     'the page states rotations on the cycle sentence, directly under it: where the builder starts, read from the picks, never a second thing shown')
   assert(!/const \[\w*[Rr]otation\w*, set\w*\] = useState<string/.test(pg11) && !/rotation_slug/.test(pg11) && !/localStorage/.test(pg11),
     'the page holds no rotation selection — nothing for a re-read to keep or lose')
-  assert(/const entries = builderStart\(targetStart, recent, rotations, members, meals, h, plan \? plan\.meal_ids : null\)/.test(pg11) && /initial=\{drafted \?\? startEntries\(buildTarget\(new Date\(\)\), household\)\} rotations=\{rotations\} members=\{members\}/.test(pg11) && !/if \(plan && !nextCycle\) return/.test(pg11),
+  assert(/const entries = builderStart\(targetStart, recent, rotations, members, meals, h, plan \? plan\.meal_ids : null\)/.test(pg11) && /initial=\{startEntries\(buildTarget\(new Date\(\)\), household\)\} rotations=\{rotations\} members=\{members\}/.test(pg11) && !/if \(plan && !nextCycle\) return/.test(pg11),
     'the page starts the builder through builderStart, on the start the build lands on — never on which toggle is set')
   // builderStart: the picks saved for the target start, else the rotation not just run, else the selected picks (Codex, FOR-238 r1)
   const sep7 = { week_start: '2026-09-07', version: 1, meal_ids: rotationPlan('rotation-a').entries }
@@ -932,7 +924,7 @@ assert(usableInventoryFraction(50) === 0.5, 'at 50% only half of meat on hand co
     'a stored row that matches nothing renders unresolved, not as working')
   assert(/onPick=\{\(item\) => repick\(i, item\)\}/.test(intake) && /j === index \? \{ \.\.\.inv, item \} : inv/.test(intake), 'an unresolved row has a one-tap re-pick of the ingredient')
   const pg12 = readLF('src/app/fuel/page.tsx')
-  assert(/const onHandWarnings = household \? inventoryWarnings\(household\.inventory, meals\) : \[\]/.test(pg12) && /\{at !== 'intake' && onHandWarnings\.length > 0 && \(/.test(pg12) && /fix it in settings/.test(pg12),
+  assert(/const onHandWarnings = household \? inventoryWarnings\(household\.inventory, meals\) : \[\]/.test(pg12) && /\{step !== 'intake' && onHandWarnings\.length > 0 && \(/.test(pg12) && /fix it in settings/.test(pg12),
     'a row on hand that comes off nothing is seen on the nights and the list, with the way to fix it')
   const runAll12 = readLF('scripts/checks/run-all.mjs')
   assert(/\['fuel vocabulary \(FOR-239\)', 'fuel-vocabulary\.mjs'\]/.test(runAll12) && existsSync(join(ROOT, 'scripts/checks/fuel-vocabulary.mjs')), 'the picker grouping invariant is registered as its own suite')
@@ -1090,7 +1082,7 @@ assert(usableInventoryFraction(50) === 0.5, 'at 50% only half of meat on hand co
   assert(/add a night to week 1/.test(withRoom.text) && [filled, fishScreen, withRoom].every((s) => (s.html.match(/pill-volt/g) || []).length === 1) && !/pill-volt/.test(library13.html) && /use [a-z0-9 ]+ →/.test(filled.text),
     'using the menu is the one volt control on the planner — with a week full, with a week that has room, and in the library')
   const pg13 = readLF('src/app/fuel/page.tsx')
-  assert(!/(step|at) === s \? 'pill-volt'/.test(pg13) && /aria-current=\{at === s \? 'step' : undefined\}/.test(pg13), "the page's step nav is quiet, so the planner's one volt control is the build")
+  assert(!/(step|at) === s \? 'pill-volt'/.test(pg13) && /aria-current=\{step === s \? 'step' : undefined\}/.test(pg13), "the page's step nav is quiet, so the planner's one volt control is the build")
   assert(/if \(late\.length\) \{ setError\(planIssueSentences\(late, p\.entries, meals\)\.join\(' · '\)\); return \}/.test(pg13), 'a plan refused at build time is explained in words that name the night, not in rule ids')
 }
 
@@ -1162,7 +1154,7 @@ const buildAgainst = async (storedItems) => {
   assert(defaultSection(andrew.store_section_order) === 'Pantry' && defaultSection(['Produce', 'Frozen']) === 'Frozen', 'a new item defaults to Pantry, or to the last aisle when there is none — never guessed from its name')
 
   // the checklist, rendered
-  const listProps = { listId: 'list-v2', version: 2, versions: [1, 2], items: [...merged, candles], sectionOrder: andrew.store_section_order, onRowItems: () => {}, send: async () => null, refetch: async () => null, onRegenerate: () => {} }
+  const listProps = { listId: 'list-v2', version: 2, versions: [1, 2], items: [...merged, candles], sectionOrder: andrew.store_section_order, onRowItems: () => {}, send: async () => null, refetch: async () => null, full: new Map(), onHave: async () => true, onSome: async () => true, onRegenerate: () => {} }
   const listHtml = renderToStaticMarkup(createElement(Checklist, { ...listProps, onRemoveCustom: () => {}, onStopStaple: () => {} }))
   const rowOf = (html, item) => (html.match(new RegExp(`<li[^>]*>(?:(?!<li[ >]).)*?>${item}<(?:(?!<li[ >]).)*?</li>`, 's')) || [])[0] || ''
   assert((listHtml.match(/eyebrow-mono px-1 mb-1">pantry · /g) || []).length === 1 && (listHtml.match(/eyebrow-mono px-1 mb-1">snacks · /g) || []).length === 1,
@@ -1189,11 +1181,11 @@ const buildAgainst = async (storedItems) => {
   assert(/p_items: list\.items \}\n/.test(st14) && /const stored = Array\.isArray\(row\.items\) \? row\.items : list\.items\n/.test(st14) && /version: row\.version, items: stored, updated_at/.test(st14) && /DATABASE is the only source of staple lines \(Andrew's ruling A\)/.test(st14),
     "the client sends the solver's lines only, says so where the version is written, and holds the items the database stored")
   const onBuild14 = pg14.slice(pg14.indexOf('const onBuild = async'), pg14.indexOf('const openUpcoming = async')).split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n')
-  assert(onBuild14.length > 200 && !/staple/i.test(onBuild14) && /const res = await createVersion\(supabase, weekStart, h, meals, p, inventoryCounted\)\n/.test(onBuild14),
+  assert(onBuild14.length > 200 && !/loadStaples|addStaple|addCustomItem/.test(onBuild14) && /const res = await createVersion\(supabase, weekStart, h, meals, p, true\)\n/.test(onBuild14),
     'a build reads no staples on the client — the database is the only source of staple lines')
   assert(!/withStaples|customLine/.test(readLF('src/lib/fuel/custom.ts') + pg14 + st14), 'nothing on the client merges staples — the client merge has left the write path')
   assert(/if \(error\) return \{ staples: \[\], available: false, error: isMissingTable\(error\) \? null : error \}/.test(st14), 'before the migration is applied: no staples, no add form, and never "not ready"')
-  assert(/db\.rpc\('fuel_add_custom_item'/.test(st14) && /db\.rpc\('fuel_remove_custom_item'/.test(st14) && (st14.match(/superseded: error\?\.code === SUPERSEDED/g) || []).length === 3,
+  assert(/db\.rpc\('fuel_add_custom_item'/.test(st14) && /db\.rpc\('fuel_remove_custom_item'/.test(st14) && (st14.match(/superseded: error\?\.code === SUPERSEDED/g) || []).length === 4,
     'an add and a remove go through guarded database functions and name the refusal, as a tick does')
   assert(/canonical\(solverLines\(items\)\.map/.test(readLF('src/lib/fuel/version.ts')), "the unchanged-plan shortcut compares the solver's lines")
   assert(/\{customOn && \(\n\s+<AddItem /.test(pg14) && /onRemoveCustom=\{customOn \? /.test(pg14) && /sectionOrder=\{sectionOrder\}/.test(pg14),
@@ -1248,7 +1240,8 @@ const buildAgainst = async (storedItems) => {
     `answers on one list are published in the order they were sent, however long each takes — got ${published.join(' → ')}`)
   const pgR1 = readLF('src/app/fuel/page.tsx')
   assert(/import Checklist, \{ sendQueued \} from '\.\.\/\.\.\/components\/fuel\/Checklist'/.test(pgR1) && /await sendQueued\(id, \(\) => addCustomItem\(supabase, id, item, section, stapleId\)\)/.test(pgR1)
-    && (pgR1.match(/await sendQueued\(id, \(\) => removeCustomItem\(supabase, id, /g) || []).length === 3 && !/await (addCustomItem|removeCustomItem)\(/.test(pgR1),
+    && /await sendQueued\(id, \(\) => setItemHave\(supabase, id, lines\)\)/.test(pgR1)
+    && (pgR1.match(/await sendQueued\(id, \(\) => removeCustomItem\(supabase, id, /g) || []).length === 2 && !/await (addCustomItem|removeCustomItem|setItemHave)\(/.test(pgR1),
     "custom writes wait their turn in the checklist's queue, behind any tick or re-read — an older answer never lands over a newer one")
   // 2. a duplicate staple is found in the database, not in the page's copy
   assert(/if \(s\.duplicate\) \{[\s\S]{0,400}?const fresh = await loadStaples\(supabase, userId\)[\s\S]{0,300}?setStaples\(fresh\.staples\)\n\s+saved = fresh\.staples\.find\(/.test(pgR1) && !/\bstaples\.find\(/.test(pgR1.replace(/fresh\.staples\.find\(/g, '')),
