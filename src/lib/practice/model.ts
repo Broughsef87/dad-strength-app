@@ -7,7 +7,7 @@ import type { z } from 'zod'
 import { createAdminClient } from '../../utils/supabase/admin'
 import { PRACTICE_MODEL } from './prompts'
 
-export type Step = 'distill' | 'merge_judge' | 'plan_write' | 'review_write'
+export type Step = 'distill' | 'merge_judge' | 'plan_write' | 'review_write' | 'read_image'
 
 /** Estimated USD per million tokens, from env; null when unset (tokens are still logged). */
 function price(): { input: number; output: number } | null {
@@ -39,6 +39,8 @@ export async function runStep<T>(opts: {
   schema: z.ZodType<T>
   system: string
   prompt: string
+  /** A picture to read alongside the prompt (FOR-417). */
+  image?: { bytes: Uint8Array; mediaType: string }
   maxOutputTokens?: number
   check?: (out: T) => string[]
 }): Promise<T | null> {
@@ -54,7 +56,9 @@ export async function runStep<T>(opts: {
         abortSignal: AbortSignal.timeout(25_000),
         maxOutputTokens: opts.maxOutputTokens ?? 1200,
         system: opts.system,
-        prompt: opts.prompt,
+        ...(opts.image
+          ? { messages: [{ role: 'user' as const, content: [{ type: 'image' as const, image: opts.image.bytes, mediaType: opts.image.mediaType }, { type: 'text' as const, text: opts.prompt }] }] }
+          : { prompt: opts.prompt }),
         schema: opts.schema,
       })
       const problems = opts.check ? opts.check(res.object) : []

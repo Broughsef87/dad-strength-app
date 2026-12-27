@@ -6,6 +6,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { canonicalUrl, contentHash, sourceTypeOf } from './canonical'
 import { config, type PracticeConfig } from './config'
 import { counts, creatorConcentration, decide, pairKey, rootOf, shinyObjectTrap, shortlist, type MergeJudgment } from './merge'
+import type { UploadedFile } from './read/file'
 import { pastedResult, truncate, type ReadResult } from './read/parse'
 import { canTransition } from './status'
 import { isRead, type PracticeItem, type ReadState, type SourceType, type Topic } from './types'
@@ -25,7 +26,7 @@ export type Flag =
   | { kind: 'distill_failed' }
   | { kind: 'truncated' }
 
-export type DropIn = { url: string } | { text: string }
+export type DropIn = { url: string } | { text: string } | { file: UploadedFile }
 
 export interface DropInResult {
   status: 'added' | 'duplicate'
@@ -43,6 +44,8 @@ export interface Deps {
   admin: SupabaseClient // service role: only for the stored source text
   userId: string
   read: (canonical: string, type: SourceType) => Promise<ReadResult>
+  /** Reads an upload; null when reading failed and trying again may work. */
+  readFile?: (file: UploadedFile) => Promise<ReadResult | null>
   model: <T>(o: { userId: string; step: Step; schema: import('zod').ZodType<T>; system: string; prompt: string; check?: (out: T) => string[] }) => Promise<T | null>
   cfg?: Partial<PracticeConfig>
 }
@@ -86,6 +89,9 @@ export async function dropIn(input: DropIn, deps: Deps): Promise<DropInResult> {
     canonical = canonicalUrl(input.url)
     if (!canonical) throw new DropInError('not_a_url', 'That doesn\'t look like a link.')
     type = sourceTypeOf(canonical)
+  } else if ('file' in input) {
+    hash = await contentHash(new Uint8Array(input.file.bytes).buffer)
+    type = input.file.kind
   } else {
     const text = input.text.trim()
     if (!text) throw new DropInError('empty', 'Nothing to add.')
@@ -127,7 +133,10 @@ export async function dropIn(input: DropIn, deps: Deps): Promise<DropInResult> {
   // A retry reads before it writes. An unreadable retry must leave the
   // failed item and the stored read state alone, or the next healthy retry
   // looks like a duplicate and a slower failure can mark a good read unread.
-  const read = 'url' in input ? await deps.read(canonical!, type) : pastedResult(input.text)
+  // An upload that could not be read this time saves no item, so sending the
+  // same file again finishes it.
+  const read = 'url' in input ? await deps.read(canonical!, type) : 'file' in input ? await deps.readFile?.(input.file) : pastedResult(input.text)
+  if (!read) throw new DropInError('db', 'Couldn\'t read that this time. Try again.')
   const cut = truncate(read.text)
   const readState: ReadState = cut.cut && read.readState === 'full' ? 'partial' : read.readState
   const note = cut.cut && read.readState === 'full' ? 'It was long, so I read the first part.' : read.note
