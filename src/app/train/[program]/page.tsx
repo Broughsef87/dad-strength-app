@@ -22,7 +22,7 @@ import { RUN_EPOCH } from '../../../lib/programs/run'
 import { blockCount, dayLabel, scheduledDayNumbers } from '../../../lib/programs/schedule'
 import { PREP_MINUTES, exposureWeek, rampOriginFor, rampStage } from '../../../lib/programs/prep'
 import { parseKneeScores, type KneeScores } from '../../../lib/programs/kneeGate'
-import { advanceWeekIfDone, skippedDays } from '../../../lib/programs/advance'
+import { advanceAfterSkip, skippedDays } from '../../../lib/programs/advance'
 
 interface DoneMap { [week: number]: Set<number> }
 
@@ -233,7 +233,7 @@ export default function SchedulePage() {
       if (list == null) { window.alert('could not skip that day. try again.'); await load(); return }
       prefsRef.current = { ...prefsRef.current, skipped_days: list }
       try {
-        await advanceWeekIfDone(supabase, user.id, slug, program)
+        await advanceAfterSkip(supabase, runStartedAtRef.current, program, currentWeek)
       } catch (e) {
         window.alert(e instanceof Error ? e.message : 'Could not advance your week.')
       }
