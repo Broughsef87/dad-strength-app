@@ -34,8 +34,9 @@ const t = (title, slot = 'training') => isTrainingHabit({ title, slot })
 ok('the training box is known by its words or its bare length', t('About 90 minutes, most days') && t('Lift before lunch') && t('90 min') && t('Work out'))
 ok('the other midday habits are not it', !t('Daily session in the Li app: https://li-mandarin.vercel.app') && !t('Ten minute walk after lunch') && !t('20 minutes of Mandarin') && !t('Read 10 pages'))
 ok('only how often or when may follow a bare length (FOR-540)',
-  ['90 minutes a day', '60-90 min, 5 days a week', '1 hour before lunch', '~45 min daily', '90 minutes (weekdays)', 'at least 30 minutes every day'].every(x => t(x)) &&
-  ['20 minutes learning Spanish', '20 minutes Mandarin', '15 min nap', '10 minutes outside', '30 minutes a day of Spanish', '2 hours deep work'].every(x => !t(x)))
+  ['90 minutes a day', '60-90 min, 5 days a week', '1 hour before lunch', '~45 min daily', '90 minutes (weekdays)', 'at least 30 minutes every day',
+    '1 hour every other day', '90 minutes twice a week', '1 hour before dinner', '45 min 3x per week', '60 minutes on Monday, Wednesday and Friday', '1 hour in the morning'].every(x => t(x)) &&
+  ['20 minutes learning Spanish', '20 minutes Mandarin', '15 min nap', '10 minutes outside', '30 minutes a day of Spanish', '2 hours deep work', '2 hours work', '20 minutes on the bike', '10 minutes in the Word', '15 minutes after dinner walk'].every(x => !t(x)))
 {
   const h = (practiceId, title) => ({ practiceId, title, slot: 'training' })
   ok('a habit that says training beats a bare length above it', findTrainingHabit([h('a', '20 minutes a day'), h('b', 'Lift')])?.practiceId === 'b')

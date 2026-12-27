@@ -99,10 +99,13 @@ export function trialDay(addedAt: string, now: Date, trialDays: number): number 
 // when habits were first put in it, so one that names only a length of time
 // ("About 90 minutes, most days") is the training one.
 const TRAINING_WORDS = /\b(train|training|work\s?out|workouts?|lift|lifting|gym|exercise)\b/i
-// Only how often or when may follow the length: "20 minutes learning Spanish" is its own thing.
+// Only words for how often or when may follow the length: "20 minutes learning Spanish" is its own thing.
 const ONLY_A_LENGTH = new RegExp(
   String.raw`^(?:(?:about|around|at least|up to)\s+|~\s*)?\d+(?:\s*(?:-|to)\s*\d+)?\s*(?:m|mins?|minutes?|h|hrs?|hours?)\b` +
-  String.raw`(?:[\s,.()]+(?:a|per|each|every|most|week)?\s*(?:days?|daily|weekdays?|mornings?|afternoons?|week|(?:before|after|at)\s+(?:lunch|work|noon)|\d+\s*(?:x|times|days?)))*[\s,.()]*$`, 'i')
+  String.raw`(?:[\s,.()]+(?:\d+x?|x|once|twice|one|two|three|four|five|six|times?|an?|per|each|every|other|most|on|in|the|at|before|after|and` +
+  String.raw`|days?|daily|week(?:s|ly|days?|ends?)?|mornings?|noon|afternoons?|evenings?|nights?|am|pm` +
+   String.raw`|(?:before|after|at)\s+(?:breakfast|lunch|dinner|work|school|bed(?:time)?)` +
+  String.raw`|(?:mon|tues|wednes|thurs|fri|satur|sun)days?|mon|tue|wed|thu|fri|sat|sun))*[\s,.()]*$`, 'i')
 
 export function isTrainingHabit(h: Pick<TodayHabit, 'slot' | 'title'>): boolean {
   return h.slot === 'training' && (TRAINING_WORDS.test(h.title) || ONLY_A_LENGTH.test(h.title.trim()))
