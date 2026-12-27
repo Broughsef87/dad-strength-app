@@ -1,0 +1,103 @@
+// Runnable check for FOR-441 — the week of dinners: which day each is on,
+// moving one, tonight's, and the calendar file.
+//   npx tsx scripts/checks/fuel-week.mjs
+//
+// Runs the real functions and renders the real WeekView. The write itself is
+// proven in fuel-db-proof.sql.
+import { readFileSync } from 'node:fs'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import * as weekViewModule from '../../src/components/fuel/WeekView.tsx'
+const W = await import('../../src/lib/fuel/week.ts')
+const { dinnersIcs } = await import('../../src/lib/fuel/ics.ts')
+const { loadTonight } = await import('../../src/lib/fuel/store.ts')
+const unwrap = (m) => (m.default && m.default.default ? m.default.default : m.default)
+const WeekView = unwrap(weekViewModule)
+
+let pass = 0
+const fails = []
+const ok = (label, cond) => (cond ? pass++ : fails.push(label))
+const eq = (label, got, want) => ok(`${label} (got ${JSON.stringify(got)})`, JSON.stringify(got) === JSON.stringify(want))
+
+const MON = '2027-01-04'
+const meals = [['steak', 5], ['fish', 1], ['thighs', 2], ['turkey', 2]].map(([slug, d]) => ({ slug, name: `${slug} night`, perishable_within_days: d, active_cook_minutes: 20 }))
+const e = (slug, week = 1) => ({ slug, week, servings: 4 })
+const four = ['steak', 'fish', 'thighs', 'turkey'].map((s) => e(s))
+const at = (day, h = 9) => new Date(2027, 0, 4 + day, h).toISOString()
+
+// ── the spread nobody chose ─────────────────────────────────────────────────
+eq('what spoils soonest is cooked first', W.spreadDays(four, meals, MON, at(-1)), [5, 0, 1, 3])
+eq('a plan made on Wednesday starts on Wednesday', W.spreadDays(four, meals, MON, at(2)), [5, 2, 3, 4])
+eq('made too late for what is left, the dinners still fit', W.spreadDays(four, meals, MON, at(6)), [6, 3, 4, 5])
+eq('week two is spread over its own seven days', W.spreadDays([...four, e('fish', 2), e('thighs', 2)], meals, MON, at(2)).slice(4), [7, 10])
+let legal = true
+for (let n = 1; n <= 7; n++) for (let made = -1; made < 14; made++) for (const w of [1, 2]) {
+  const entries = Array.from({ length: n }, () => e('thighs', w))
+  if (!W.daysFit(W.spreadDays(entries, meals, MON, at(made)), entries)) legal = false
+}
+ok('one to seven dinners, made any day: always one a day, always in their week', legal)
+eq('an empty plan has no days', W.spreadDays([], meals, MON, null), [])
+
+// ── stored days are read only when the plan can be read by them ─────────────
+const plan = { week_start: MON, meal_ids: four, created_at: at(-1) }
+eq('stored days win', W.dinnerDays({ ...plan, dinner_days: [0, 1, 2, 3] }, meals), [0, 1, 2, 3])
+for (const bad of [null, undefined, [0, 1, 2], [0, 0, 1, 2], [0, 1, 2, 7], [0, 1, 2, 1.5], 'x']) eq(`days that do not fit fall back to the spread: ${JSON.stringify(bad)}`, W.dinnerDays({ ...plan, dinner_days: bad }, meals), [5, 0, 1, 3])
+
+// ── moving ──────────────────────────────────────────────────────────────────
+eq('to an open night', W.moveDinner([5, 0, 1, 3], 0, 6), [6, 0, 1, 3])
+eq('onto another dinner swaps the two', W.moveDinner([5, 0, 1, 3], 0, 1), [1, 0, 5, 3])
+eq('never into the other week', W.moveDinner([5, 0, 1, 3], 0, 7), [5, 0, 1, 3])
+eq('a dinner that is not there moves nothing', W.moveDinner([5, 0], 4, 1), [5, 0])
+
+// ── a rebuilt menu ──────────────────────────────────────────────────────────
+const moved = { ...plan, dinner_days: [6, 2, 1, 3] }
+eq('one dinner swapped: the rest keep their nights and the new one takes the free one nearest its spread',
+  W.carryDays(moved, { ...plan, meal_ids: [e('steak'), e('fish'), e('thighs'), e('steak')] }, meals), [6, 2, 1, 5])
+ok('carried days always fit', W.daysFit(W.carryDays(moved, { ...plan, meal_ids: [...four, e('fish'), e('steak'), e('turkey')] }, meals), [...four, e('fish'), e('steak'), e('turkey')]))
+eq('a dinner moved to the other week is new there', W.carryDays(moved, { ...plan, meal_ids: [e('fish', 2)] }, meals), [7])
+
+// ── tonight ─────────────────────────────────────────────────────────────────
+const row = (week_start, version, shop_cadence_days = 7) => ({ week_start, version, shop_cadence_days })
+const day = (n) => new Date(2027, 0, 4 + n, 20)
+const next = '2027-01-11'
+eq('Sunday\'s dinner is this week\'s, though next week is already planned', W.planForToday([row(MON, 1), row(next, 1)], day(6)), { plan: row(MON, 1), day: 6 })
+eq('Monday is the new week', W.planForToday([row(MON, 1), row(next, 1)], day(7))?.plan.week_start, next)
+eq('the newest version speaks', W.planForToday([row(MON, 1), row(MON, 3), row(MON, 2)], day(0))?.plan.version, 3)
+eq('day nine of a fortnight', W.planForToday([row(MON, 1, 14)], day(9))?.day, 9)
+eq('no plan, no dinner', W.planForToday([row(MON, 1)], day(7)), null)
+
+const fake = (plans, missing = false) => ({ from: (t) => { let cols = ''; const b = { select: (c) => { cols = c; return b }, eq: () => b, gte: () => b, order: () => b, limit: () => b, in: () => b,
+  then: (r) => r(t === 'fuel_plans' ? (missing && cols.includes('dinner_days') ? { data: null, error: { code: '42703', message: 'column fuel_plans.dinner_days does not exist' } } : { data: plans, error: null }) : { data: meals, error: null }) }; return b } })
+const stored = { id: 'p', version: 1, week_start: MON, meal_ids: four, rules_snapshot: { shop_cadence_days: 7 }, created_at: at(-1), dinner_days: [5, 0, 2, 3] }
+eq('tonight reads the stored day', (await loadTonight(fake([stored]), 'u', day(2)))?.slug, 'thighs')
+eq('an open night has no dinner', await loadTonight(fake([stored]), 'u', day(4)), null)
+eq('before the column exists, the spread answers', (await loadTonight(fake([{ ...stored, dinner_days: undefined }], true), 'u', day(1)))?.slug, 'thighs')
+
+// ── the calendar file ───────────────────────────────────────────────────────
+const ics = dinnersIcs(MON, [{ day: 27, name: 'Crème brûlée, thighs; rice\\beans with a very long name that has to be folded somewhere', note: '20 min active', url: 'https://x.test/fuel?recipe=a' }, { day: 0, name: 'fish' }], new Date('2027-01-03T18:00:00.123Z'))
+const lines = ics.split('\r\n')
+ok('every line ends CRLF, none past 75 octets', !/[^\r]\n/.test(ics) && ics.endsWith('END:VCALENDAR\r\n') && lines.every((l) => new TextEncoder().encode(l).length <= 75))
+const flat = ics.replace(/\r\n /g, '')
+ok('text is escaped, and folding loses nothing', flat.includes('SUMMARY:Dinner: Crème brûlée\\, thighs\\; rice\\\\beans with a very long name that has to be folded somewhere\r\n'))
+ok('all-day, over a month end, and not busy', flat.includes('DTSTART;VALUE=DATE:20270131\r\nDTEND;VALUE=DATE:20270201') && flat.includes('TRANSP:TRANSPARENT'))
+ok('days in order, with a stamp and an id that does not change between downloads', flat.indexOf('UID:dinner-2027-01-04-0@') < flat.indexOf('UID:dinner-2027-01-04-27@') && flat.includes('DTSTAMP:20270103T180000Z'))
+ok('the recipe is linked', flat.includes('DESCRIPTION:20 min active\\nhttps://x.test/fuel?recipe=a') && flat.includes('\r\nURL:https://x.test/fuel?recipe=a'))
+
+// ── the screen ──────────────────────────────────────────────────────────────
+const html = (over = {}) => renderToStaticMarkup(createElement(WeekView, { plan: { ...plan, dinner_days: [5, 0, 1, 3] }, meals, weeks: 1, today: day(1), saving: false, onMove: async () => true, onRecipe: () => {}, onExport: () => {}, ...over }))
+const h = html()
+ok('seven days, one row each', (h.match(/data-day=/g) || []).length === 7 && (html({ weeks: 2 }).match(/data-day=/g) || []).length === 14)
+ok('tonight is marked once', (h.match(/aria-current="date"/g) || []).length === 1 && /data-day="1" aria-current="date"[\s\S]*?thighs night[\s\S]*?tonight/.test(h))
+ok('each dinner opens its recipe and can be moved; open nights say so', (h.match(/aria-label="recipe for /g) || []).length === 4 && (h.match(/aria-label="move /g) || []).length === 4 && (h.match(/nothing planned/g) || []).length === 3)
+ok('a meal since retired is named, with no recipe to open', /mystery stew/.test(html({ plan: { ...plan, meal_ids: [e('u1~mystery-stew')] } })) && !/recipe for/.test(html({ plan: { ...plan, meal_ids: [e('u1~mystery-stew')] } })))
+
+// ── shopped ─────────────────────────────────────────────────────────────────
+const it = (o) => ({ stocked: false, second_trip: false, checked: false, ...o })
+ok('shopped: all bought, whatever is at home or on the second trip', W.shopped([it({ checked: true }), it({ stocked: true }), it({ second_trip: true })]))
+ok('not shopped: one left, or nothing to buy', !W.shopped([it({ checked: true }), it({})]) && !W.shopped([it({ stocked: true })]) && !W.shopped([]))
+
+const today = readFileSync(new URL('../../src/components/TodayCard.tsx', import.meta.url), 'utf8')
+ok('tonight sits outside the evening fold', today.indexOf("slot === 'evening' && tonight && <TonightDinner") > 0 && today.indexOf("slot === 'evening' && tonight && <TonightDinner") < today.indexOf('<ul hidden={isFolded(slot)}>'))
+
+if (fails.length) { console.error('fuel-week FAILED:'); fails.forEach((f) => console.error('  x ' + f)); process.exit(1) }
+console.log(`fuel-week: ${pass} checks passed`)

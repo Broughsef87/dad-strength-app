@@ -14,6 +14,7 @@ import { snapshot, type RulesSnapshot } from './version'
 import { withoutRecord } from './record'
 import type { StapleRow } from './custom'
 import type { HaveLine } from './havelist'
+import { dinnerDays, dinnerName, planForToday } from './week'
 import { activeCycle, historyFloor, upcomingCycle, type CycleRow } from './cycle'
 
 // The client util returns a stub when env is missing (build time); this is
@@ -59,6 +60,8 @@ export interface PlanRow {
   rules_snapshot: RulesSnapshot
   /** The menu this version was built from, as the database recorded it (FOR-279). Null on a plan built from no menu, or before the column existed. */
   rotation_slug?: string | null
+  /** The day each dinner is on (FOR-441, week.ts). Null or absent: nobody has moved one. */
+  dinner_days?: number[] | null
   /** When this version was built — the inventory's freshness is judged against it (Codex, round 17). */
   created_at?: string
 }
@@ -293,7 +296,8 @@ export async function loadActive(db: Db, userId: string, today: Date): Promise<{
   // always were, and which menu each ran is worked out from its nights.
   const recentPlans = (columns: string) => db.from('fuel_plans').select(columns)
     .eq('user_id', userId).gte('week_start', historyFloor(today)).order('week_start', { ascending: false }).order('version', { ascending: false }).limit(500)
-  let { data: rows, error } = await recentPlans(`${PLAN_COLUMNS}, rotation_slug`)
+  let { data: rows, error } = await recentPlans(`${PLAN_COLUMNS}, rotation_slug, dinner_days`)
+  if (error && isMissingColumn(error)) ({ data: rows, error } = await recentPlans(`${PLAN_COLUMNS}, rotation_slug`))
   if (error && isMissingColumn(error)) ({ data: rows, error } = await recentPlans(PLAN_COLUMNS))
   if (error || !rows?.length) return { plan: null, list: null, upcoming: null, recent: [], newestPlanAt, newestPlanKnown, error: error ?? newestError }
   const candidates = (rows as PlanRow[]).map((r) => ({ ...r, shop_cadence_days: Number(r.rules_snapshot?.shop_cadence_days ?? 7) }))
@@ -308,6 +312,32 @@ export async function loadActive(db: Db, userId: string, today: Date): Promise<{
   const { data: list, error: lerr } = await db.from('fuel_lists').select('id, plan_id, version, items, updated_at')
     .eq('plan_id', plan.id).order('version', { ascending: false }).limit(1).maybeSingle()
   return { plan, list: (list as ListRow | null) ?? null, upcoming, recent, newestPlanAt, newestPlanKnown, error: lerr ?? newestError }
+}
+
+export interface Tonight { slug: string; name: string; servings: number; minutes: number | null; hasRecipe: boolean }
+
+/** Tonight's dinner, for the Today list (FOR-441), or null: no plan covers today, nothing is on it tonight, or it could not be read. */
+export async function loadTonight(db: Db, userId: string, today: Date): Promise<Tonight | null> {
+  const read = (columns: string) => db.from('fuel_plans').select(columns).eq('user_id', userId).gte('week_start', historyFloor(today)).order('version', { ascending: false }).limit(500)
+  let { data, error } = await read(`${PLAN_COLUMNS}, dinner_days`)
+  if (error && isMissingColumn(error)) ({ data, error } = await read(PLAN_COLUMNS))
+  if (error || !data?.length) return null
+  const on = planForToday<PlanRow & CycleRow>((data as PlanRow[]).map((r) => ({ ...r, shop_cadence_days: Number(r.rules_snapshot?.shop_cadence_days ?? 7) })), today)
+  if (!on) return null
+  const { data: rows, error: mealsError } = await db.from('fuel_meals').select('slug, name, active_cook_minutes, perishable_within_days').eq('active', true).in('slug', on.plan.meal_ids.map((e) => e.slug))
+  if (mealsError) return null
+  const meals = (rows ?? []) as Pick<MealRow, 'slug' | 'name' | 'active_cook_minutes' | 'perishable_within_days'>[]
+  const entry = on.plan.meal_ids[dinnerDays(on.plan, meals).indexOf(on.day)]
+  if (!entry) return null
+  const meal = meals.find((m) => m.slug === entry.slug)
+  return { slug: entry.slug, name: dinnerName(entry, meals), servings: entry.servings, minutes: meal?.active_cook_minutes ?? null, hasRecipe: !!meal }
+}
+
+/** Put every dinner of a plan on its day (FOR-441). Refused on a superseded plan, as a tick is on its list. */
+export async function setDinnerDays(db: Db, planId: string, days: number[]): Promise<{ days: number[] | null; error: { code?: string; message?: string } | null; superseded: boolean }> {
+  if (typeof db.rpc !== 'function') return { days: null, error: { message: 'no client' }, superseded: false }
+  const { data, error } = await db.rpc('fuel_set_dinner_days', { p_plan_id: planId, p_days: days })
+  return { days: (data as number[] | null) ?? null, error, superseded: error?.code === SUPERSEDED }
 }
 
 /** The newest list for a plan — used to resume a cycle the athlete chose. */

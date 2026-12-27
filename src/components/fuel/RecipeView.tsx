@@ -23,11 +23,13 @@ export function servingsLine(people: number, cooked: number): string {
   return `for ${people} ${people === 1 ? 'person' : 'people'} · makes ${cooked} serving${cooked === 1 ? '' : 's'}${left > 0 ? ` (${left} left over)` : ''}`
 }
 
-export default function RecipeView({ meal, household, servings, onClose }: {
+export default function RecipeView({ meal, household, servings, backTo = 'nights', onClose }: {
   meal: MealRow
   household: Household
   /** The servings of the night it was opened from. Absent when opened from the library: what a new night of it would cook. */
   servings?: number
+  /** Where the way back goes, in words. */
+  backTo?: string
   onClose: () => void
 }) {
   const cooked = recipeServings(meal, household, servings)
@@ -43,7 +45,7 @@ export default function RecipeView({ meal, household, servings, onClose }: {
     <section className="tile p-5 space-y-4" aria-label={`recipe for ${meal.name.toLowerCase()}`}>
       {/* FOR-439 M5: the way back is its own 44px row, so a long meal name
           never squeezes it; the title is 22px on a phone, larger above. */}
-      <button type="button" className="min-h-[44px] -mt-2 -ml-1 px-1 text-[13px] lowercase text-muted-foreground hover:text-foreground flex items-center" onClick={onClose}>‹ nights</button>
+      <button type="button" className="min-h-[44px] -mt-2 -ml-1 px-1 text-[13px] lowercase text-muted-foreground hover:text-foreground flex items-center" onClick={onClose}>‹ {backTo}</button>
       <div className="min-w-0">
         <p className="eyebrow-mono">the recipe</p>
         <h2 ref={top} tabIndex={-1} className="text-[22px] sm:text-[28px] leading-tight lowercase mt-1 outline-none scroll-mt-4">{meal.name}</h2>
@@ -89,7 +91,7 @@ export default function RecipeView({ meal, household, servings, onClose }: {
         )}
       </div>
 
-      <button type="button" className="pill-quiet w-full py-2 text-[12px] lowercase" onClick={onClose}>back to the nights</button>
+      <button type="button" className="pill-quiet w-full py-2 text-[12px] lowercase" onClick={onClose}>back to the {backTo}</button>
     </section>
   )
 }
