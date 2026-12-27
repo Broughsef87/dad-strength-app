@@ -221,6 +221,7 @@ export default function Dashboard() {
     if (!user) throw new Error('Sign in again.')
     try {
       await loadProgram(user.id)
+      setProgramError(false)
     } catch (e) {
       setProgramError(true)
       throw e

@@ -161,7 +161,7 @@ const route = readFileSync(new URL('../../src/app/api/practice/action/route.ts',
     !/trainedToday|trainingLine|completions|audible/.test(tally))
 }
 
-ok('a habit tick posts action checkin with the day\'s start', /action: 'checkin', practiceId: h\.practiceId, done, since: localMidnightIso\(new Date\(\)\)/.test(card))
+ok('a habit tick posts action checkin with the day it belongs to', /action: 'checkin', practiceId: h\.practiceId, done, \.\.\.localDay\(new Date\(\)\)/.test(card))
 ok('the route takes checkin and runs checkInHabit', /z\.literal\('checkin'\)/.test(route) && /checkInHabit\(supabase, createAdminClient\(\), user\.id/.test(route))
 ok('done state is read back from practice_checkins since local midnight', /from\('practice_checkins'\)\.select\('ref_id'\)\.eq\('kind', 'habit_done'\)\.gte\('created_at', day\)/.test(card) && /const day = localMidnightIso\(new Date\(\)\)/.test(card))
 // FOR-463: the morning is three block rows MorningProtocol renders itself,

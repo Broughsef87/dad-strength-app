@@ -23,6 +23,11 @@ export function localMidnightIso(now: Date): string {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString()
 }
 
+/** The day `now` is in, midnight to midnight: 23 or 25 hours when the clocks change (FOR-531). */
+export function localDay(now: Date): { since: string; until: string } {
+  return { since: localMidnightIso(now), until: new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).toISOString() }
+}
+
 // ── The day ring, the spine and the week strip (FOR-455, "make it pop") ──
 // Pure functions, so the card only draws what these return.
 
