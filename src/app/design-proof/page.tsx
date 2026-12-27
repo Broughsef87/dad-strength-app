@@ -18,6 +18,8 @@ import { useTheme } from '../../contexts/ThemeContext'
 import { TrainingDataView } from '../../components/TrainingData'
 import { WeekPulseView } from '../../components/WeekPulse'
 import { MaxTrendView } from '../../components/MaxTrend'
+import MonthGrid from '../../components/MonthGrid'
+import { monthDays, monthRows, type DayRow } from '../../lib/month'
 import type { MaxSetRow, MaxHistoryRow } from '../../lib/analytics/maxTrend'
 import { weeklyLoad } from '../../lib/analytics/training'
 import { tonnageBoard, type TonnageRow } from '../../lib/analytics/tonnage'
@@ -97,6 +99,30 @@ const PROOF_LOAD = weeklyLoad(PROOF_ROWS, PROOF_MAXES, {
   deloadWeeks: [9],
   velocitySlots: [...DEFAULT_VELOCITY_SLOTS],
   velocityNames: [...DEFAULT_VELOCITY_LIFT_NAMES],
+})
+
+// The month grid (FOR-529) through the real monthRows: a habit added mid-month,
+// a half-done morning, an audible, and the days still ahead.
+const PROOF_MONTH = { y: 2026, m: 12 }
+const at = (d: number, h = 12) => new Date(2026, 11, d, h).toISOString()
+const PROOF_MONTH_ROWS = monthRows({
+  month: PROOF_MONTH, now: new Date(2026, 11, 27, 10), hasProgram: true,
+  stack: [
+    { practiceId: 'a', title: 'Cold water before coffee', slot: 'morning', addedAt: at(4), removedAt: null },
+    { practiceId: 'b', title: 'Ten minute walk after lunch', slot: 'training', addedAt: at(1), removedAt: null },
+    { practiceId: 'c', title: 'Phone in the kitchen by nine, every night', slot: 'night', addedAt: at(14), removedAt: null },
+  ],
+  ticks: [
+    ...[4, 5, 6, 8, 9, 10, 12, 13, 14, 16, 17, 18, 20, 23, 24, 27].map((d) => ({ ref_id: 'a', created_at: at(d, 6) })),
+    ...[1, 2, 4, 7, 8, 9, 11, 14, 15, 16, 18, 21, 22].map((d) => ({ ref_id: 'b', created_at: at(d) })),
+    ...[14, 15, 17, 18, 19, 21, 25, 26].map((d) => ({ ref_id: 'c', created_at: at(d, 21) })),
+  ],
+  sessions: [1, 2, 4, 6, 8, 11, 12, 14, 16, 17, 21, 23].map((d) => ({ created_at: at(d), audible: d === 17 })),
+  days: monthDays(PROOF_MONTH).slice(0, 27).map((date, i): DayRow => ({
+    date,
+    spirit_state: [18, 19, 20, 21, 23].includes(i) ? null : { morning: { date, completed: [true, true, i !== 24] } },
+    mind_state: i % 3 === 1 ? { evening: { day: date, apology: false, holding: false, gaveMore: true } } : null,
+  })),
 })
 
 const SAMPLE_SETS = [
@@ -246,6 +272,10 @@ function Proof() {
         </section>)}
 
         {/* ── 02 · the workout card ── */}
+        {show('month') && (<section className="space-y-3">
+          <div className="tile p-4 sm:p-6"><MonthGrid rows={PROOF_MONTH_ROWS} dayCount={31} today={27} /></div>
+        </section>)}
+
         {show('session') && (<section className="space-y-3">
           <p className="eyebrow-mono">02 · the workout card</p>
 
