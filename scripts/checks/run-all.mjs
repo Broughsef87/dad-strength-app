@@ -47,6 +47,7 @@ const SUITES = [
   ['audible (FOR-493)', 'audible.mjs'],
   ['session lookup', 'session-lookup.mjs'],
   ['Quick Start sets (FOR-510)', 'quick-start-sets.mjs'],
+  ['Late set saves (FOR-513)', 'late-set-saves.mjs'],
   ['training analytics', 'analytics-check.mjs'],
   ['onboarding reachability', 'onboarding-check.mjs'],
   ['the 4-set ceiling', 'set-ceiling.mjs'],

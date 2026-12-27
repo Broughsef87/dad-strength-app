@@ -204,6 +204,10 @@
     {
       "file": "20261220_checkout_lease.sql",
       "reason": "Checkout serialisation touches only a checkout_leases table and its two functions, no fuel_ table (FOR-298)."
+    },
+    {
+      "file": "20261230_set_versions.sql",
+      "reason": "not a Fuel migration: it adds a version column to workout_logs and ares_session_logs (FOR-513)"
     }
   ]
 }
