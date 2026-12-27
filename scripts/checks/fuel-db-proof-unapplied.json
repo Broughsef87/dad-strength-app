@@ -204,6 +204,10 @@
     {
       "file": "20261220_checkout_lease.sql",
       "reason": "Checkout serialisation touches only a checkout_leases table and its two functions, no fuel_ table (FOR-298)."
+    },
+    {
+      "file": "20261229_small_race_fixes.sql",
+      "reason": "not a Fuel migration: two functions for skipping a day and saving a workout note (FOR-496, FOR-515), proved in scripts/proofs/small-race-fixes.sql"
     }
   ]
 }
