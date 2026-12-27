@@ -16,8 +16,7 @@
 // inside them (Whetstone's third criterion).
 
 import { forwardRef, useCallback, useEffect, useState } from 'react'
-import Link from 'next/link'
-import { Check, ChevronDown, ChevronRight, ChevronUp, Sunrise, Sun, Laptop, Sunset, Moon, ListTodo } from 'lucide-react'
+import { Check, ChevronDown, ChevronUp, Sunrise, Sun, Laptop, Sunset, Moon, ListTodo } from 'lucide-react'
 import { createClient } from '../utils/supabase/client'
 import AudibleAction from './AudibleAction'
 import { isAudible, type Completion, type Session } from '../lib/programs/completion'
@@ -25,9 +24,10 @@ import MorningProtocol from './MorningProtocol'
 import { FIXED_MORNING } from '../lib/morning'
 import DailyObjectivesCard from './DailyObjectivesCard'
 import AddHabit from './AddHabit'
+import RecoveryProtocol from './RecoveryProtocol'
 import { useSubscription } from '../contexts/SubscriptionContext'
 import { SLOTS, SLOT_LABEL as SLOT_NAMES, type Slot } from '../lib/practice/types'
-import { todayGroups, localMidnightIso, ringArcs, nowSlot, weekStrip, weekStartIso, trialDay, type TodayHabit, type RingArc } from '../lib/today'
+import { todayGroups, localMidnightIso, ringArcs, nowSlot, weekStrip, weekStartIso, trialDay, isTrainingHabit, type TodayHabit, type RingArc } from '../lib/today'
 import { PRACTICE_DEFAULTS } from '../lib/practice/config'
 
 interface Props {
@@ -44,6 +44,8 @@ interface Props {
   openProtocolNonce: number
   /** A write of the protocol landed in the row (MorningProtocol's one signal). */
   onSaved: () => void
+  /** Something the month tracker shows was saved. */
+  onDayChanged: () => void
 }
 
 const SLOT_LABEL: Record<Slot | 'anytime', string> = {
@@ -111,7 +113,7 @@ function WeekDots({ days }: { days: boolean[] }) {
 }
 
 const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
-  { trainingLine, trainingWeek = null, onStartSession, session, onTrainingSaved, forceProtocol, openProtocolNonce, onSaved }, protocolRef,
+  { trainingLine, trainingWeek = null, onStartSession, session, onTrainingSaved, forceProtocol, openProtocolNonce, onSaved, onDayChanged }, protocolRef,
 ) {
   const { isPro } = useSubscription()
   const [habits, setHabits] = useState<TodayHabit[]>([])
@@ -130,6 +132,8 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
   const [unfolded, setUnfolded] = useState<Set<string>>(new Set())
   /** Habit rows whose full practice is open. */
   const [openHabits, setOpenHabits] = useState<Set<string>>(new Set())
+  /** Recovery, under the training box. Opens itself when he checks it. */
+  const [recoveryOpen, setRecoveryOpen] = useState(false)
   // The clock the NOW tag, trial days and week strip read. Ticks each minute
   // and on return to the tab, so a list left open moves with the day (Codex r1 P2).
   const [now, setNow] = useState(() => new Date())
@@ -186,6 +190,7 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
 
   const refreshTraining = () => {
     setCompletions(null)
+    onDayChanged()
     void onTrainingSaved().then(load).catch(() => setHabitsFailed(true))
   }
 
@@ -209,6 +214,12 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
         return
       }
       setDoneIds(prev => { const n = new Set(prev); if (done) n.add(h.practiceId); else n.delete(h.practiceId); return n })
+      onDayChanged()
+      if (isTrainingHabit(h)) {
+        setRecoveryOpen(done)
+        // The last tick of the group folds it, and recovery would go with it.
+        if (done) setUnfolded(u => new Set(u).add(h.slot))
+      }
     } catch {
       setTickError('No connection. That tick did not save.')
     } finally { setBusy(null) }
@@ -239,6 +250,19 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
   const left = allTotal - allDone
   const isFolded = (k: string) => tally[k].total > 0 && tally[k].done === tally[k].total && !unfolded.has(k)
   const toggleFold = (k: string) => setUnfolded(u => { const n = new Set(u); if (n.has(k)) n.delete(k); else n.add(k); return n })
+
+  // One home for recovery: under the training box when he has one, else under
+  // the session card once the workout is done.
+  const trainingHabit = habits.find(isTrainingHabit)
+  const recovery = () => (
+    <div className={trainingHabit ? 'border-t border-border' : ''} data-check="recovery">
+      <button type="button" aria-expanded={recoveryOpen} onClick={() => setRecoveryOpen(o => !o)}
+        className="w-full min-h-11 px-3 flex items-center justify-between text-left text-sm text-foreground">
+        recovery{recoveryOpen ? <ChevronUp size={16} aria-hidden className="text-muted-foreground" /> : <ChevronDown size={16} aria-hidden className="text-muted-foreground" />}
+      </button>
+      {recoveryOpen && <div className="px-3 pb-3"><RecoveryProtocol bare onSaved={onDayChanged} /></div>}
+    </div>
+  )
 
   const habitRow = (h: TodayHabit) => {
     const on = doneIds.has(h.practiceId)
@@ -273,6 +297,7 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
           ) : <span className="w-3 shrink-0" />}
         </div>
         {open && full && <p className="pl-12 pr-4 pb-3 text-[12px] leading-relaxed text-muted-foreground">{full}</p>}
+        {on && h.practiceId === trainingHabit?.practiceId && recovery()}
       </li>
     )
   }
@@ -353,6 +378,9 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
                   </div>
                 </div>
               )}
+              {slot === 'training' && trainingLine !== null && !trainingHabit && trainedToday && (
+                <div className="my-1 rounded-2xl bg-surface-2">{recovery()}</div>
+              )}
               <ul hidden={isFolded(slot)}>
                 {/* The three fixed blocks, each its own row; the habits follow. */}
                 {slot === 'morning' && <MorningProtocol onSaved={onSaved} onProgress={setProgress} />}
@@ -368,12 +396,9 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
             <DailyObjectivesCard bare onProgress={setTodos} />
           </div>
           {/* Outside the fold: he can add a habit after the to-dos are done. Pro, as habits are (FOR-422). */}
-          {isPro && <AddHabit stack={habits} onAdded={load} />}
+          {isPro && <AddHabit stack={habits} onAdded={async () => { await load(); onDayChanged() }} />}
         </div>
       </div>
-      <Link href="/month" className="mt-3 min-h-12 flex items-center justify-between text-sm text-foreground" data-check="month-link">
-        <span className="lowercase">see the month</span><ChevronRight size={16} aria-hidden className="text-muted-foreground" />
-      </Link>
       {habitsFailed && (
         <div className="status-msg danger text-[12px] mt-2 flex items-center justify-between gap-3">
           <span>Could not load your day.</span>

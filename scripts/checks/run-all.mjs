@@ -128,6 +128,7 @@ const SUITES = [
   ['fuel plan rotation (FOR-279)', 'fuel-plan-rotation.mjs'],
   // The bullet-journal month: three records to the right cells, yesterday the only day that can be fixed — its own suite (FOR-529).
   ['month grid (FOR-529)', 'month-grid.mjs'],
+  ['recovery by day (FOR-535)', 'recovery-day.mjs'],
   // The database proof ran against exactly this SQL (npm run proof:db writes the lock) — its own suite (FOR-240).
   ['fuel db proof lock (FOR-240, FOR-242, FOR-243)', 'fuel-db-proof-lock.mjs'],
 ]

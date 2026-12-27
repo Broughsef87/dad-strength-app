@@ -207,7 +207,7 @@ export default function Profile() {
 
         {/* Body composition lives here rather than on Train: Train is what you
             do, this is what you are. BodyVitals is also the actual body-comp
-            surface the Pro tier advertises. Recovery moved to Today (FOR-437). */}
+            surface the Pro tier advertises. Recovery is on Train. */}
         <BodyVitals />
 
         <DadOfMonth />

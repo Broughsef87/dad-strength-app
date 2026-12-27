@@ -92,3 +92,15 @@ export function trialDay(addedAt: string, now: Date, trialDays: number): number 
   const n = Math.round((today.getTime() - start.getTime()) / 86_400_000) + 1
   return n >= 1 && n <= trialDays ? n : null
 }
+
+// ── The training habit (FOR-535) ──
+// Ticking it opens recovery under the row. The Midday slot also holds habits
+// that are not training, so the words decide. The slot was called "training"
+// when habits were first put in it, so one that names only a length of time
+// ("About 90 minutes, most days") is the training one.
+const TRAINING_WORDS = /\b(train|training|work\s?out|workouts?|lift|lifting|gym|exercise)\b/i
+const ONLY_A_LENGTH = /^(about|around|at least|~)?\s*\d+\s*(m|mins?|minutes?|h|hrs?|hours?)\b(?!\s*(of|on|in|with|walk|read))/i
+
+export function isTrainingHabit(h: Pick<TodayHabit, 'slot' | 'title'>): boolean {
+  return h.slot === 'training' && (TRAINING_WORDS.test(h.title) || ONLY_A_LENGTH.test(h.title.trim()))
+}

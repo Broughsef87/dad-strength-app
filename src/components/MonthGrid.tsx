@@ -43,18 +43,20 @@ function summary(row: MonthRow): string {
   return `${row.label}: ${row.done} of ${row.of} days${parts.length ? `. ${parts.join('. ')}` : ''}`
 }
 
-export default function MonthGrid({ rows, dayCount, today }: {
+export default function MonthGrid({ rows, dayCount, today, stacked = false }: {
   rows: MonthRow[]
   dayCount: number
   /** The day of the month it is now, or null when another month is showing. */
   today: number | null
+  /** Keep the label above its days on every screen, for a narrow column. */
+  stacked?: boolean
 }) {
   const cols = { gridTemplateColumns: `repeat(${dayCount}, minmax(0, 1fr))` }
-  const line = 'sm:grid sm:grid-cols-[11.5rem_minmax(0,1fr)_2.75rem] sm:items-center sm:gap-3'
+  const line = stacked ? '' : 'sm:grid sm:grid-cols-[11.5rem_minmax(0,1fr)_2.75rem] sm:items-center sm:gap-3'
   return (
     <div data-check="month-grid">
       <div className={line}>
-        <span className="hidden sm:block" />
+        <span className={stacked ? 'hidden' : 'hidden sm:block'} />
         <div className="grid gap-px" style={cols} aria-hidden>
           {Array.from({ length: dayCount }, (_, i) => i + 1).map(d => (
             // Every fifth number, the 1st and today: 31 of them run together.
@@ -73,14 +75,14 @@ export default function MonthGrid({ rows, dayCount, today }: {
             <ul>
               {mine.map(r => (
                 <li key={r.key} className={`mt-2 ${line}`} data-row={r.key}>
-                  <div className="mb-1 flex items-center justify-between gap-3 sm:mb-0 sm:block sm:min-w-0">
+                  <div className={`mb-1 flex items-center justify-between gap-3 ${stacked ? '' : 'sm:mb-0 sm:block sm:min-w-0'}`}>
                     <span className={`inline-block max-w-full truncate rounded-[3px] px-1.5 py-0.5 text-[12px] font-medium align-middle ${SWIPE[slot]}`} title={r.label}>{r.label}</span>
-                    <span className="shrink-0 font-mono text-[12px] text-foreground sm:hidden" aria-hidden>{r.done}/{r.of}</span>
+                    <span className={`shrink-0 font-mono text-[12px] text-foreground ${stacked ? '' : 'sm:hidden'}`} aria-hidden>{r.done}/{r.of}</span>
                   </div>
                   <div className="grid gap-px" style={cols} role="img" aria-label={summary(r)}>
                     {r.marks.map((m, i) => <MarkCell key={i} mark={m} today={i + 1 === today} />)}
                   </div>
-                  <span className="hidden text-right font-mono text-[12px] text-foreground sm:block" aria-hidden>{r.done}/{r.of}</span>
+                  <span className={`hidden text-right font-mono text-[12px] text-foreground ${stacked ? '' : 'sm:block'}`} aria-hidden>{r.done}/{r.of}</span>
                 </li>
               ))}
             </ul>

@@ -20,8 +20,7 @@ import UpgradeModal from '../../components/UpgradeModal'
 import FirstWeekChecklist from '../../components/FirstWeekChecklist'
 import TodayCard from '../../components/TodayCard'
 import WeekPulse from '../../components/WeekPulse'
-import MaxTrend from '../../components/MaxTrend'
-import RecoveryProtocol from '../../components/RecoveryProtocol'
+import MonthCard from '../../components/MonthCard'
 import ForgeLoader from '../../components/ForgeLoader'
 import EveningReview from '../../components/EveningReview'
 import OnAwakening from '../../components/OnAwakening'
@@ -117,6 +116,9 @@ export default function Dashboard() {
   // (FOR-231 v2). The second protocol-only signal existed to tell the count
   // when a local cache was fresh; there is no cache to be fresh.
   const [protocolTick, setProtocolTick] = useState(0)
+  /** Bumped when a habit, session, recovery or evening save lands, so the month card reads it again. */
+  const [dayNonce, setDayNonce] = useState(0)
+  const dayChanged = useCallback(() => setDayNonce(n => n + 1), [])
 
   // ?protocol=1 no longer gates whether the protocol renders — it always does.
   // What it still has to do is FOCUS it. Arrivals from the /mind and /spirit
@@ -469,9 +471,12 @@ export default function Dashboard() {
                 forceProtocol={forceProtocol}
                 openProtocolNonce={openProtocolNonce}
                 onSaved={() => setProtocolTick(t => t + 1)}
+                onDayChanged={dayChanged}
               />
               {/* 5pm to 4am only; renders nothing outside that window. */}
-              <EveningReview />
+              <EveningReview onSaved={dayChanged} />
+              {/* The month, filled in by the list above it. */}
+              <MonthCard refresh={dayNonce + protocolTick} />
             </div>
           </motion.div>
 
@@ -560,22 +565,10 @@ export default function Dashboard() {
                   </div>
                 )}
               </div>
+
+              {/* The load lives with the program it came from (Andrew 2026-12-27). */}
+              <WeekPulse compact inset />
             </div>
-          </motion.div>
-
-          {/* Load, right under the plan: what the week has actually cost. */}
-          <motion.div variants={fadeUp} custom={0.5}>
-            <WeekPulse compact />
-          </motion.div>
-
-          {/* Maxes over time, one lift at a time. */}
-          <motion.div variants={fadeUp} custom={0.6}>
-            <MaxTrend compact />
-          </motion.div>
-
-          {/* Recovery, weekly: moved here from Profile so it gets seen (FOR-437). */}
-          <motion.div variants={fadeUp} custom={0.7}>
-            <RecoveryProtocol />
           </motion.div>
 
           {/* II. DAILY OBJECTIVES */}

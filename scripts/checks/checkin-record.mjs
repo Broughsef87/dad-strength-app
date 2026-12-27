@@ -125,7 +125,10 @@ const dash = ALL.get('src/app/dashboard/page.tsx') + '\n' + ALL.get('src/compone
 assert(!/setTimeout/.test(dash), 'the dashboard has no timed re-read — a landed save is read once')
 assert(!/attempt\s*<\s*\d/.test(dash), 'the dashboard has no bounded retry loop')
 // FOR-455: openProtocolNonce counts "Open Protocol" presses, not saves, so it is not a second save signal.
-assert((dash.replace(/const \[openProtocolNonce, setOpenProtocolNonce\] = useState\(0\)/, '').match(/useState\(0\)/g) ?? []).length === 1,
+// FOR-535: dayNonce only tells the month card to read again. It must never feed the protocol, the checklist or adherence.
+assert((dash.match(/\bdayNonce\b/g) ?? []).length === 2 && /<MonthCard refresh=\{dayNonce \+ protocolTick\}/.test(dash),
+  'dayNonce feeds the month card and nothing else')
+assert((dash.replace(/const \[(?:openProtocolNonce, setOpenProtocolNonce|dayNonce, setDayNonce)\] = useState\(0\)/g, '').match(/useState\(0\)/g) ?? []).length === 1,
   'the dashboard carries ONE save signal, not a general one plus a protocol-only one')
 
 const guards = SRC.filter((p) => ALL.get(p).includes('beforeunload'))

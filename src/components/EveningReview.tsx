@@ -13,7 +13,7 @@ import {
 // THE EVENING REVIEW (FOR-332). A form, not a coach: no AI reads or writes it.
 // Shows from 5pm to the 4am boundary. The record is the row
 // (mind_state.evening); nothing is cached, so a save lands or says it did not.
-export default function EveningReview() {
+export default function EveningReview({ onSaved }: { onSaved?: () => void } = {}) {
   const now = useClock()
   const objectivesSaved = useObjectivesSaved()
   const day = eveningDay(now)
@@ -84,6 +84,7 @@ export default function EveningReview() {
     if (!landed) { setSaveFailed(true); return }
     setSaved(entry)
     setEditing(false)
+    onSaved?.()
   }
 
   const header = (
