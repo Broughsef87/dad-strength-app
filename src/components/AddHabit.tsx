@@ -9,10 +9,9 @@ import { useId, useRef, useState } from 'react'
 import { Plus } from 'lucide-react'
 import { PRACTICE_DEFAULTS } from '../lib/practice/config'
 import { SLOTS, SLOT_LABEL, type Slot } from '../lib/practice/types'
+import { nowSlot } from '../lib/today'
 
 interface Props {
-  /** The time group the clock is in: the slot picked when the form opens. */
-  now: Slot
   /** What is in his stack, to choose from when it is full. */
   stack: { practiceId: string; title: string }[]
   /** Re-read the list once the habit is saved. */
@@ -22,12 +21,12 @@ interface Props {
 const { stackCap: CAP, trialDays: TRIAL } = PRACTICE_DEFAULTS
 const FIELD = 'w-full min-h-12 bg-muted border border-border rounded-lg px-3 text-base focus:outline-none focus:ring-1 focus:ring-brand/50 placeholder:text-muted-foreground'
 
-export default function AddHabit({ now, stack, onAdded }: Props) {
+export default function AddHabit({ stack, onAdded }: Props) {
   const id = useId()
   const [open, setOpen] = useState(false)
   const [title, setTitle] = useState('')
   const [howLong, setHowLong] = useState('')
-  const [slot, setSlot] = useState<Slot>(now)
+  const [slot, setSlot] = useState<Slot>('morning')
   /** The stack is full: which habit comes out. Null until the server asks. */
   const [out, setOut] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -35,7 +34,8 @@ export default function AddHabit({ now, stack, onAdded }: Props) {
   const [error, setError] = useState<string | null>(null)
   const [added, setAdded] = useState<string | null>(null)
 
-  const start = () => { setTitle(''); setHowLong(''); setSlot(now); setOut(null); setError(null); setAdded(null); setOpen(true) }
+  // The clock is read when he opens the form, not when the page last drew.
+  const start = () => { setTitle(''); setHowLong(''); setSlot(nowSlot(new Date().getHours())); setOut(null); setError(null); setAdded(null); setOpen(true) }
 
   const save = async () => {
     if (inFlight.current || !title.trim()) return

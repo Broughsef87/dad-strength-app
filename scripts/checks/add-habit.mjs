@@ -96,11 +96,22 @@ const pid = (s, title) => s.practice_practices.find(p => p.title === title)?.id
   ok('one he had combined comes back on its own', (await addHabit(db, UID, 'walk', 'morning')).ok && m.status === 'trying' && m.merged_into === null)
 }
 
+{
+  // A second tab read an empty stack, then the first tab's add finished.
+  const s = fresh(), db = fakeDb(s)
+  await addHabit(db, UID, 'walk', 'morning', '20 minutes')
+  let stale = true
+  const late = { from: t => { const b = db.from(t); if (t === 'practice_stack' && stale) { stale = false; b.is('id', 'none') } return b } }
+  const r = await addHabit(late, UID, 'walk', 'morning', '10 minutes')
+  ok('a late add that is refused leaves the first one as he saved it', !r.ok && s.practice_practices[0].how_long === '20 minutes' && s.practice_items[0].practice_how_long === '20 minutes' && live(s).length === 1)
+}
+
 const read = p => readFileSync(new URL(`../../src/${p}`, import.meta.url), 'utf8')
 const route = read('app/api/practice/action/route.ts'), form = read('components/AddHabit.tsx')
 ok('the action route runs addHabit, behind the pro gate', /b\.action === 'add_habit' \? await addHabit\(supabase, user\.id/.test(route) && route.indexOf('requirePro(supabase') < route.indexOf('await addHabit('))
 ok('the form posts there with a slot and his swap choice, and never writes a table itself', /action: 'add_habit', title, slot/.test(form) && /swapOut: out/.test(form) && !/supabase/.test(form))
-ok('the form is on the Today card for pro, and on /practice', /\{isPro && <AddHabit now=\{current\}/.test(read('components/TodayCard.tsx')) && /<AddHabit now=/.test(read('app/practice/page.tsx')))
+ok('the form is on the Today card for pro, and on /practice', /\{isPro && <AddHabit /.test(read('components/TodayCard.tsx')) && /<AddHabit /.test(read('app/practice/page.tsx')))
 
+ok('the form reads the clock when it opens', /const start = [^\n]*setSlot\(nowSlot\(new Date\(\)\.getHours\(\)\)\)/.test(form))
 console.log(`add-habit: ${checks - fails}/${checks} checks passed`)
 process.exit(fails ? 1 : 0)

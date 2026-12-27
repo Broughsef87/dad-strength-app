@@ -245,10 +245,11 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
     const days = weekStrip(week.get(h.practiceId) ?? [], now)
     days[6] = on
     const trial = h.addedAt ? trialDay(h.addedAt, now, TRIAL) : null
+    // A typed habit's practice is its title: say it once.
+    const what = h.what === h.title ? null : h.what
     // Title plus one short line; the full practice opens under the row (Andrew 12-15).
-    const short = trial !== null ? `trying · day ${trial} of ${TRIAL}` : (h.howLong || h.what || '')
-    // A typed habit's practice is its title: nothing more to open.
-    const full = [h.what === h.title ? null : h.what, h.howLong].filter(Boolean).join(' · ')
+    const short = trial !== null ? `trying · day ${trial} of ${TRIAL}` : (h.howLong || what || '')
+    const full = [what, h.howLong].filter(Boolean).join(' · ')
     const open = openHabits.has(h.practiceId)
     return (
       <li key={h.practiceId} className="my-1 rounded-2xl bg-surface-2">
@@ -367,7 +368,7 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
             <DailyObjectivesCard bare onProgress={setTodos} />
           </div>
           {/* Outside the fold: he can add a habit after the to-dos are done. Pro, as habits are (FOR-422). */}
-          {isPro && <AddHabit now={current} stack={habits} onAdded={load} />}
+          {isPro && <AddHabit stack={habits} onAdded={load} />}
         </div>
       </div>
       <Link href="/month" className="mt-3 min-h-12 flex items-center justify-between text-sm text-foreground" data-check="month-link">

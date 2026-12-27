@@ -8,7 +8,6 @@ import PremiumGate from '../../components/PremiumGate'
 import { createClient } from '../../utils/supabase/client'
 import { SLOTS, SLOT_LABEL, STATUSES, TOPICS, type Slot, type Status, type Topic } from '../../lib/practice/types'
 import { localDate } from '../../lib/practice/schedule'
-import { nowSlot } from '../../lib/today'
 import { PRACTICE_DEFAULTS } from '../../lib/practice/config'
 
 const { stackCap: CAP, trialDays: TRIAL } = PRACTICE_DEFAULTS
@@ -259,7 +258,7 @@ export default function PracticePage() {
                     </li>
                   ))}
                 </ul>
-                <AddHabit now={nowSlot(new Date().getHours())} onAdded={load}
+                <AddHabit onAdded={load}
                   stack={stack.map(h => ({ practiceId: h.practice_id, title: h.practice_practices?.title ?? 'habit' }))} />
               </section>
 
