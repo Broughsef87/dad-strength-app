@@ -27,7 +27,7 @@ import AddHabit from './AddHabit'
 import RecoveryProtocol from './RecoveryProtocol'
 import { useSubscription } from '../contexts/SubscriptionContext'
 import { SLOTS, SLOT_LABEL as SLOT_NAMES, type Slot } from '../lib/practice/types'
-import { todayGroups, localMidnightIso, ringArcs, nowSlot, weekStrip, weekStartIso, trialDay, isTrainingHabit, type TodayHabit, type RingArc } from '../lib/today'
+import { todayGroups, localMidnightIso, ringArcs, nowSlot, weekStrip, weekStartIso, trialDay, findTrainingHabit, type TodayHabit, type RingArc } from '../lib/today'
 import { PRACTICE_DEFAULTS } from '../lib/practice/config'
 
 interface Props {
@@ -215,7 +215,7 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
       }
       setDoneIds(prev => { const n = new Set(prev); if (done) n.add(h.practiceId); else n.delete(h.practiceId); return n })
       onDayChanged()
-      if (isTrainingHabit(h)) {
+      if (h.practiceId === findTrainingHabit(habits)?.practiceId) {
         setRecoveryOpen(done)
         // The last tick of the group folds it, and recovery would go with it.
         if (done) setUnfolded(u => new Set(u).add(h.slot))
@@ -253,7 +253,7 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
 
   // One home for recovery: under the training box when he has one, else under
   // the session card once the workout is done.
-  const trainingHabit = habits.find(isTrainingHabit)
+  const trainingHabit = findTrainingHabit(habits)
   const recovery = () => (
     <div className={trainingHabit ? 'border-t border-border' : ''} data-check="recovery">
       <button type="button" aria-expanded={recoveryOpen} onClick={() => setRecoveryOpen(o => !o)}
