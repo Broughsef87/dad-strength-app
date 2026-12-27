@@ -95,7 +95,7 @@ const todays = (s) => s.practice_checkins.filter(r => r.kind === 'habit_done' &&
   const future = new Date(now.getTime() + 60_000).toISOString()
   const ancient = new Date(now.getTime() - MAX_DAY_MS - 60_000).toISOString()
   ok('since: a future time is refused', !(await checkInHabit(db, admin, UID, P1, true, future, now)).ok)
-  ok('since: older than a day and a half is refused, so an untick cannot reach old days', !(await checkInHabit(db, admin, UID, P1, false, ancient, now)).ok && s.practice_checkins.length === 1)
+  ok('since: older than yesterday is refused, so an untick cannot reach old days', !(await checkInHabit(db, admin, UID, P1, false, ancient, now)).ok && s.practice_checkins.length === 1)
   ok('since: garbage is refused', !validSince('yesterday', now) && validSince(since, now))
 }
 {

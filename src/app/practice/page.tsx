@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import NextLink from 'next/link'
 import BottomNav from '../../components/BottomNav'
 import PremiumGate from '../../components/PremiumGate'
 import { createClient } from '../../utils/supabase/client'
@@ -233,6 +234,7 @@ export default function PracticePage() {
                 <div className="led-bar mt-3" role="img" aria-label={`${stack.length} of ${CAP} habits`}>
                   {Array.from({ length: CAP }, (_, n) => n).map(n => <span key={n} className={`led-cell${n < stack.length ? ' lit' : ''}`} />)}
                 </div>
+                <NextLink href="/month" className="mt-2 min-h-12 inline-flex items-center text-sm lowercase text-foreground">see the month ›</NextLink>
                 {stack.length === 0 && <p className="text-sm text-muted-foreground mt-2">Empty. Pick a new idea below and press try.</p>}
                 <ul className="mt-3 space-y-2">
                   {stack.map(h => (

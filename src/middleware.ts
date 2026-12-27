@@ -46,6 +46,7 @@ export async function middleware(request: NextRequest) {
     '/dashboard', '/body', '/profile',
     '/workout', '/edit-program', '/onboarding', '/history', '/library',
     '/build', '/schedule', '/exercises', '/train',
+    '/month', // FOR-529
     '/fuel', // FOR-177: the Pro anchor is signed-in only, server-side, like every other surface
   ]
   const isProtected = protectedPaths.some(path => pathname.startsWith(path))

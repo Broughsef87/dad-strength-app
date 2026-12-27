@@ -16,7 +16,8 @@
 // inside them (Whetstone's third criterion).
 
 import { forwardRef, useCallback, useEffect, useState } from 'react'
-import { Check, ChevronDown, ChevronUp, Sunrise, Sun, Laptop, Sunset, Moon, ListTodo } from 'lucide-react'
+import Link from 'next/link'
+import { Check, ChevronDown, ChevronRight, ChevronUp, Sunrise, Sun, Laptop, Sunset, Moon, ListTodo } from 'lucide-react'
 import { createClient } from '../utils/supabase/client'
 import AudibleAction from './AudibleAction'
 import { isAudible, type Completion, type Session } from '../lib/programs/completion'
@@ -363,6 +364,9 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
           </div>
         </div>
       </div>
+      <Link href="/month" className="mt-3 min-h-12 flex items-center justify-between text-sm text-foreground" data-check="month-link">
+        <span className="lowercase">see the month</span><ChevronRight size={16} aria-hidden className="text-muted-foreground" />
+      </Link>
       {habitsFailed && (
         <div className="status-msg danger text-[12px] mt-2 flex items-center justify-between gap-3">
           <span>Could not load your day.</span>
