@@ -49,6 +49,7 @@ const SUITES = [
   ['audible (FOR-493)', 'audible.mjs'],
   ['session lookup', 'session-lookup.mjs'],
   ['Quick Start sets (FOR-510)', 'quick-start-sets.mjs'],
+  ['Late set saves (FOR-513)', 'late-set-saves.mjs'],
   ['training analytics', 'analytics-check.mjs'],
   ['onboarding reachability', 'onboarding-check.mjs'],
   ['the 4-set ceiling', 'set-ceiling.mjs'],
@@ -131,6 +132,7 @@ const SUITES = [
   // The bullet-journal month: three records to the right cells, yesterday the only day that can be fixed — its own suite (FOR-529).
   ['month grid (FOR-529)', 'month-grid.mjs'],
   ['recovery by day (FOR-535)', 'recovery-day.mjs'],
+  ['ticks at the edge of a day, and skipping a day (FOR-531, FOR-496)', 'day-edges.mjs'],
   // The database proof ran against exactly this SQL (npm run proof:db writes the lock) — its own suite (FOR-240).
   ['fuel db proof lock (FOR-240, FOR-242, FOR-243)', 'fuel-db-proof-lock.mjs'],
 ]

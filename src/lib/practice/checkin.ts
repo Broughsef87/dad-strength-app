@@ -29,18 +29,22 @@ export function validSince(since: string, now: Date): boolean {
 
 export async function checkInHabit(
   db: SupabaseClient, admin: SupabaseClient, userId: string,
-  practiceId: string, done: boolean, since: string, now: Date = new Date(),
+  practiceId: string, done: boolean, since: string, now: Date = new Date(), ends?: string,
 ): Promise<ActionResult> {
   if (!validSince(since, now)) return { ok: false, code: 'refused', message: 'That day has passed. Reload and try again.' }
 
-  // Only a habit in his live stack can be ticked.
-  // The day ends a day after it starts (Codex r2): a request held across
-  // midnight with yesterday's start must not reach today's tick.
-  const until = new Date(Date.parse(since) + 24 * 60 * 60 * 1000).toISOString()
+  // The day ends at the next local midnight, which only his phone knows: 23 or
+  // 25 hours on when the clocks change (FOR-531). An app loaded before that
+  // was sent gets 24. A request held across midnight with yesterday's start
+  // must not reach today's tick (Codex r2).
+  const hours = ends === undefined ? 24 : (Date.parse(ends) - Date.parse(since)) / 3_600_000
+  if (!(hours >= 23 && hours <= 25)) return { ok: false, code: 'refused', message: 'That day has passed. Reload and try again.' }
+  const until = new Date(Date.parse(since) + hours * 3_600_000).toISOString()
   // A day that is over takes its tick at its own midday. Stamped now, a tick
   // for yesterday would land on today (FOR-529).
   const over = Date.parse(until) <= now.getTime()
 
+  // Only a habit in his live stack can be ticked.
   const live = await db.from('practice_stack').select('id, added_at').eq('user_id', userId).eq('practice_id', practiceId).is('removed_at', null).limit(1)
   if (live.error) return { ok: false, code: 'db', message: 'Couldn\'t save that. Try again.' }
   if (!Array.isArray(live.data) || live.data.length === 0) return { ok: false, code: 'not_found', message: 'That habit is not in your stack any more.' }

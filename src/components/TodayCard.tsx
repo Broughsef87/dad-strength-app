@@ -15,7 +15,7 @@
 // Morning habits are their own rows in Morning, after the blocks, never folded
 // inside them (Whetstone's third criterion).
 
-import { forwardRef, useCallback, useEffect, useState } from 'react'
+import { forwardRef, useCallback, useEffect, useRef, useState } from 'react'
 import { Check, ChevronDown, ChevronUp, Sunrise, Sun, Laptop, Sunset, Moon, ListTodo } from 'lucide-react'
 import { createClient } from '../utils/supabase/client'
 import AudibleAction from './AudibleAction'
@@ -27,7 +27,7 @@ import AddHabit from './AddHabit'
 import RecoveryProtocol from './RecoveryProtocol'
 import { useSubscription } from '../contexts/SubscriptionContext'
 import { SLOTS, SLOT_LABEL as SLOT_NAMES, type Slot } from '../lib/practice/types'
-import { todayGroups, localMidnightIso, ringArcs, nowSlot, weekStrip, weekStartIso, trialDay, isTrainingHabit, type TodayHabit, type RingArc } from '../lib/today'
+import { todayGroups, localMidnightIso, localDay, ringArcs, nowSlot, weekStrip, weekStartIso, trialDay, findTrainingHabit, type TodayHabit, type RingArc } from '../lib/today'
 import { PRACTICE_DEFAULTS } from '../lib/practice/config'
 
 interface Props {
@@ -188,6 +188,20 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
   // Refresh yesterday's ticks and session status at midnight on an open tab.
   useEffect(() => { if (loadedFor && loadedFor !== localMidnightIso(now)) void load() }, [now, loadedFor, load])
 
+  // A new day has its own session: the page's next one was yesterday's, and an
+  // audible aimed at it is refused as already done (FOR-496). Runs after this
+  // card's own read has landed. The day counts as handled only once the program
+  // read succeeds; until then it is tried again each minute, not each render.
+  const sessionDay = useRef<string | null>(null)
+  const triedAt = useRef<Date | null>(null)
+  useEffect(() => {
+    if (!loadedFor || sessionDay.current === loadedFor) return
+    if (sessionDay.current === null) { sessionDay.current = loadedFor; return }
+    if (triedAt.current === now) return
+    triedAt.current = now
+    void onTrainingSaved().then(() => { sessionDay.current = loadedFor }).catch(() => {})
+  }, [loadedFor, onTrainingSaved, now])
+
   const refreshTraining = () => {
     setCompletions(null)
     onDayChanged()
@@ -205,7 +219,7 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
     try {
       const r = await fetch('/api/practice/action', {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ action: 'checkin', practiceId: h.practiceId, done, since: localMidnightIso(new Date()) }),
+        body: JSON.stringify({ action: 'checkin', practiceId: h.practiceId, done, ...localDay(new Date()) }),
       })
       if (!r.ok) {
         const d = await r.json().catch(() => ({}))
@@ -215,7 +229,7 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
       }
       setDoneIds(prev => { const n = new Set(prev); if (done) n.add(h.practiceId); else n.delete(h.practiceId); return n })
       onDayChanged()
-      if (isTrainingHabit(h)) {
+      if (h.practiceId === findTrainingHabit(habits)?.practiceId) {
         setRecoveryOpen(done)
         // The last tick of the group folds it, and recovery would go with it.
         if (done) setUnfolded(u => new Set(u).add(h.slot))
@@ -253,7 +267,7 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
 
   // One home for recovery: under the training box when he has one, else under
   // the session card once the workout is done.
-  const trainingHabit = habits.find(isTrainingHabit)
+  const trainingHabit = findTrainingHabit(habits)
   const recovery = () => (
     <div className={trainingHabit ? 'border-t border-border' : ''} data-check="recovery">
       <button type="button" aria-expanded={recoveryOpen} onClick={() => setRecoveryOpen(o => !o)}
