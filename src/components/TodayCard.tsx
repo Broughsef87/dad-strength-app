@@ -24,6 +24,8 @@ import { isAudible, type Completion, type Session } from '../lib/programs/comple
 import MorningProtocol from './MorningProtocol'
 import { FIXED_MORNING } from '../lib/morning'
 import DailyObjectivesCard from './DailyObjectivesCard'
+import AddHabit from './AddHabit'
+import { useSubscription } from '../contexts/SubscriptionContext'
 import { SLOTS, SLOT_LABEL as SLOT_NAMES, type Slot } from '../lib/practice/types'
 import { todayGroups, localMidnightIso, ringArcs, nowSlot, weekStrip, weekStartIso, trialDay, type TodayHabit, type RingArc } from '../lib/today'
 import { PRACTICE_DEFAULTS } from '../lib/practice/config'
@@ -111,6 +113,7 @@ function WeekDots({ days }: { days: boolean[] }) {
 const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
   { trainingLine, trainingWeek = null, onStartSession, session, onTrainingSaved, forceProtocol, openProtocolNonce, onSaved }, protocolRef,
 ) {
+  const { isPro } = useSubscription()
   const [habits, setHabits] = useState<TodayHabit[]>([])
   const [doneIds, setDoneIds] = useState<Set<string>>(new Set())
   const [habitsFailed, setHabitsFailed] = useState(false)
@@ -242,9 +245,11 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
     const days = weekStrip(week.get(h.practiceId) ?? [], now)
     days[6] = on
     const trial = h.addedAt ? trialDay(h.addedAt, now, TRIAL) : null
+    // A typed habit's practice is its title: say it once.
+    const what = h.what === h.title ? null : h.what
     // Title plus one short line; the full practice opens under the row (Andrew 12-15).
-    const short = trial !== null ? `trying · day ${trial} of ${TRIAL}` : (h.howLong || h.what || '')
-    const full = [h.what, h.howLong].filter(Boolean).join(' · ')
+    const short = trial !== null ? `trying · day ${trial} of ${TRIAL}` : (h.howLong || what || '')
+    const full = [what, h.howLong].filter(Boolean).join(' · ')
     const open = openHabits.has(h.practiceId)
     return (
       <li key={h.practiceId} className="my-1 rounded-2xl bg-surface-2">
@@ -362,6 +367,8 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
           <div hidden={isFolded('anytime')}>
             <DailyObjectivesCard bare onProgress={setTodos} />
           </div>
+          {/* Outside the fold: he can add a habit after the to-dos are done. Pro, as habits are (FOR-422). */}
+          {isPro && <AddHabit stack={habits} onAdded={load} />}
         </div>
       </div>
       <Link href="/month" className="mt-3 min-h-12 flex items-center justify-between text-sm text-foreground" data-check="month-link">

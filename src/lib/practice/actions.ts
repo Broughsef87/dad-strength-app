@@ -4,7 +4,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { config, type PracticeConfig } from './config'
 import { canTransition } from './status'
-import { statusAfterRemoval, tryAdd, type StackHabit } from './stack'
+import { contentHash } from './canonical'
+import { statusAfterRemoval, tryAdd, weakestFirst, type StackHabit } from './stack'
 import { SLOTS, SLOT_LABEL, type ReadState, type Slot, type Status } from './types'
 
 export type ActionResult =
@@ -94,6 +95,80 @@ async function loadStack(db: SupabaseClient): Promise<StackRow[]> {
   return (data ?? []) as unknown as StackRow[]
 }
 
+const asHabits = (rows: StackRow[]): StackHabit[] => rows.map(r => ({
+  practiceId: r.practice_id, title: r.practice_practices?.title ?? '', slot: r.slot,
+  status: r.practice_practices?.status === 'kept' ? 'kept' : 'trying', addedAt: r.added_at,
+  recentCompletion: 0, sources: 1,
+}))
+
+const askSwap = (out: StackHabit, cfg: PracticeConfig): ActionResult => ({
+  ok: false, code: 'swap_required', message: `Your stack holds ${cfg.stackCap}. Take one out to add this.`,
+  suggestOut: { practiceId: out.practiceId, title: out.title },
+})
+
+export const HABIT_MAX = 120
+const oneLine = (s: string) => s.trim().replace(/\s+/g, ' ')
+
+/**
+ * A habit he typed himself (FOR-532): no link, no model. It is filed the way
+ * pasted text is (a source and an item), then goes through tryItem, so the cap,
+ * the swap and the trial are the same rules, and taking it out puts it back in
+ * his ideas like any other. Typing the same habit again finds the first one, so
+ * its history on the month page carries on.
+ */
+export async function addHabit(
+  db: SupabaseClient, userId: string, typed: string, slot: Slot, howLong?: string, swapOut?: string, cfgOver: Partial<PracticeConfig> = {},
+): Promise<ActionResult> {
+  const cfg = config(cfgOver)
+  if (!SLOTS.includes(slot)) return refused('Pick a time of day.')
+  const title = oneLine(typed)
+  if (!title) return refused('Write the habit first.')
+  if (title.length > HABIT_MAX) return refused(`Keep it under ${HABIT_MAX} characters.`)
+  const how_long = oneLine(howLong ?? '') || null
+  const same = title.toLowerCase()
+
+  // Refuse or ask before anything is written, so a "not now" leaves nothing behind.
+  const stack = asHabits(await loadStack(db))
+  if (stack.some(h => oneLine(h.title).toLowerCase() === same)) return refused('That habit is already in your stack.')
+  if (stack.length >= cfg.stackCap && !stack.some(h => h.practiceId === swapOut)) return askSwap(weakestFirst(stack)[0], cfg)
+
+  // "habit:" keeps this apart from the same words pasted as a source to read.
+  const hash = await contentHash(`habit:${same}`)
+  const findSource = async () => db.from('practice_sources').select('id').eq('user_id', userId).eq('content_hash', hash).maybeSingle()
+  const found = await findSource()
+  if (found.error) return dbFail
+  let sourceId = (found.data as { id: string } | null)?.id
+  if (!sourceId) {
+    const ins = await db.from('practice_sources').insert({ user_id: userId, content_hash: hash, source_type: 'text', title, read_state: 'full' }).select('id').single()
+    // Two taps at once: the unique index refuses the second, which uses the first's.
+    sourceId = ins.error ? (ins.error.code === '23505' ? ((await findSource()).data as { id: string } | null)?.id : undefined) : (ins.data as { id: string }).id
+    if (!sourceId) return dbFail
+  }
+  const findItem = async () => db.from('practice_items').select('id, status').eq('source_id', sourceId).maybeSingle()
+  const prior = await findItem()
+  if (prior.error) return dbFail
+  let item = prior.data as { id: string; status: Status } | null
+  if (!item) {
+    const ins = await db.from('practice_items').insert({
+      user_id: userId, source_id: sourceId, title, practice_what: title, practice_how_long: how_long,
+    }).select('id, status').single()
+    item = (ins.error ? (ins.error.code === '23505' ? (await findItem()).data : null) : ins.data) as { id: string; status: Status } | null
+    if (!item) return dbFail
+  } else {
+    // Dropped or combined before: typing it again brings it back.
+    if (item.status === 'dropped' || item.status === 'merged') {
+      const back = await setItemStatus(db, userId, item.id, 'inbox')
+      if (!back.ok) return back
+    }
+    // What he typed this time is what the habit says now. Only while it is still
+    // an idea: if another tab just added it, tryItem refuses and nothing changes.
+    const put = await db.from('practice_items').update({ title, practice_what: title, practice_how_long: how_long }).eq('id', item.id).eq('status', 'inbox').select('id')
+    if (put.error) return dbFail
+    if (changed(put) && (await db.from('practice_practices').update({ title, what: title, how_long }).eq('primary_item_id', item.id)).error) return dbFail
+  }
+  return tryItem(db, userId, item.id, slot, swapOut, cfgOver)
+}
+
 /** Put an inbox item's practice in the stack, swapping one out when the stack is full and the dad chose which. */
 export async function tryItem(
   db: SupabaseClient, userId: string, id: string, slot: Slot, swapOut?: string, cfgOver: Partial<PracticeConfig> = {},
@@ -113,11 +188,7 @@ export async function tryItem(
   const title = item.title ?? item.practice_what.slice(0, 80)
 
   const stackRows = await loadStack(db)
-  const stack: StackHabit[] = stackRows.map(r => ({
-    practiceId: r.practice_id, title: r.practice_practices?.title ?? '', slot: r.slot,
-    status: r.practice_practices?.status === 'kept' ? 'kept' : 'trying', addedAt: r.added_at,
-    recentCompletion: 0, sources: 1,
-  }))
+  const stack = asHabits(stackRows)
 
   // Does it contradict a habit he kept? (spec 5.2)
   const keptItems = stackRows.filter(r => r.practice_practices?.status === 'kept').map(r => r.practice_practices?.primary_item_id).filter(Boolean) as string[]
@@ -140,7 +211,7 @@ export async function tryItem(
     const out = swapOut && stack.find(h => h.practiceId === swapOut)
     if (!out) {
       const s = stack.find(h => h.practiceId === decision.suggestOut)!
-      return { ok: false, code: 'swap_required', message: `Your stack holds ${cfg.stackCap}. Take one out to add this.`, suggestOut: { practiceId: s.practiceId, title: s.title } }
+      return askSwap(s, cfg)
     }
     const row = stackRows.find(r => r.practice_id === out.practiceId)!
     const outItem = row.practice_practices?.primary_item_id ? await loadItem(db, row.practice_practices.primary_item_id) : null
