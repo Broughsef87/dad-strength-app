@@ -15,7 +15,7 @@
 // Morning habits are their own rows in Morning, after the blocks, never folded
 // inside them (Whetstone's third criterion).
 
-import { forwardRef, useCallback, useEffect, useState } from 'react'
+import { forwardRef, useCallback, useEffect, useRef, useState } from 'react'
 import { Check, ChevronDown, ChevronUp, Sunrise, Sun, Laptop, Sunset, Moon, ListTodo } from 'lucide-react'
 import { createClient } from '../utils/supabase/client'
 import AudibleAction from './AudibleAction'
@@ -27,7 +27,7 @@ import AddHabit from './AddHabit'
 import RecoveryProtocol from './RecoveryProtocol'
 import { useSubscription } from '../contexts/SubscriptionContext'
 import { SLOTS, SLOT_LABEL as SLOT_NAMES, type Slot } from '../lib/practice/types'
-import { todayGroups, localMidnightIso, ringArcs, nowSlot, weekStrip, weekStartIso, trialDay, isTrainingHabit, type TodayHabit, type RingArc } from '../lib/today'
+import { todayGroups, localMidnightIso, localDay, ringArcs, nowSlot, weekStrip, weekStartIso, trialDay, isTrainingHabit, type TodayHabit, type RingArc } from '../lib/today'
 import { PRACTICE_DEFAULTS } from '../lib/practice/config'
 
 interface Props {
@@ -188,6 +188,17 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
   // Refresh yesterday's ticks and session status at midnight on an open tab.
   useEffect(() => { if (loadedFor && loadedFor !== localMidnightIso(now)) void load() }, [now, loadedFor, load])
 
+  // A new day has its own session: the page's next one was yesterday's, and an
+  // audible aimed at it is refused as already done (FOR-496). Runs once per
+  // day change, after this card's own read has landed.
+  const sessionDay = useRef<string | null>(null)
+  useEffect(() => {
+    if (!loadedFor || sessionDay.current === loadedFor) return
+    const rolled = sessionDay.current !== null
+    sessionDay.current = loadedFor
+    if (rolled) void onTrainingSaved().catch(() => {})
+  }, [loadedFor, onTrainingSaved])
+
   const refreshTraining = () => {
     setCompletions(null)
     onDayChanged()
@@ -205,7 +216,7 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
     try {
       const r = await fetch('/api/practice/action', {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ action: 'checkin', practiceId: h.practiceId, done, since: localMidnightIso(new Date()) }),
+        body: JSON.stringify({ action: 'checkin', practiceId: h.practiceId, done, ...localDay(new Date()) }),
       })
       if (!r.ok) {
         const d = await r.json().catch(() => ({}))

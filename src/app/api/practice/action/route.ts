@@ -21,7 +21,7 @@ const Body = z.discriminatedUnion('action', [
   z.object({ action: z.literal('keep_both'), id: z.string().uuid(), other: z.string().uuid() }),
   z.object({ action: z.literal('answer'), reviewId: z.string().uuid(), answer: z.string().max(1000) }),
   // FOR-455: tick or untick a habit on the home Today list.
-  z.object({ action: z.literal('checkin'), practiceId: z.string().uuid(), done: z.boolean(), since: z.string().datetime({ offset: true }) }),
+  z.object({ action: z.literal('checkin'), practiceId: z.string().uuid(), done: z.boolean(), since: z.string().datetime({ offset: true }), until: z.string().datetime({ offset: true }).optional() }),
 ])
 
 export async function POST(request: Request) {
@@ -44,7 +44,7 @@ export async function POST(request: Request) {
     : b.action === 'add_habit' ? await addHabit(supabase, user.id, b.title, b.slot, b.howLong, b.swapOut)
     : b.action === 'remove' ? await removeHabit(supabase, user.id, b.practiceId, b.drop)
     : b.action === 'keep_both' ? await keepBoth(supabase, b.id, b.other)
-    : b.action === 'checkin' ? await checkInHabit(supabase, createAdminClient(), user.id, b.practiceId, b.done, b.since)
+    : b.action === 'checkin' ? await checkInHabit(supabase, createAdminClient(), user.id, b.practiceId, b.done, b.since, new Date(), b.until)
     : await answerReview(supabase, b.reviewId, b.answer)
 
   const status = result.ok ? 200 : result.code === 'not_found' ? 404 : result.code === 'db' ? 500 : 409
