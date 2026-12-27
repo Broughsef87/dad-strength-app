@@ -40,6 +40,7 @@ function database(rows = [], before) {
         calls.push(call)
         const override = await db.before?.(call)
         if (override) return override
+        for (const r of rows) r.version ??= 0
         const source = table === 'workouts' ? [workout] : rows
         let matches = source.filter(r => Object.entries(filters).every(([k,v]) => r[k] === v))
         if (orderBy) matches.sort((a, b) => a[orderBy].localeCompare(b[orderBy]))
@@ -219,7 +220,7 @@ for (const conflict of [false, true]) {
   assert.equal(s.calls.filter(c => c.action === 'insert').length, 1)
 }
 
-const prior = { id: 'old', workout_id: 'w', user_id: 'u', exercise_name: 'Row', set_number: 1, completed: true, weight_lbs: 120, reps: 5 }
+const prior = { id: 'old', workout_id: 'w', user_id: 'u', exercise_name: 'Row', set_number: 1, completed: true, weight_lbs: 120, reps: 5, version: 0 }
 const draft = { 'a-0': { weight: '100', reps: '3', completed: true } }
 const reload = logs => JSON.parse(JSON.stringify(logs))
 
@@ -474,7 +475,7 @@ for (const completed of [true, false]) {
   const b = await browser.start(a.rows)
   assert.equal(b.getLogs()['a-0'].reps, '8')
   assert.equal(await b.finish(), 'saved')
-  assert.deepEqual(b.rows, [{ ...prior, completed: false, reps: 8 }])
+  assert.deepEqual(b.rows, [{ ...prior, completed: false, reps: 8, version: 1 }])
 }
 
 // No storage object, a denied getter, or corrupt JSON plus a full disk must
@@ -636,7 +637,7 @@ for (const conflict of [false, true]) {
   assert.equal(await s.finish(), 'sets')
   s.db.before = null
   assert.equal(await s.finish(), 'saved')
-  assert.deepEqual(s.rows, [{ ...prior, weight_lbs: 135, reps: 3 }])
+  assert.deepEqual(s.rows, [{ ...prior, weight_lbs: 135, reps: 3, version: 1 }])
 }
 
 // A failed restore must never be mistaken for an empty workout.

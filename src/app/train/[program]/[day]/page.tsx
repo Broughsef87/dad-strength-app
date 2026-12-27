@@ -41,6 +41,7 @@ import { BAR, plateString } from '../../../../lib/plates'
 import { TIME_CONSTRAINED_MAX_SETS } from '../../../../lib/programs/timeConstrained'
 import { RECORDED, isRecorded, isTrained, samePlan, serialWriter, sessionPlan } from '../../../../lib/programs/sessionPlan'
 import { editSets, sessionWriter, setEntries, setLog, setRows, type SessionLogRow, type SessionWriter, type SetEntry } from '../../../../lib/programs/sessionLogs'
+import { saveSessionSet } from '../../../../lib/setVersion'
 import type { ProgramConfig } from '../../../../lib/programs/types'
 import { isCompletable, scheduledDayNumbers, scheduledDoneDays, sessionsThisWeek }
   from '../../../../lib/programs/schedule'
@@ -1477,7 +1478,7 @@ export default function TrainingDayPage() {
       let logs: SessionLogRow[] = []
       const writerFor = (id: string) => sessionWriter({
         user_id: userId, generated_workout_id: id, week_number: weekNumber, day_number: dayNumber,
-      }, upsertLogs, async cut => {
+      }, row => saveSessionSet(supabase, row), async cut => {
         const q = supabase.from('ares_session_logs').delete()
           .eq('user_id', cut.user_id).eq('generated_workout_id', cut.generated_workout_id)
           .eq('block_name', cut.block_name).gt('set_number', cut.above)

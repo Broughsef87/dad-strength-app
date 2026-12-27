@@ -208,6 +208,10 @@
     {
       "file": "20261229_small_race_fixes.sql",
       "reason": "not a Fuel migration: two functions for skipping a day and saving a workout note (FOR-496, FOR-515), proved in scripts/proofs/small-race-fixes.sql"
+    },
+    {
+      "file": "20261230_set_versions.sql",
+      "reason": "not a Fuel migration: it adds a version column to workout_logs and ares_session_logs (FOR-513)"
     }
   ]
 }
