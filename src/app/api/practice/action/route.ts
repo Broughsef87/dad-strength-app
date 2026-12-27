@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server'
 import { requirePro } from '../../../../lib/entitlements'
 import { createClient } from '../../../../utils/supabase/server'
 import { checkRateLimit } from '../../../../lib/rateLimit'
-import { answerReview, keepBoth, removeHabit, setItemStatus, tryItem } from '../../../../lib/practice/actions'
+import { HABIT_MAX, addHabit, answerReview, keepBoth, removeHabit, setItemStatus, tryItem } from '../../../../lib/practice/actions'
 import { SLOTS, STATUSES } from '../../../../lib/practice/types'
 import { checkInHabit } from '../../../../lib/practice/checkin'
 import { createAdminClient } from '../../../../utils/supabase/admin'
@@ -15,6 +15,8 @@ export const dynamic = 'force-dynamic'
 const Body = z.discriminatedUnion('action', [
   z.object({ action: z.literal('status'), id: z.string().uuid(), to: z.enum(STATUSES), into: z.string().uuid().optional() }),
   z.object({ action: z.literal('try'), id: z.string().uuid(), slot: z.enum(SLOTS), swapOut: z.string().uuid().optional() }),
+  // FOR-532: a habit he typed. Filed, then put in the stack by the same rules as try.
+  z.object({ action: z.literal('add_habit'), title: z.string().min(1).max(HABIT_MAX * 2), slot: z.enum(SLOTS), howLong: z.string().max(40).optional(), swapOut: z.string().uuid().optional() }),
   z.object({ action: z.literal('remove'), practiceId: z.string().uuid(), drop: z.boolean() }),
   z.object({ action: z.literal('keep_both'), id: z.string().uuid(), other: z.string().uuid() }),
   z.object({ action: z.literal('answer'), reviewId: z.string().uuid(), answer: z.string().max(1000) }),
@@ -39,6 +41,7 @@ export async function POST(request: Request) {
   const b = parsed.data
   const result = b.action === 'status' ? await setItemStatus(supabase, user.id, b.id, b.to, b.into)
     : b.action === 'try' ? await tryItem(supabase, user.id, b.id, b.slot, b.swapOut)
+    : b.action === 'add_habit' ? await addHabit(supabase, user.id, b.title, b.slot, b.howLong, b.swapOut)
     : b.action === 'remove' ? await removeHabit(supabase, user.id, b.practiceId, b.drop)
     : b.action === 'keep_both' ? await keepBoth(supabase, b.id, b.other)
     : b.action === 'checkin' ? await checkInHabit(supabase, createAdminClient(), user.id, b.practiceId, b.done, b.since)

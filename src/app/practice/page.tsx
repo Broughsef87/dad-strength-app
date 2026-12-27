@@ -3,10 +3,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import NextLink from 'next/link'
 import BottomNav from '../../components/BottomNav'
+import AddHabit from '../../components/AddHabit'
 import PremiumGate from '../../components/PremiumGate'
 import { createClient } from '../../utils/supabase/client'
 import { SLOTS, SLOT_LABEL, STATUSES, TOPICS, type Slot, type Status, type Topic } from '../../lib/practice/types'
 import { localDate } from '../../lib/practice/schedule'
+import { nowSlot } from '../../lib/today'
 import { PRACTICE_DEFAULTS } from '../../lib/practice/config'
 
 const { stackCap: CAP, trialDays: TRIAL } = PRACTICE_DEFAULTS
@@ -235,7 +237,7 @@ export default function PracticePage() {
                   {Array.from({ length: CAP }, (_, n) => n).map(n => <span key={n} className={`led-cell${n < stack.length ? ' lit' : ''}`} />)}
                 </div>
                 <NextLink href="/month" className="mt-2 min-h-12 inline-flex items-center text-sm lowercase text-foreground">see the month ›</NextLink>
-                {stack.length === 0 && <p className="text-sm text-muted-foreground mt-2">Empty. Pick a new idea below and press try.</p>}
+                {stack.length === 0 && <p className="text-sm text-muted-foreground mt-2">Empty. Add a habit, or pick a new idea below and press try.</p>}
                 <ul className="mt-3 space-y-2">
                   {stack.map(h => (
                     <li key={h.id} className="row-recessed p-3">
@@ -245,7 +247,7 @@ export default function PracticePage() {
                       </div>
                       <p className="text-sm font-medium mt-0.5">{h.practice_practices?.title}</p>
                       <p className="text-[12px] text-muted-foreground">
-                        {[h.practice_practices?.what, h.practice_practices?.when, h.practice_practices?.how_long].filter(Boolean).join(' · ')}
+                        {[h.practice_practices?.what === h.practice_practices?.title ? null : h.practice_practices?.what, h.practice_practices?.when, h.practice_practices?.how_long].filter(Boolean).join(' · ')}
                       </p>
                       <div className="flex gap-2 mt-2">
                         <button type="button" className="pill-quiet text-xs px-4 min-h-12" disabled={busy !== null}
@@ -257,6 +259,8 @@ export default function PracticePage() {
                     </li>
                   ))}
                 </ul>
+                <AddHabit now={nowSlot(new Date().getHours())} onAdded={load}
+                  stack={stack.map(h => ({ practiceId: h.practice_id, title: h.practice_practices?.title ?? 'habit' }))} />
               </section>
 
               {/* Drop-in (FOR-417). */}
@@ -367,8 +371,8 @@ export default function PracticePage() {
                       <h3 className="text-[15px] font-medium mt-1 leading-snug">{i.title ?? 'pasted text'}</h3>
                       {i.core_ideas[0] && <p className="text-sm leading-relaxed mt-1 line-clamp-2">{i.core_ideas[0]}</p>}
                       {!read && <p className="text-[12px] text-muted-foreground mt-1">Not read, so not summarized.</p>}
-                      {read && i.core_ideas.length === 0 && <p className="text-[12px] text-muted-foreground mt-1">Not summarized yet.</p>}
-                      {i.practice_what && <p className="text-[12px] text-muted-foreground mt-1 line-clamp-2"><span className="text-foreground">Practice:</span> {i.practice_what}</p>}
+                      {read && i.core_ideas.length === 0 && !i.practice_what && <p className="text-[12px] text-muted-foreground mt-1">Not summarized yet.</p>}
+                      {i.practice_what && i.practice_what !== i.title && <p className="text-[12px] text-muted-foreground mt-1 line-clamp-2"><span className="text-foreground">Practice:</span> {i.practice_what}</p>}
 
                       <div className="flex items-center gap-2 mt-3">
                         {canTry && picking !== i.id && (
