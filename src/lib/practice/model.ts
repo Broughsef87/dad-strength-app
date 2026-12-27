@@ -52,7 +52,9 @@ export async function runStep<T>(opts: {
       const res = await generateObject({
         model: anthropic(PRACTICE_MODEL),
         abortSignal: AbortSignal.timeout(25_000),
-        maxOutputTokens: opts.maxOutputTokens ?? 1200,
+        // Room for a full answer inside the 25 s limit. At 1200, long sources were
+        // cut off mid-answer and the read failed (FOR-424).
+        maxOutputTokens: opts.maxOutputTokens ?? 3000,
         system: opts.system,
         prompt: opts.prompt,
         schema: opts.schema,
