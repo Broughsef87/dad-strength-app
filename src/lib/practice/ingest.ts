@@ -95,7 +95,10 @@ export async function dropIn(input: DropIn, deps: Deps): Promise<DropInResult> {
   } else {
     const text = input.text.trim()
     if (!text) throw new DropInError('empty', 'Nothing to add.')
-    hash = await contentHash(text)
+    // Typed habits are keyed "habit:<words>" (actions.ts), so the same words
+    // pasted here are keyed "text:habit:<words>". Repeating "text:" keeps
+    // every pasted text on a key of its own.
+    hash = await contentHash(/^(text:)*habit:/.test(text) ? `text:${text}` : text)
     type = 'text'
   }
 
@@ -144,14 +147,14 @@ export async function dropIn(input: DropIn, deps: Deps): Promise<DropInResult> {
     throw new DropInError('db', 'Couldn\'t read that this time. Try again.')
   }
   const saveRead = async () => {
-    await db.from('practice_sources').update({
+    const src = await db.from('practice_sources').update({
       read_state: readState, title: read.title, creator: read.creator, published_at: read.publishedAt,
     }).eq('id', sourceId)
-    if (isRead(readState)) {
-      await deps.admin.from('practice_source_text').upsert({
-        source_id: sourceId, user_id: userId, body: cut.text, comments: read.comments ?? [], read_note: note, truncated: cut.cut,
-      }, { onConflict: 'source_id' })
-    }
+    const text = isRead(readState) ? await deps.admin.from('practice_source_text').upsert({
+      source_id: sourceId, user_id: userId, body: cut.text, comments: read.comments ?? [], read_note: note, truncated: cut.cut,
+    }, { onConflict: 'source_id' }) : null
+    // Nothing is final yet, so dropping the same source again finishes it.
+    if (src.error || text?.error) throw new DropInError('db', 'Couldn\'t save that. Try again.')
   }
   if (!retryItemId) await saveRead()
 
@@ -187,14 +190,17 @@ export async function dropIn(input: DropIn, deps: Deps): Promise<DropInResult> {
   const patterns = d ? await patternFlags(db, library.filter(i => i.id !== retryItemId), { creator: read.creator, topic: d.topic, readState }, cfg) : []
   flags.push(...patterns)
 
+  // A retry keeps its failed flag until its source is saved too (below).
   const itemRow = {
     user_id: userId, source_id: sourceId, title: read.title, creator: read.creator,
     topic: d?.topic ?? null, secondary_topics: d?.secondary_topics ?? [], core_ideas: d?.core_ideas ?? [],
     practice_what: d?.practice?.what ?? null, practice_when: d?.practice?.when ?? null, practice_how_long: d?.practice?.how_long ?? null,
-    flags,
+    flags: retryItemId ? [...flags, { kind: 'distill_failed' }] : flags,
   }
+  const stillFailed = (patch: Record<string, unknown>) => db.from('practice_items').update(patch)
+    .eq('id', retryItemId!).contains('flags', [{ kind: 'distill_failed' }]).select(ITEM_COLS).maybeSingle()
   const itemIns = retryItemId
-    ? await db.from('practice_items').update(itemRow).eq('id', retryItemId).contains('flags', [{ kind: 'distill_failed' }]).select(ITEM_COLS).maybeSingle()
+    ? await stillFailed(itemRow)
     : await db.from('practice_items').insert(itemRow).select(ITEM_COLS).single()
   if (itemIns.error) {
     // The other drop of this source saved its item first.
@@ -205,8 +211,16 @@ export async function dropIn(input: DropIn, deps: Deps): Promise<DropInResult> {
   if (retryItemId && !itemIns.data) return duplicate(db, sourceId)
   // The source is updated only after this retry owns the item, so a losing
   // retry cannot overwrite a successful read with unreadable.
-  if (retryItemId) await saveRead()
-  const item = toItem(itemIns.data as unknown as ItemRow)
+  let saved = itemIns.data
+  if (retryItemId) {
+    await saveRead()
+    const done = await stillFailed({ flags })
+    if (done.error) throw new DropInError('db', 'Couldn\'t save that. Try again.')
+    // Another retry finished it in between.
+    if (!done.data) return duplicate(db, sourceId)
+    saved = done.data
+  }
+  const item = toItem(saved as unknown as ItemRow)
 
   // 4. Merge (spec 4). Code shortlists, the model judges, code decides and applies.
   type Link = { other: string; kind: 'merged_into' | 'overlaps' | 'contradicts'; reason: string; confidence?: string }

@@ -236,7 +236,9 @@ export async function addHabit(
     // an idea: if another tab just added it, tryItem refuses and nothing changes.
     const put = await db.from('practice_items').update({ title, practice_what: title, practice_how_long: how_long }).eq('id', item.id).eq('status', 'inbox').select('id')
     if (put.error) return dbFail
-    if (changed(put) && (await db.from('practice_practices').update({ title, what: title, how_long }).eq('primary_item_id', item.id)).error) return dbFail
+    if (changed(put) && (await db.from('practice_practices').update({ title, what: title, how_long }).eq('primary_item_id', item.id)
+      // Not once another tab has put it in the stack.
+      .in('status', ['candidate', 'dropped'])).error) return dbFail
   }
   return tryItem(db, userId, item.id, slot, swapOut, cfgOver, separate)
 }

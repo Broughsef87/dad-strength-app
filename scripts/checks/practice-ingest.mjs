@@ -8,6 +8,7 @@ const fetchMod = await import(P + 'read/fetch.ts')
 const { isPublicAddress, assertPublicUrl } = await import(P + 'read/net.ts')
 const { dropIn, replyLines, distillProblems, DropInError } = await import(P + 'ingest.ts')
 const { config } = await import(P + 'config.ts')
+const { contentHash } = await import(P + 'canonical.ts')
 
 let checks = 0, fails = 0
 const ok = (label, cond) => { checks++; if (!cond) { fails++; console.log(`FAIL  ${label}`) } }
@@ -329,6 +330,35 @@ ok('reply: title-only never shows a model reply', replyLines('title_only', 'Only
   const item = s.practice_items[0]
   ok('retry race: the failed retry leaves the good distillation and its source alone', !lost.distilled && lost.itemId === item.id && item.core_ideas.length === 1 && !item.flags.some(f => f.kind === 'distill_failed') &&
     s.practice_sources[0].title === 'Winner' && s.practice_source_text.length === 1 && s.practice_source_text[0].body !== words(60))
+}
+{ // A retry whose source does not save stays retryable (FOR-515).
+  const s = newState()
+  const url = 'https://example.com/half-saved'
+  const down = (table, op) => ({ from(t) {
+    const b = fakeDb(s).from(t)
+    if (t !== table) return b
+    const real = b[op]
+    b[op] = p => { real(p); b.then = (res, rej) => Promise.resolve({ data: null, error: { code: '57014' } }).then(res, rej); return b }
+    return b
+  } })
+  const good = () => scripted({ distill: distill(), merge_judge: { judgments: [] } })
+  const rd = title => reader({ [url]: fullRead(title) })
+  const flagged = () => s.practice_items[0].flags.some(f => f.kind === 'distill_failed')
+  const fresh = await dropIn({ url }, deps(s, good(), rd('Zero'), { admin: down('practice_source_text', 'upsert') })).then(() => 'ok', e => e.code)
+  ok('half saved: a first drop whose text does not save says so and files no item', fresh === 'db' && s.practice_items.length === 0)
+  await dropIn({ url }, deps(s, scripted({ distill: null }), rd('First')))
+  const src = await dropIn({ url }, deps(s, good(), rd('Second'), { db: down('practice_sources', 'update') })).then(() => 'ok', e => e.code)
+  ok('half saved: a retry whose source does not save says so and keeps the flag', src === 'db' && flagged())
+  const text = await dropIn({ url }, deps(s, good(), rd('Second'), { admin: down('practice_source_text', 'upsert') })).then(() => 'ok', e => e.code)
+  ok('half saved: the same when its text does not save', text === 'db' && flagged())
+  const r = await dropIn({ url }, deps(s, good(), rd('Third')))
+  ok('half saved: the next retry finishes both', r.status === 'added' && r.distilled && !flagged() && s.practice_sources[0].title === 'Third' && s.practice_items.length === 1)
+}
+{ // Pasting "habit:walk" is not the same source as a habit called walk (FOR-533).
+  const s = newState()
+  await dropIn({ text: 'habit:walk' }, deps(s, scripted({ distill: distill() }), reader({})))
+  ok('pasted "habit:walk" does not take the typed habit\'s key', s.practice_sources[0].content_hash !== await contentHash('habit:walk'))
+  ok('and pasting it again is still a duplicate', (await dropIn({ text: ' habit:walk ' }, deps(s, scripted({ distill: distill() }), reader({})))).status === 'duplicate')
 }
 { // Retrying a dropped item distills it but never merges it (Codex P2, #149).
   const s = newState()
