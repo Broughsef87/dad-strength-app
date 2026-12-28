@@ -9,7 +9,7 @@ import PremiumGate from '../../components/PremiumGate'
 import SwapPicker from '../../components/SwapPicker'
 import { createClient } from '../../utils/supabase/client'
 import { SLOTS, SLOT_LABEL, STATUSES, TOPICS, type PracticeItem, type ReadState, type Slot, type Status, type Topic } from '../../lib/practice/types'
-import { counts as sourceCounts } from '../../lib/practice/merge'
+import { counts as sourceCounts, rootOf } from '../../lib/practice/merge'
 import { localDate } from '../../lib/practice/schedule'
 import { PRACTICE_DEFAULTS } from '../../lib/practice/config'
 
@@ -54,7 +54,11 @@ async function fitFile(f: File): Promise<File | string> {
     const k = Math.min(1, 2000 / long)
     const c = document.createElement('canvas')
     c.width = Math.round(img.width * k); c.height = Math.round(img.height * k)
-    c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height)
+    const g = c.getContext('2d')!
+    // A JPEG has no see-through parts: they would turn black, and black text with them.
+    g.fillStyle = 'white'
+    g.fillRect(0, 0, c.width, c.height)
+    g.drawImage(img, 0, 0, c.width, c.height)
     const blob = await new Promise<Blob | null>(done => c.toBlob(done, 'image/jpeg', 0.88))
     return blob && blob.size <= FILE_MAX ? new File([blob], 'picture.jpg', { type: 'image/jpeg' }) : FILE_WRONG
   } catch { return FILE_WRONG }
@@ -222,14 +226,19 @@ export default function PracticePage() {
   // Similar pairs waiting on him (FOR-455, Loupe H1): one prompt for all of
   // them instead of a box on every card. The newer card is the one filed first.
   const similar = links.filter(l => l.kind === 'overlaps' && !l.dad_resolution && byId.get(l.item_id)?.status === 'inbox' && byId.get(l.other_item_id))
-  // Pairs that disagree and that he has not answered (FOR-419).
-  const inPlay = (id: string) => { const st = byId.get(id)?.status; return !!st && st !== 'dropped' && st !== 'merged' }
-  const disagree = links.filter(l => l.kind === 'contradicts' && !l.dad_resolution && inPlay(l.item_id) && inPlay(l.other_item_id))
-  const answered = (id: string) => links.filter(l => l.kind === 'contradicts' && l.dad_resolution && (l.item_id === id || l.other_item_id === id) && otherOf(l, id))
   const library = useMemo(() => items.map((i): PracticeItem => ({
     id: i.id, sourceId: i.source_id, creator: i.creator, topic: i.topic, secondaryTopics: i.secondary_topics, coreIdeas: i.core_ideas, practiceWhat: i.practice_what,
     status: i.status, mergedInto: i.merged_into, readState: (i.practice_sources?.read_state ?? 'unreadable') as ReadState, dateAdded: i.date_added,
   })), [items])
+  const libById = useMemo(() => new Map(library.map(i => [i.id, i])), [library])
+  // Pairs that disagree and that he has not answered (FOR-419). An idea filed
+  // into another one counts as that one, so filing it does not hide the question.
+  const inPlay = (id: string) => { const st = byId.get(id)?.status; return !!st && st !== 'dropped' && st !== 'merged' }
+  const disagree = links.filter(l => {
+    const a = rootOf(l.item_id, libById), b = rootOf(l.other_item_id, libById)
+    return l.kind === 'contradicts' && !l.dad_resolution && a !== b && inPlay(a) && inPlay(b)
+  })
+  const answered = (id: string) => links.filter(l => l.kind === 'contradicts' && l.dad_resolution && (l.item_id === id || l.other_item_id === id) && otherOf(l, id))
   const tryLabel = `Try for ${TRIAL} days · ${stack.length} of ${CAP}`
   const startTry = async (key: string, id: string, slot: Slot, swapOut?: string, separate = false) => {
     if (await act(key, { action: 'try', id, slot, ...(swapOut ? { swapOut } : {}), ...(separate ? { separate } : {}) })) {

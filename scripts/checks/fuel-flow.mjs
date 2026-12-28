@@ -10,9 +10,9 @@
 //      still judges it against the build being rebuilt
 //   3. the guards still read the one inventory: the snapshot carries the rows,
 //      a changed row is a changed household, and a tick is never an "issue"
-//   4. the three screens, RENDERED: the menu is a card with its dinners and one
-//      volt control; step 2 is the draft list with a tap per line, a quantity
-//      box up front on meat and seafood, and no search and no picker
+//   4. the two screens, RENDERED: the menu is a card with its dinners and one
+//      volt control, and the list carries what he has (its have/need switches
+//      are fuel-have-list.mjs)
 //   5. no string a person reads says fortnight, rotation or cycle — on every
 //      screen rendered, in every rule sentence, and in the page's own literals
 //   6. the menus carry the plain names, in the fixtures and in the migration
@@ -29,9 +29,8 @@ import { changed, listUnchanged, snapshot } from '../../src/lib/fuel/version.ts'
 import { rotationEntries, sortedRotations } from '../../src/lib/fuel/rotation.ts'
 import { planIssueSentences } from '../../src/lib/fuel/planner.ts'
 import { customKey } from '../../src/lib/fuel/custom.ts'
-import { clearLine, draftList, draftSignature, haveUnit, lastTime, lineStates, listWith, markHave, putBack, setSome, someQty, startRows, stapleLines, pantryBasics } from '../../src/lib/fuel/onhand.ts'
+import { clearLine, draftList, haveUnit, lineStates, listWith, markHave, putBack, setSome, someQty, startRows } from '../../src/lib/fuel/onhand.ts'
 import * as planBuilderModule from '../../src/components/fuel/PlanBuilder.tsx'
-import * as haveStepModule from '../../src/components/fuel/HaveStep.tsx'
 import * as intakeModule from '../../src/components/fuel/IntakeForm.tsx'
 import * as checklistModule from '../../src/components/fuel/Checklist.tsx'
 
@@ -42,7 +41,7 @@ const readLF = (rel) => readFileSync(join(ROOT, rel), 'utf8').replace(/\r\n/g, '
 const read = (rel) => JSON.parse(readLF(rel))
 // A .tsx component imported from this .mjs arrives CommonJS-wrapped under tsx.
 const unwrap = (mod) => { const e = mod.default && typeof mod.default === 'object' ? mod.default : mod; return typeof e.default === 'function' ? e.default : mod.default }
-const PlanBuilder = unwrap(planBuilderModule), HaveStep = unwrap(haveStepModule), IntakeForm = unwrap(intakeModule), Checklist = unwrap(checklistModule)
+const PlanBuilder = unwrap(planBuilderModule), IntakeForm = unwrap(intakeModule), Checklist = unwrap(checklistModule)
 
 const base = read('fixtures/fuel-seed.json')
 const rotB = read('fixtures/fuel-seed-rotation-b.json')
@@ -115,7 +114,6 @@ const BANNED = /fortnight|rotation|cycle/i
     const grown = listWith(andrew, meals, big, both).items.find((l) => l.key === thigh.key)
     assert(left > 0 && left < thigh.qty && both.find((r) => r.covers === thigh.key).qty === left && solve(both).items.find((l) => l.key === thigh.key).stocked && Math.abs(grown.qty - (bigThigh.qty - thigh.qty)) < 0.02,
       `a pound typed and then ticked covers the line once: when the line doubles, exactly the extra is bought — ${grown.qty} of ${bigThigh.qty}, having covered ${thigh.qty}`)
-    assert(/markHave\(r, l, states\.get\(l\.key\)\?\.buying\)/.test(readLF('src/components/fuel/HaveStep.tsx')), 'the screen ticks a line for what it still buys, not for its whole amount')
   }
   // Codex r14: "have it" on a line that already carries a part-tick adds the rest to it — it does not replace it
   {
@@ -129,8 +127,6 @@ const BANNED = /fortnight|rotation|cycle/i
   const someThenTick = markHave(setSome([], thigh, 1), thigh), undone = putBack(someThenTick, thigh)
   assert(someQty(undone, thigh) === 1 && !undone.some((r) => r.covers !== undefined) && lineStates(draft.items, solve(undone)).get(thigh.key).buying < thigh.qty,
     'a tick undone leaves the "have some" quantity under it: the pound in the freezer is still counted')
-  assert(draftSignature(draft.items) === draftSignature(draftList(andrew, meals, plan).items) && draftSignature(draft.items) !== draftSignature(draftList(andrew, meals.map((m) => (m.slug === plan.entries[0].slug ? { ...m, ingredients: [...m.ingredients, { item: 'rice', qty_per_person: 9, unit: 'cup dry', store_section: 'Pantry', inferred: true }] } : m)), plan).items),
-    'a meal edited between two visits is a different draft under the same nights — what was held for the old one is not given back to it')
   // a line covered by saved stock is put back by one tap too
   const fromStock = [{ item: onion.item, qty: 9999, unit: onion.unit }]
   assert(lineStates(draft.items, solve(fromStock)).get(onion.key).have && !lineStates(draft.items, solve(putBack(fromStock, onion))).get(onion.key).have, 'a line covered by stock is put back by one tap: the stock for it is taken as gone')
@@ -171,8 +167,8 @@ const BANNED = /fortnight|rotation|cycle/i
   const freshStock = startRows(saved, draft.items, true)
   // Codex r2: stock the rebuilt plan never cooked was carried along unseen — it does not count now that the menu cooks it
   const unseen = startRows(saved, draft.items, true, { items: [{ item: onion.item }], inventory: [saved[2]] })
-  assert(someQty(unseen, thigh) === null && unseen.some((r) => r.item === 'venison') && unseen.some((r) => r.covers === onion.key) && lastTime(saved, thigh) === 3,
-    'on a rebuild, stock for an ingredient the rebuilt plan never cooked does not count unasked — it was never shown, so it is offered back instead')
+  assert(someQty(unseen, thigh) === null && unseen.some((r) => r.item === 'venison') && unseen.some((r) => r.covers === onion.key),
+    'told what a rebuilt plan showed, startRows leaves out stock it never did — the page no longer tells it, so all stock counts (FOR-446)')
   // Codex r2: a tick made for another list — next week's, built ahead — is not this build's, however alike the key
   const othersTick = startRows(saved, draft.items, true, { items: [{ item: thigh.item }, { item: onion.item }], inventory: [] })
   assert(!othersTick.some((r) => r.covers !== undefined) && someQty(othersTick, thigh) === 3, 'a tick is kept only if the plan being rebuilt was itself built with it — a tick from another week never covers this one')
@@ -185,11 +181,10 @@ const BANNED = /fortnight|rotation|cycle/i
   assert(freshStock.length === 2 && !freshStock.some((r) => r.covers !== undefined) && someQty(freshStock, thigh) === 3, 'stock counted afresh in settings counts for a new week — a tick from the last list never rides along with it')
   const st2 = readLF('src/lib/fuel/store.ts')
   const saveFn = st2.slice(st2.indexOf('export async function saveOnHand'), st2.indexOf('export async function loadActive'))
-  assert(/\.update\(\{ inventory: rows \}\)\.eq\('user_id', userId\)\.eq\('inventory', JSON\.stringify\(loaded\)\)/.test(saveFn) && /if \(!data\) return \{ error: \{ message: 'what you have on hand was changed somewhere else/.test(saveFn) && /await saveOnHand\(supabase, userId, opts\.onHand, household\.inventory\)/.test(readLF('src/app/fuel/page.tsx')),
+  assert(/\.update\(\{ inventory: rows \}\)\.eq\('user_id', userId\)\.eq\('inventory', JSON\.stringify\(loaded\)\)/.test(saveFn) && /if \(!data\) return \{ error: \{ message: 'what you have on hand was changed somewhere else/.test(saveFn) && /await saveOnHand\(supabase, userId, onHand, household\.inventory\)/.test(readLF('src/app/fuel/page.tsx')),
     'the build-time save lands only on the inventory this page loaded: stock saved in another tab since — from settings or from its step 2 — is never overwritten, and the build stops (Codex r1, r2)')
   assert(/\.update\(\{ inventory: rows \}\)\.eq\('user_id', userId\)/.test(saveFn) && !/updated_at:/.test(saveFn.split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*\*)/.test(l)).join('\n')),
     'the build-time save writes the rows on hand and nothing else — it never moves the stamp that says the stock was counted afresh')
-  assert(lastTime(saved, thigh) === 3 && lastTime(saved, onion) === null, 'what was saved is offered back by quantity — a tick from another week is not stock and is never offered')
   // Codex r3: a tick covers the amount it was made on, or less — never a bigger one under the same key
   {
     const big = { entries: plan.entries.map((e) => ({ ...e, servings: e.servings * 2 })) }
@@ -212,9 +207,8 @@ const BANNED = /fortnight|rotation|cycle/i
     assert(listWith(andrew, meals, smaller, tick).items.find((l) => l.key === onion.key)?.stocked !== false, 'a tick still covers the same line at a smaller amount')
   }
   // Codex r3: the save is the check that the stock this page loaded is still the household's — so it runs every time, tapped or not
-  assert(/if \(opts\.onHand\) \{\n\s+const \{ error: e \} = await saveOnHand\(/.test(readLF('src/app/fuel/page.tsx')) && !/sameRows/.test(readLF('src/app/fuel/page.tsx')),
-    'the on-hand save, and with it the check against another tab, runs on every build from step 2 — rows left as they opened are checked like rows that were tapped')
-  assert(stapleLines([{ id: '6f1c2d3e-0000-4000-8000-00000000c0ff', item: 'coffee', store_section: 'Pantry' }])[0].key === customKey('6f1c2d3e-0000-4000-8000-00000000c0ff'), 'a staple on the draft is keyed exactly as the database keys its line, so a tick can take that line off the built list')
+  assert(/setBusy\(true\); setError\(null\)\n(?:\s+\/\/[^\n]*\n)+\s+const \{ error: e \} = await saveOnHand\(/.test(readLF('src/app/fuel/page.tsx')) && !/sameRows/.test(readLF('src/app/fuel/page.tsx')),
+    'the on-hand save, and with it the check against another tab, runs on every build, whether or not a row moved')
 }
 
 // ── 3. the guards read the one inventory ────────────────────────────────────
@@ -229,33 +223,22 @@ const BANNED = /fortnight|rotation|cycle/i
   assert(listUnchanged(buildShoppingList(householdFor(h, true), meals, plan).items, stored) && !listUnchanged(draft.items, stored), 'the unchanged-list shortcut compares against a solve of the same rows — a ticked list is not the draft')
   assert(inventoryIssues([{ item: 'no such thing', qty: 1, unit: 'lb', covers: 'k' }], meals).length === 0 && inventoryIssues([{ item: 'no such thing', qty: 1, unit: 'lb' }], meals).length === 1, 'a tick is never reported as a row to fix — real stock that matches nothing still is')
   const pg = readLF('src/app/fuel/page.tsx')
-  assert(/const askNow = household\.inventory\.length > 0 && !rebuildOfCounted\(weekStart\)/.test(pg) && /const inventoryCounted = askNow \? opts\.countInventory : true/.test(pg) && /if \(askNow !== askInventory\) \{ setError\(/.test(pg),
-    'the page still judges, at build time, whether what is on hand needed asking about — on the household as it was drawn')
-  const saveAt = pg.indexOf('await saveOnHand(supabase, userId, opts.onHand, household.inventory)'), buildAt = pg.indexOf('await createVersion(supabase, weekStart, h, meals, p, inventoryCounted)')
+  const saveAt = pg.indexOf('await saveOnHand(supabase, userId, onHand, household.inventory)'), buildAt = pg.indexOf('await createVersion(supabase, weekStart, h, meals, p, true)')
   assert(saveAt > 0 && buildAt > saveAt && /if \(e\) \{ setBusy\(false\); setError\(e\.message \?\? 'could not save what you have'\); return \}/.test(pg.slice(saveAt, buildAt)),
     'what step 2 gathered is saved as the household\'s inventory BEFORE the build, and a save that fails builds nothing')
-  assert(/const carriesKept = !!list && \(opts\.keepKeys \?\? \[\]\)\.every\(\(k\) => list\.items\.some\(\(i\) => i\.key === k\)\)/.test(pg) && /if \(carriesKept && !startingNext && plan && list/.test(pg),
-    'the stored list is reused only while it carries every own line left unticked — one taken off last time and wanted now gets a new version (Codex r1)')
-  assert(/const haveKey = household && drafted \? `\$\{builderKey\}-\$\{target\}-\$\{JSON\.stringify\(drafted\.entries\)\}` : ''/.test(pg) && /const target = buildTarget\(new Date\(\)\)/.test(pg) && /<HaveStep key=\{haveKey\}/.test(pg) && /resume=\{had && had\.for === haveKey \? had : undefined\}/.test(pg) && /onHold=\{\(rows, skipped, draft\) => setHad\(\{ for: haveKey, rows, skipped, draft \}\)\}/.test(pg) && /const resumed = resume && resume\.draft === signature \? resume : undefined/.test(readLF('src/components/fuel/HaveStep.tsx')),
-    'step 2 is keyed on the menu and the week the build lands on, and on nothing its own save can move — a page left open across a boundary opens a new step 2, and a build that failed after its save finds step 2 as it was left (Codex r1, r3)')
-  assert(/if \(opts\.drawnFor !== undefined && opts\.drawnFor !== weekStart\) \{ setError\(/.test(pg) && /drawnFor: target \}\)/.test(pg) && pg.indexOf('opts.drawnFor !== weekStart') < pg.indexOf('await saveOnHand('),
-    'rows gathered for one week are never built into another: the build is refused, before anything is saved, when the week it lands on is not the week step 2 was drawn for (Codex r2)')
-  assert(/const priorItems = list\?\.items\n/.test(pg) && /plan && rebuildOfCounted\(target\) \? \{ items: savedSince \? null : solverLines\(priorItems \?\? \[\]\), inventory: priorRows \?\? \[\] \} : null/.test(pg) && /const savedSince = inventoryFresh\(householdSavedAt, newestPlanAt, newestPlanKnown\)/.test(pg) && /prior=\{prior\}/.test(pg) && !/draftList\([^)]*prior/.test(readLF('src/components/fuel/HaveStep.tsx')),
-    'what a rebuild lets stand at step 2 is judged against the build being rebuilt — the lines its list was STORED with, never a fresh solve of a library edited since, and its own snapshot of what was on hand (Codex r2, r5)')
-  assert(/disabled=\{busy \|\| \(s === 'plan' && !household\)/.test(pg) && /aria-label="settings" aria-pressed=\{at === 'intake'\} disabled=\{busy\}/.test(pg), 'the steps and the gear do nothing while a build or a save is in flight (Codex r10)')
-  assert(/\(s === 'have' && at !== 'have'\)/.test(pg), 'step 2 is reached only through "use this menu", never by a tap that would open a menu since changed (Codex r2)')
-  {
-    const short = pg.slice(pg.indexOf('if (carriesKept && !startingNext'), pg.indexOf('const res = await createVersion('))
-    const tail = pg.slice(pg.indexOf('const res = await createVersion('), pg.indexOf('const openUpcoming = async'))
-    assert(short.indexOf('await takeOff(') > 0 && short.indexOf('await takeOff(') < short.indexOf('setBusy(false)') && tail.indexOf('await takeOff(') < tail.lastIndexOf('setBusy(false)'),
-      'the page stays busy until the lines ticked "have it" are off the list — a second build cannot start on a list a removal is still on its way to (Codex r2)')
-  }
+  assert(/const carriesKept = !!list && staples\.every\(\(s\) => list\.items\.some\(\(i\) => i\.key === customKey\(s\.id\)\)\)/.test(pg) && /if \(carriesKept && rebuild && plan && list/.test(pg),
+    'the stored list is reused only while it carries every line he wants on every list (Codex r1)')
+  assert(/const prior = plan && rebuild && \(plan\.rules_snapshot\?\.inventory_counted \?\? true\) \? \{ items: null, inventory: plan\.rules_snapshot\?\.inventory \?\? \[\] \} : null/.test(pg),
+    'a rebuild keeps only the ticks its own snapshot holds, and counts all stock: there is no step to offer a row back on, and an uncounted row would be erased by the save')
+  assert(/disabled=\{busy \|\| \(s === 'plan' && !household\)/.test(pg) && /aria-label="settings" aria-pressed=\{step === 'intake'\} disabled=\{busy\}/.test(pg), 'the steps and the gear do nothing while a build or a save is in flight (Codex r10)')
+  assert(/type Step = 'intake' \| 'plan' \| 'list' \| 'week'\n/.test(pg) && /const FLOW: [^\n]*= \[\{ step: 'plan', label: 'the menu', short: 'menu' \}, \{ step: 'list', label: 'your list', short: 'list' \}, \{ step: 'week', label: 'your week', short: 'week' \}\]/.test(pg) && /onBuild=\{\(p\) => void onBuild\(p\)\}/.test(pg),
+    'the flow is menu → list → week: "use this menu" builds the list, with no step between (FOR-446, FOR-441)')
   {
     const tail = pg.slice(pg.indexOf('const res = await createVersion('), pg.indexOf('const openUpcoming = async'))
-    assert(tail.indexOf("setDraft(null); setHad(null); setNextCycle(false); setStep('list')") > 0 && tail.indexOf("setDraft(null); setHad(null); setNextCycle(false); setStep('list')") < tail.indexOf('await loadVersions(') && !/setNextCycle/.test(tail.slice(tail.indexOf('await loadVersions('))),
+    assert(tail.indexOf("setNextCycle(false); setStep('list')") > 0 && tail.indexOf("setNextCycle(false); setStep('list')") < tail.indexOf('await loadVersions(') && !/setNextCycle/.test(tail.slice(tail.indexOf('await loadVersions('))),
       'a built list is on screen in the same breath as its plan — the page never falls back to an editable menu while the build\'s last reads are on their way (Codex r8)')
   }
-  assert(/setStep\(active\.list && !persistedStale \? 'list' : h\.household \? 'plan' : 'intake'\)/.test(pg), 'a returning athlete lands on the list when there is a current one, otherwise on the menu; a first visit starts in settings')
+  assert(/setStep\(active\.list && !persistedStale \? \(slug \|\| shopped\(active\.list\.items\) \? 'week' : 'list'\) : h\.household \? 'plan' : 'intake'\)/.test(pg), 'a returning athlete lands on the list when there is a current one, or on the week once it is all bought or a recipe link brought him, otherwise on the menu; a first visit starts in settings')
 }
 
 // ── 4. the screens, rendered ────────────────────────────────────────────────
@@ -287,46 +270,14 @@ const show = (name, el) => { const s = { name, ...paint(el) }; screens.push(s); 
   }
   show('step 1 — own picks', menu({ rotations: [], members: [], startEditing: true }))
 
-  const staples = [{ id: '6f1c2d3e-0000-4000-8000-00000000c0ff', item: 'coffee', store_section: 'Pantry' }]
-  const have = (props) => createElement(HaveStep, { household: andrew, meals, plan, staples, building: false, onBack: () => {}, onBuild: () => {}, ...props })
-  const step2 = show('step 2 — what do you already have', have())
-  assert(/what do you already have\?/.test(step2.text) && draft.items.every((l) => step2.text.includes(l.item)) && /coffee/.test(step2.text), 'step 2 is the draft list: every line the menu needs, and the staples')
-  const order = [...step2.html.matchAll(/<section[^>]*aria-label="([^"]+)"/g)].map((m) => decode(m[1]))
-  const walk = andrew.store_section_order.map((s) => s.toLowerCase()).filter((s) => order.includes(s))
-  assert(JSON.stringify(order.filter((s) => walk.includes(s))) === JSON.stringify(walk) && order[order.length - 1] === 'second trip', `the draft is in store order, the second shop last — got ${order.join(' > ')}`)
-  const meat = draft.items.filter((l) => l.section === MEAT_SECTION), other = draft.items.filter((l) => l.section !== MEAT_SECTION)
-  assert(meat.length > 0 && meat.every((l) => step2.attrs.includes(`how much ${l.item} you have, in ${haveUnit(l)}`)) && meat.some((l) => haveUnit(l) === 'lb'), 'every meat and seafood line carries its "have some" box up front, in pounds')
-  assert(other.every((l) => !step2.attrs.includes(`how much ${l.item} you have, in ${haveUnit(l)}`) && step2.attrs.includes(`you have some ${l.item}`)), 'every other line is a plain tap, with "some" one tap away')
-  assert(!/<select|type="text"|type="search"/.test(step2.html) && (step2.html.match(/pill-volt/g) || []).length === 1 && /build my list/.test(step2.text), 'no search box and no picker — and one volt control: build my list')
-  // FOR-440: pantry basics (spices, oil, garlic, rice) open ticked; nothing else does with nothing saved and no list before.
-  const basicSet = pantryBasics(meals)
-  const nBasic = draft.items.filter((l) => basicSet.has(l.item.trim().toLowerCase())).length
-  assert(nBasic > 0 && (step2.html.match(/aria-pressed="true"/g) || []).length === nBasic && new RegExp(`${draft.items.length + 1 - nBasic} to buy · ${nBasic} you have`).test(step2.text) && /usually have/.test(step2.text), 'with nothing saved, only the pantry basics open ticked')
-  const savedStock = [{ item: 'rice', qty: 25, unit: 'lb' }, { item: meat[0].item, qty: 1, unit: haveUnit(meat[0]) }]
-  const building = paint(have({ building: true }))
-  assert(!/<(button|input)(?![^>]*disabled)[^>]*>/.test(building.html) && /building the list/.test(building.text), 'nothing on step 2 can be changed while a build is in flight — the build took the rows as they stood (Codex r3)')
-  const preticked = show('step 2 — saved stock counts', have({ household: { ...andrew, inventory: savedStock } }))
-  const tickedAtOpen = draft.items.filter((l) => l.item === 'rice' || basicSet.has(l.item.trim().toLowerCase())).length
-  assert((preticked.html.match(/aria-pressed="true"/g) || []).length === tickedAtOpen && /buying /.test(preticked.text), 'what the saved stock covers opens ticked (with the pantry basics), and what it part-covers says what is still bought')
-  // FOR-281, Andrew 2026-10-12: saved stock opens ticked on every build — step 2 no longer hears whether a plan is newer than the save
-  assert(!/still have/.test(preticked.text) && !/not counted yet/.test(preticked.text), 'saved stock is never offered back on a new build — it is already counted')
-  {
-    const hs = readLF('src/components/fuel/HaveStep.tsx'), page = readLF('src/app/fuel/page.tsx')
-    assert(!/countByDefault|askInventory/.test(hs) && !/countByDefault/.test(page) && !/<HaveStep[^>]*askInventory/.test(page), 'whether a plan is newer than the save is not passed to step 2 at all: there is nothing there for it to switch off')
-    // a new week after an old plan: no prior build, the stock saved before that plan was built
-    const newWeek = startRows(savedStock, draft.items, true, null)
-    assert(newWeek.length === savedStock.length && lineStates(draft.items, listWith(andrew, meals, plan, newWeek)).get(draft.items.find((l) => l.item === 'rice').key).have, 'on a new week every saved row stands, and the line it covers is had')
-  }
-  // a rebuild still judges stock against the build being rebuilt: an ingredient that build never cooked is offered back, counted once and only on a tap
-  const rebuilt = show('step 2 — a rebuild whose plan never cooked it', have({ household: { ...andrew, inventory: savedStock }, prior: { items: [{ item: 'rice' }], inventory: [] } }))
-  assert((rebuilt.html.match(/aria-pressed="true"/g) || []).length === tickedAtOpen && rebuilt.text.includes(`still have 1 ${haveUnit(meat[0])}`) && /not counted yet/.test(rebuilt.text), 'on a rebuild, stock the rebuilt plan never showed is offered back by one tap — and what it did show opens ticked')
-
+  const savedStock = [{ item: 'rice', qty: 25, unit: 'lb' }, { item: line((l) => l.section === MEAT_SECTION).item, qty: 1, unit: 'lb' }]
+  const other = draft.items.filter((l) => l.section !== MEAT_SECTION)
   show('settings', createElement(IntakeForm, { initial: { ...andrew, inventory: [...savedStock, { item: 'onion', qty: 2, unit: 'each', covers: 'Produce:onion:each' }] }, meals, saving: false, onSave: () => {} }))
   const settings = screens[screens.length - 1]
   assert(/two weeks/.test(settings.text) && !settings.attrs.includes('remove onion') && settings.attrs.includes('remove rice'), 'settings shows the stock that lasts, and never a tick from one week\'s list')
   const built = buildShoppingList({ ...andrew, inventory: markHave(savedStock, other[0]) }, meals, plan)
-  const step3 = show('step 3 — your list', createElement(Checklist, { listId: 'l1', version: 1, versions: [1], items: built.items, sectionOrder: andrew.store_section_order, onRowItems: () => {}, send: async () => null, refetch: async () => null, onRegenerate: () => {} }))
-  assert(step3.text.includes(HAVE_IT_REASON) && /change the menu/.test(step3.text), 'the list shows what was ticked at step 2 as stocked, with the reason')
+  const step3 = show('step 2 — your list', createElement(Checklist, { listId: 'l1', version: 1, versions: [1], items: built.items, sectionOrder: andrew.store_section_order, onRowItems: () => {}, send: async () => null, refetch: async () => null, full: new Map(draft.items.map((l) => [l.key, l])), onHave: async () => true, onSome: async () => true, onRegenerate: () => {} }))
+  assert(step3.text.includes(HAVE_IT_REASON) && /change the menu/.test(step3.text), 'the list shows what he has, and says so')
 }
 
 // ── 5. nobody reads "fortnight", "rotation" or "cycle" ──────────────────────
@@ -335,7 +286,7 @@ const show = (name, el) => { const s = { name, ...paint(el) }; screens.push(s); 
     const bad = [s.text, ...s.attrs].filter((x) => BANNED.test(x)).map((x) => (x.match(new RegExp(`.{0,30}(?:${BANNED.source}).{0,30}`, 'i')) || [''])[0])
     assert(bad.length === 0, `${s.name}: no rendered string says fortnight, rotation or cycle — found "${bad.join('" / "')}"`)
   }
-  assert(screens.length >= 20, `the screens were rendered — ${screens.length}`)
+  assert(screens.length >= 14, `the screens were rendered — ${screens.length}`)
   // every rule sentence the planner speaks, driven into being
   const p = rotationEntries('rotation-b', members, meals, andrew)
   const battery = [
@@ -355,7 +306,7 @@ const show = (name, el) => { const s = { name, ...paint(el) }; screens.push(s); 
 
   // the literals a person can be shown, in the page and every Fuel component: quoted strings and JSX text, comments and code aside
   const files = ['src/app/fuel/page.tsx', ...readdirSync(join(ROOT, 'src/components/fuel')).filter((f) => f.endsWith('.tsx')).map((f) => `src/components/fuel/${f}`)]
-  assert(files.length >= 8, `the page and every Fuel component are read — ${files.length} files`)
+  assert(files.length === 10, `the page and every Fuel component are read — ${files.length} files`)
   for (const f of files) {
     const code = readLF(f).replace(/\/\*[\s\S]*?\*\//g, ' ').split('\n').filter((l) => !/^\s*\/\//.test(l) && !/^\s*import /.test(l)).map((l) => l.replace(/\s\/\/ .*$/, '')).join('\n')
     const literals = [

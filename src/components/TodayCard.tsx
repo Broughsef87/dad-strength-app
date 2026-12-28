@@ -25,6 +25,7 @@ import { FIXED_MORNING } from '../lib/morning'
 import DailyObjectivesCard from './DailyObjectivesCard'
 import AddHabit from './AddHabit'
 import RecoveryProtocol from './RecoveryProtocol'
+import TonightDinner, { useTonight } from './fuel/TonightDinner'
 import { useSubscription } from '../contexts/SubscriptionContext'
 import { SLOTS, SLOT_LABEL as SLOT_NAMES, type Slot } from '../lib/practice/types'
 import { todayGroups, localMidnightIso, localDay, ringArcs, nowSlot, weekStrip, weekStartIso, trialDay, findTrainingHabit, type TodayHabit, type RingArc } from '../lib/today'
@@ -241,7 +242,8 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
     } finally { setBusy(null) }
   }
 
-  const groups = todayGroups(habits, { training: trainingLine !== null })
+  const tonight = useTonight(isPro, localMidnightIso(now))
+  const groups = todayGroups(habits, { training: trainingLine !== null, evening: tonight !== null })
   const current = nowSlot(now.getHours())
   const TRIAL = PRACTICE_DEFAULTS.trialDays
 
@@ -397,6 +399,7 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
               {slot === 'training' && trainingLine !== null && !trainingHabit && trainedToday && (
                 <div className="my-1 rounded-2xl bg-surface-2">{recovery()}</div>
               )}
+              {slot === 'evening' && tonight && <TonightDinner dinner={tonight} />}
               <ul hidden={isFolded(slot)}>
                 {/* The three fixed blocks, each its own row; the habits follow. */}
                 {slot === 'morning' && <MorningProtocol onSaved={onSaved} onProgress={setProgress} />}

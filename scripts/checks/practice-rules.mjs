@@ -43,7 +43,7 @@ function fakeDb(state) {
       eq(k, v) { f.push(r => r[k] === v); return b }, is(k, v) { f.push(r => (r[k] ?? null) === v); return b }, not(k, _o, v) { f.push(r => (r[k] ?? null) !== v); return b },
       gte(k, v) { f.push(r => r[k] >= v); return b }, in(k, v) { f.push(r => v.includes(r[k])); return b }, contains() { return b },
       or(e) { const alts = [...e.matchAll(/and\(([^)]*)\)/g)].map(m => m[1].split(',').map(c => { const [k, , v] = c.split('.'); return [k, v] })); f.push(r => alts.some(a => a.every(([k, v]) => String(r[k]) === v))); return b },
-      order() { return b }, limit(n) { lim = n; return b }, single() { one = true; return b }, maybeSingle() { one = true; return b },
+      order() { return b }, limit(n) { lim = n; return b }, single() { one = true; return b }, maybeSingle() { one = true; return b }, abortSignal() { return b },
       then(a, z) { return Promise.resolve().then(run).then(a, z) },
     }
     return b
@@ -97,6 +97,49 @@ ok('sounds: one shared word is not the same habit', !sounds('Read 10 pages', 'Re
   const r = await addHabit(db, UID, 'read pages in bed', 'night')
   ok('typed: one that sounds like his is asked about before anything is written', r.code === 'covered' && s.practice_items.length === 1 && s.practice_sources.length === 1)
   ok('typed: "different" adds it', (await addHabit(db, UID, 'read pages in bed', 'night', undefined, undefined, {}, true)).ok && live(s).length === 2)
+}
+
+// ── leftovers from the reviews of #154 and #159 (FOR-543) ──────────────────
+ok('sounds: the same one word for another length of time', sounds('Walk for 10 minutes', 'Walk for 20 minutes') && !sounds('walk 10 minutes', 'run 10 minutes'))
+{
+  // An old page still says "swap p-have out", but the stack has room again.
+  const s = fresh(), db = fakeDb(s)
+  add(s, 'have', 'Write one idea by hand', {}, { days: 20 })
+  add(s, 'new', 'Write an idea down by hand after dinner')
+  const r = await tryItem(db, UID, 'new', 'evening', 'p-have')
+  ok('stale swap: with room in the stack the habit stays, so he is asked about the two', r.code === 'covered' && live(s).length === 1)
+  ok('stale swap: the same for one he typed', (await addHabit(db, UID, 'write one idea by hand daily', 'evening', undefined, 'p-have')).code === 'covered' && live(s).length === 1)
+}
+{
+  const s = fresh(), db = fakeDb(s)
+  add(s, 'have', 'No phone after nine', {}, { days: 20 })
+  add(s, 'member', 'x', { status: 'merged', merged_into: 'have' })
+  add(s, 'other', 'Call dad')
+  add(s, 'new', 'Leave screens downstairs')
+  s.practice_item_links.push(link('new', 'member', 'overlaps'), link('new', 'other', 'overlaps'))
+  await tryItem(db, UID, 'new', 'evening', undefined, {}, true)
+  ok('different: the idea filed into that habit is settled too, one filed elsewhere is not', s.practice_item_links[0].dad_resolution === 'keep_both' && !s.practice_item_links[1].dad_resolution)
+}
+{
+  const s = fresh(), db = fakeDb(s)
+  await addHabit(db, UID, 'stretch', 'morning', '10 minutes')
+  const p = s.practice_practices[0], i = s.practice_items[0]
+  await setItemStatus(db, UID, i.id, 'inbox')
+  // An add that failed half way left the practice reading "trying", out of the stack.
+  p.status = 'trying'
+  const r = await addHabit(db, UID, 'stretch', 'morning', '20 minutes')
+  ok('typed again: the new length is saved on the habit and the idea, whatever state it was left in', r.ok && p.how_long === '20 minutes' && i.practice_how_long === '20 minutes' && live(s).length === 1)
+  await setItemStatus(db, UID, i.id, 'inbox')
+  const [a, b] = await Promise.all([addHabit(db, UID, 'stretch', 'morning', '30 minutes'), addHabit(db, UID, 'stretch', 'evening', '40 minutes')])
+  const won = a.ok ? '30 minutes' : '40 minutes'
+  ok('two tabs: one gets in, and the length is the one that tab typed', a.ok !== b.ok && live(s).length === 1 && p.how_long === won && i.practice_how_long === won)
+  // The last write of an add fails: the habit has the new length, the idea still has the old one.
+  await setItemStatus(db, UID, i.id, 'inbox')
+  const failing = { from: (table) => { const q = db.from(table); const update = q.update; q.update = (v) => (table === 'practice_items' && v.status === 'trying' ? update({ ...v }).eq('id', 'no-such-row') : update(v)); return q } }
+  const half = await addHabit(failing, UID, 'stretch', 'morning', '50 minutes')
+  ok('a half-saved add is taken out again', !half.ok && live(s).length === 0 && i.practice_how_long === won)
+  const again = await tryItem(db, UID, i.id, 'morning')
+  ok('added from the library after that: the habit and the idea say the same length', again.ok && p.how_long === won && i.practice_how_long === won)
 }
 
 // ── swaps ──────────────────────────────────────────────────────────────────

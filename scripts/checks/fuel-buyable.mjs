@@ -52,8 +52,7 @@ eq('exact onion keeps 1.5', exactQty({ qty: 1.5, unit: 'each' }), '1.5 each')
 // The list is wired to it; stock on hand is not (2 cups on hand is not "1 carton").
 const checklist = readFileSync(new URL('../../src/components/fuel/Checklist.tsx', import.meta.url), 'utf8')
 eq('the list formats amounts through buyableQty', /export const fmtQty = [^\n]*buyableQty\(/.test(checklist), true)
-const have = readFileSync(new URL('../../src/components/fuel/HaveStep.tsx', import.meta.url), 'utf8')
-eq('stock on hand stays exact', /exactQty as fmtQty/.test(have), true)
+eq('stock on hand stays exact', /exactQty\(\{ qty: part, unit: i\.unit \}\)\)\[0\]\} on hand/.test(checklist), true)
 
 // H2 step chips (Antigravity on #135): a done chip shows no locked tooltip, and a busy hold says it is busy.
 const fuelPage = readFileSync(new URL('../../src/app/fuel/page.tsx', import.meta.url), 'utf8')

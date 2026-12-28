@@ -116,7 +116,7 @@ export function LibraryDrawer({ meals, household, heading, onPick, onClose, onAd
 
 export default function PlanBuilder({ household, meals, initial, building, onBuild, cycles, rotations = NO_ROTATIONS, members = NO_MEMBERS, onSaveMeal, onRetireMeal, libraryStale = false, savingMeal = false, startEditing = false }: {
   household: Household; meals: MealRow[]; initial: Plan | null; building: boolean
-  /** Use this menu: the nights go on to step 2, where what is already in the kitchen is ticked off before the list is built (FOR-281). Whether what is on hand counts is decided there and at the build, never here. */
+  /** Use this menu: the list is built at once, and what is already in the kitchen is a switch on each of its rows (FOR-446). Whether what is on hand counts is decided at the build, never here. */
   onBuild: (plan: Plan) => void
   /** Open on the nights rather than on the card (FOR-281). The card is the default; a plan with something to fix opens on its nights whatever this says. */
   startEditing?: boolean
@@ -421,7 +421,7 @@ export default function PlanBuilder({ household, meals, initial, building, onBui
       <div className="sticky bottom-[92px] z-[90]">
         <button type="button" className="pill-volt w-full h-12 text-sm lowercase" disabled={!complete || building || savingMeal || libraryStale || warnings.length > 0}
           onClick={() => onBuild({ entries, rotation: current })}>
-          {building ? 'one moment…' : missing > 0 ? `add ${missing} more night${missing === 1 ? '' : 's'} to use this menu` : !complete || warnings.length > 0 ? 'fix the flagged nights to use this menu' : `use ${(rotationName ?? 'this menu').toLowerCase()} →`}
+          {building ? 'building the list…' : missing > 0 ? `add ${missing} more night${missing === 1 ? '' : 's'} to use this menu` : !complete || warnings.length > 0 ? 'fix the flagged nights to use this menu' : `use ${(rotationName ?? 'this menu').toLowerCase()} →`}
         </button>
       </div>
     </div>

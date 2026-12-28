@@ -9,9 +9,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, CloudOff, Loader2, RefreshCw } from 'lucide-react'
 import type { ListItem } from '../../lib/fuel/types'
-import { SECOND_TRIP_SECTION, STOCKED_SECTION } from '../../lib/fuel/solve'
+import { HAVE_IT_REASON, SECOND_TRIP_SECTION } from '../../lib/fuel/solve'
+import { haveUnit } from '../../lib/fuel/onhand'
+import { onHandOf } from '../../lib/fuel/havelist'
 import { isCustom, sectionsInOrder } from '../../lib/fuel/custom'
-import { buyableQty } from '../../lib/fuel/buyable'
+import { buyableQty, exactQty, neededQty } from '../../lib/fuel/buyable'
+import { costcoOrder, costcoPack, readCostco, writeCostco } from '../../lib/fuel/costco'
 import { acknowledge, adopt, drop, enqueue, hold, nextExpiry, orphans, outboxKey, outboxPrefix, ORPHAN_AFTER_MS, outstanding, pendingFor, progress, reconcile, released, render, type StoredOutbox, type TickIntent } from '../../lib/fuel/ticks'
 
 // Keys with a write in flight, PER LIST and shared across mounts: a checklist
@@ -150,15 +153,15 @@ export const fmtQty = (i: Pick<ListItem, 'qty' | 'unit'> & { item?: string }) =>
 
 /** The buyable amount as [what a phone shows, the second reading only wider screens show] (FOR-439 H4).
  *  Weights lead with pounds ("1.5 lb", then "24 oz"); everything else keeps buyableQty's order. */
-export const fmtQtyParts = (i: Pick<ListItem, 'qty' | 'unit'> & { item?: string }): [string, string | null] => {
-  const s = fmtQty(i)
+export const fmtQtyParts = (i: Pick<ListItem, 'qty' | 'unit'> & { item?: string }): [string, string | null] => qtyParts(fmtQty(i))
+const qtyParts = (s: string): [string, string | null] => {
   const k = s.indexOf(' · ')
   if (k < 0) return [s, null]
   const first = s.slice(0, k), second = s.slice(k + 3)
   return / lb$/.test(second) ? [second, first] : [first, second]
 }
 
-export default function Checklist({ listId, version, versions, items: rowItems, sectionOrder, onRowItems, send, refetch, onRegenerate, onRemoveCustom, onStopStaple, paused = false }: {
+export default function Checklist({ listId, version, versions, items: rowItems, sectionOrder, onRowItems, send, refetch, full, onHave, onSome, onRegenerate, onRemoveCustom, onStopStaple, paused = false, locked = false }: {
   listId: string
   version: number
   versions: number[]
@@ -172,6 +175,12 @@ export default function Checklist({ listId, version, versions, items: rowItems, 
   send: (key: string, checked: boolean) => Promise<ListItem[] | null>
   /** A fresh read of the row. */
   refetch: () => Promise<ListItem[] | null>
+  /** Every solver line at its full amount, by key: how much of a partly bought line is already on hand. */
+  full: Map<string, ListItem>
+  /** Have it, or need it (FOR-446). True once the row holds it. */
+  onHave: (item: ListItem, have: boolean) => Promise<boolean>
+  /** Only this much of it is in the kitchen, in the line's have-unit. */
+  onSome: (item: ListItem, amount: number) => Promise<boolean>
   onRegenerate: () => void
   /** Take one of the athlete's own lines off this list. Absent until the custom-items migration is applied. */
   onRemoveCustom?: (key: string) => void
@@ -179,6 +188,8 @@ export default function Checklist({ listId, version, versions, items: rowItems, 
   onStopStaple?: (key: string) => void
   /** The page is re-reading the household and the plan (on waking, on reconnect): nothing is sent until it has, so no tick lands on a superseded list (Codex, round 17). */
   paused?: boolean
+  /** The page is saving to this list: nothing here may leave it until that lands. */
+  locked?: boolean
 }) {
   const pausedRef = useRef(paused)
   pausedRef.current = paused
@@ -334,29 +345,54 @@ export default function Checklist({ listId, version, versions, items: rowItems, 
     void flush()
   }
 
+  // Have or need. The page writes it and the row answers, like an add; until it
+  // does, the row shows where he put it and takes no second tap. A write that
+  // fails puts the row back as it was, and the page says so.
+  const [switching, setSwitching] = useState<Map<string, boolean>>(new Map())
+  // Costco sizes and Costco's walk (FOR-442): how the list is shown, never what it holds.
+  const [costco, setCostco] = useState(readCostco)
+  const flipCostco = () => { writeCostco(!costco); setCostco(!costco) }
+
+  const [openSome, setOpenSome] = useState<string | null>(null)
+  const [someText, setSomeText] = useState('')
+  const during = async (key: string, side: boolean, write: () => Promise<boolean>) => {
+    setSwitching((m) => new Map(m).set(key, side))
+    try { return await write() } finally { setSwitching((m) => { const n = new Map(m); n.delete(key); return n }) }
+  }
+  const flip = async (i: ListItem, have: boolean) => {
+    // Opened now, shown once saved: "only some?" is about the row just tapped.
+    setOpenSome(have ? i.key : null); setSomeText('')
+    if (!(await during(i.key, have, () => onHave(i, have)))) setOpenSome((k) => (k === i.key ? null : k))
+  }
+  const only = async (i: ListItem) => {
+    if (await during(i.key, i.stocked, () => onSome(i, Number(someText)))) { setOpenSome((k) => (k === i.key ? null : k)); setSomeText('') }
+  }
+
   const rendered = useMemo(() => render(rowItems, outbox, failed), [rowItems, outbox, failed])
-  const main = rendered.filter((i) => !i.second_trip && !i.stocked)
-  const trip2 = rendered.filter((i) => i.second_trip && !i.stocked)
-  const stocked = rendered.filter((i) => i.stocked)
+  // A row he has keeps its place (FOR-446): dimmed, out of the buy count, one
+  // tap from being needed again.
+  const main = rendered.filter((i) => !i.second_trip)
+  const trip2 = rendered.filter((i) => i.second_trip)
   // Grouped by aisle in the household's walk, not by adjacency: the athlete's
   // lines are stored after the solver's and must still land in their own
   // aisle, once (FOR-240).
-  const sections: Array<{ title: string; items: typeof rendered; note?: string }> = sectionsInOrder(main, sectionOrder).map((s) => ({ title: s.section, items: s.items }))
+  const sections: Array<{ title: string; items: typeof rendered; note?: string }> = sectionsInOrder(main, costco ? costcoOrder(sectionOrder) : sectionOrder).map((s) => ({ title: s.section, items: s.items }))
   if (trip2.length) sections.push({ title: SECOND_TRIP_SECTION, items: trip2, note: 'the second shop — fresh fish and produce for week two, bought closer to the night' })
   const p = progress(rowItems)
+  const had = rowItems.length - p.total
   const pending = outbox.length
   const estimates = rendered.some((i) => i.inferred)
 
   return (
     <div className="space-y-4">
       <div className="tile p-4">
+        <p className="eyebrow-mono">the list · v{version}{versions.length > 1 ? ` · ${versions.length} versions kept` : ''}</p>
         <div className="flex items-end justify-between gap-3">
           <div>
-            <p className="eyebrow-mono">the list · v{version}{versions.length > 1 ? ` · ${versions.length} versions kept` : ''}</p>
             <p className="stat-num text-[44px] mt-1">{p.done}<span className="text-muted-foreground">/{p.total}</span></p>
-            <p className="text-[11px] text-muted-foreground lowercase">{p.total - p.done} to buy · ticks save automatically</p>
+            <p className="text-[11px] text-muted-foreground lowercase">{p.total - p.done} to buy{had > 0 ? ` · ${had} you have` : ''}</p>
           </div>
-          <button type="button" onClick={onRegenerate} className="pill-quiet px-3 py-2 text-[12px] lowercase flex items-center gap-1.5">
+          <button type="button" onClick={onRegenerate} disabled={locked} className="pill-quiet shrink-0 whitespace-nowrap px-3 min-h-[44px] text-[12px] lowercase flex items-center gap-1.5">
             <RefreshCw size={12} aria-hidden="true" /> change the menu
           </button>
         </div>
@@ -373,66 +409,95 @@ export default function Checklist({ listId, version, versions, items: rowItems, 
             `est.` fixed the marker and left the explanation contradicting it
             (Codex r2). The legend says what the marker means and claims
             nothing about the lines that lack it. */}
+        <button type="button" role="switch" aria-checked={costco} onClick={flipCostco}
+          className="tap-row row-recessed w-full min-h-[48px] mt-3 px-3 py-2 flex items-center gap-3 text-left">
+          <span className="flex-1 min-w-0">
+            <span className="block text-sm lowercase">shopping at costco</span>
+            <span className="block text-[11px] text-muted-foreground">{costco ? 'sizes and aisles vary by warehouse. no size shown means buy the amount.' : 'bulk sizes, in the order you walk it'}</span>
+          </span>
+          <span className={`pill shrink-0 px-3 py-1 text-[12px] ${costco ? 'bg-foreground text-background font-semibold' : 'pill-quiet text-muted-foreground'}`} aria-hidden="true">{costco ? 'on' : 'off'}</span>
+        </button>
         {estimates && <p className="text-[11px] text-muted-foreground mt-2">est. = not measured yet; your first cook measures it.</p>}
       </div>
 
       {sections.map((s) => (
         <section key={s.title} className="tile p-3">
-          <p className="eyebrow-mono px-1 mb-1">{s.title.toLowerCase()} · {s.items.filter((i) => i.shown).length}/{s.items.length}</p>
+          <p className="eyebrow-mono px-1 mb-1">{s.title.toLowerCase()} · {s.items.some((i) => !i.stocked) ? `${s.items.filter((i) => !i.stocked && i.shown).length}/${s.items.filter((i) => !i.stocked).length}` : 'nothing to buy'}</p>
           {s.note && <p className="text-[11px] text-muted-foreground px-1 mb-2">{s.note}</p>}
           <ul className="space-y-1">
-            {s.items.map((i) => (
-              <li key={i.key} className="flex items-stretch gap-1">
-                {/* The whole row is the checkbox (FOR-439 H3); the name takes the
-                    room and the quantity sits right, never wrapping (H4). */}
-                <button type="button" role="checkbox" onClick={() => tap(i, i.shown)} aria-checked={i.shown}
-                  className={`tap-row row-recessed w-full min-w-0 flex items-center gap-3 px-3 py-3 text-left ${i.shown ? 'text-muted-foreground' : ''}`}>
-                  <span className={`check-box ${i.shown ? 'on' : ''}`} aria-hidden="true">{i.shown && <Check size={14} strokeWidth={3} />}</span>
-                  <span className={`flex-1 min-w-0 text-sm ${i.shown ? 'line-through' : ''}`}>
-                    {i.item}
-                    {isCustom(i) && <span className="eyebrow-mono-sm ml-2">{i.custom === 'staple' ? 'every list' : 'this list'}</span>}
-                  </span>
-                  {!isCustom(i) && (() => {
-                    const [main, wide] = fmtQtyParts(i)
-                    return (
-                      <span className="data-mono shrink-0 whitespace-nowrap text-right">
-                        <b>{main}</b>{wide && <span className="hidden min-[480px]:inline"> · {wide}</span>}{i.inferred && <span className="ml-1">est.</span>}
+            {s.items.map((i) => {
+              // While a switch is saving, the row already stands where he put it.
+              const moving = switching.get(i.key)
+              const have = moving ?? i.stocked
+              const ticked = i.shown && !have
+              const part = have ? null : onHandOf(i, full)
+              const pack = costco && !have ? costcoPack(i) : null
+              const [amount, wide] = !have && !isCustom(i) && i.qty > 0 ? (pack ? qtyParts(neededQty(i)) : fmtQtyParts(i)) : ['', '']
+              const under = have
+                ? (i.stocked && i.stocked_reason && i.stocked_reason !== HAVE_IT_REASON ? i.stocked_reason : 'you have it')
+                : ''
+              const canSome = openSome === i.key && !isCustom(i) && full.has(i.key) && moving === undefined
+              return (
+                <li key={i.key} className="space-y-1">
+                  <div className="flex items-stretch gap-1">
+                    {/* The whole row is the checkbox (FOR-439 H3); the name takes the
+                        room and the amount sits under it, so neither wraps the other. */}
+                    <button type="button" role="checkbox" onClick={() => tap(i, i.shown)} aria-checked={ticked} disabled={have}
+                      className={`tap-row row-recessed flex-1 min-w-0 min-h-[52px] flex items-center gap-3 px-3 py-2 text-left ${ticked || have ? 'text-muted-foreground' : ''}`}>
+                      <span className={`check-box ${ticked ? 'on' : ''} ${have ? 'invisible' : ''}`} aria-hidden="true">{ticked && <Check size={14} strokeWidth={3} />}</span>
+                      <span className="flex-1 min-w-0">
+                        <span className={`block text-sm ${ticked ? 'line-through' : ''}`}>{i.item}</span>
+                        <span className="flex flex-wrap items-center gap-x-2 text-[11px] lowercase text-muted-foreground">
+                          {under && <span>{under}</span>}
+                          {isCustom(i) && <span className="eyebrow-mono-sm">{i.custom === 'staple' ? 'every list' : 'this list'}</span>}
+                          {pack && <span className="data-mono"><b>{pack}</b></span>}
+                          {amount && (
+                            <span className="data-mono">
+                              <span className="whitespace-nowrap">{pack ? `need ${amount}` : <b>{amount}</b>}{part !== null && ' more ·'}</span>{wide && part === null && <span className="hidden min-[480px]:inline"> · {wide}</span>}{i.inferred && <span className="ml-1">est.</span>}
+                              {part !== null && <> <span className="whitespace-nowrap">{i.some ? `${i.some} ${haveUnit(i)}` : qtyParts(exactQty({ qty: part, unit: i.unit }))[0]} on hand</span></>}
+                            </span>
+                          )}
+                          <span className="text-foreground inline-flex items-center gap-1" aria-label={`save state: ${moving !== undefined ? 'pending' : i.save}`}>
+                            {moving !== undefined && <><Loader2 size={12} aria-hidden="true" /> saving</>}
+                            {moving === undefined && i.save === 'saved' && ticked && <><Check size={12} aria-hidden="true" /> saved</>}
+                            {moving === undefined && !have && i.save === 'pending' && (online ? <><Loader2 size={12} aria-hidden="true" /> saving</> : <><CloudOff size={12} aria-hidden="true" /> queued</>)}
+                            {moving === undefined && !have && i.save === 'failed' && <span className="text-status-danger-ink">not saved · tap again</span>}
+                          </span>
+                        </span>
                       </span>
-                    )
-                  })()}
-                  <span className="shrink-0 text-[11px] lowercase text-foreground flex items-center gap-1" aria-label={`save state: ${i.save}`}>
-                    {i.save === 'saved' && i.shown && <><Check size={12} aria-hidden="true" /> saved</>}
-                    {i.save === 'pending' && (online ? <><Loader2 size={12} aria-hidden="true" /> saving</> : <><CloudOff size={12} aria-hidden="true" /> queued</>)}
-                    {i.save === 'failed' && <span className="text-status-danger-ink">not saved · tap again</span>}
-                  </span>
-                </button>
-                {i.custom === 'staple' && onStopStaple && (
-                  <button type="button" onClick={() => onStopStaple(i.key)} aria-label={`stop ${i.item} — off this list and every new list`}
-                    className="pill-quiet shrink-0 px-3 text-[11px] lowercase">stop</button>
-                )}
-                {isCustom(i) && i.custom !== 'staple' && onRemoveCustom && (
-                  <button type="button" onClick={() => onRemoveCustom(i.key)} aria-label={`take ${i.item} off this list`}
-                    className="pill-quiet shrink-0 px-3 text-[11px] lowercase">remove</button>
-                )}
-              </li>
-            ))}
+                    </button>
+                    {i.custom === 'staple' && onStopStaple && (
+                      <button type="button" onClick={() => onStopStaple(i.key)} aria-label={`stop ${i.item} — off this list and every new list`}
+                        className="pill-quiet shrink-0 px-3 min-w-[44px] text-[11px] lowercase">stop</button>
+                    )}
+                    {isCustom(i) && i.custom !== 'staple' && onRemoveCustom && (
+                      <button type="button" onClick={() => onRemoveCustom(i.key)} aria-label={`take ${i.item} off this list`}
+                        className="pill-quiet shrink-0 px-3 min-w-[44px] text-[11px] lowercase">remove</button>
+                    )}
+                    {/* Have or need (FOR-446): both sides always on show, each its own target. */}
+                    <div role="group" aria-label={`${i.item}: have or need`} className="row-recessed shrink-0 flex overflow-hidden">
+                      {([['have', true], ['need', false]] as const).map(([word, side]) => (
+                        <button key={word} type="button" aria-pressed={have === side} disabled={paused || !online || moving !== undefined}
+                          onClick={() => { if (have !== side) void flip(i, side) }}
+                          className={`tap-row min-w-[46px] min-h-[44px] px-1 text-[12px] lowercase ${have === side ? 'bg-foreground/10 text-foreground font-semibold' : 'text-muted-foreground'}`}>{word}</button>
+                      ))}
+                    </div>
+                  </div>
+                  {canSome && (
+                    <form className="flex items-center gap-2 pl-3" onSubmit={(e) => { e.preventDefault(); void only(i) }}>
+                      <label className="text-[12px] text-muted-foreground lowercase" htmlFor={`some-${i.key}`}>only some?</label>
+                      <input id={`some-${i.key}`} type="number" inputMode="decimal" min={0} step="any" placeholder="0" value={someText} onChange={(e) => setSomeText(e.target.value)}
+                        aria-label={`how much ${i.item} you have, in ${haveUnit(i)}`} className="row-recessed w-20 h-11 px-3 text-base bg-transparent stat-num" />
+                      <span className="data-mono">{haveUnit(i)}</span>
+                      <button type="submit" disabled={!(Number(someText) > 0) || paused || !online} className="pill-quiet h-11 px-4 text-[12px] lowercase font-semibold">save</button>
+                    </form>
+                  )}
+                </li>
+              )
+            })}
           </ul>
         </section>
       ))}
-
-      {stocked.length > 0 && (
-        <section className="tile p-3">
-          <p className="eyebrow-mono px-1 mb-1">{STOCKED_SECTION.toLowerCase()} · no purchase needed</p>
-          <ul className="space-y-1">
-            {stocked.map((i) => (
-              <li key={i.key} className="row-recessed flex items-center justify-between px-3 py-2 text-sm">
-                <span className="lowercase">{i.item}</span>
-                <span className="text-[11px] text-muted-foreground">{i.stocked_reason}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
     </div>
   )
 }
