@@ -101,7 +101,8 @@ export default function MonthPage() {
     if (!await saveMonthOrder(createClient(), order)) return false
     // The order is the same on every month's page, so it is right whichever is open.
     setData(d => d && { ...d, order })
-    void load(month)
+    // He may have moved on while it saved: the page showing now is the one to read again.
+    void load(shown.current)
     return true
   }
   const addGoal = async () => {

@@ -113,6 +113,8 @@ ok('the month starts and ends at local midnight', monthBounds(DEC).from === '202
   ok('with no saved order the lines run through the day', keys(inOrder(rows, [])) === 'morning,habit:a,training,evening,habit:b')
   ok('a saved order wins, whatever the time of day', keys(inOrder(rows, ['habit:b', 'evening', 'morning', 'training', 'habit:a'])) === 'habit:b,evening,morning,training,habit:a')
   ok('a line he has not placed goes at the bottom', keys(inOrder(rows, ['evening', 'morning', 'training', 'habit:b'])) === 'evening,morning,training,habit:b,habit:a')
+  const two = monthRows({ ...base, stack: [span('first', 'night', at(5)), span('second', 'morning', at(6))] })
+  ok('two habits added after that go at the bottom in the order he added them', keys(inOrder(two, ['evening', 'morning', 'training'])) === 'evening,morning,training,habit:first,habit:second')
   ok('moving a line does not change its time of day', inOrder(rows, ['habit:b'])[0].slot === 'night')
   // What he saw is what comes back, with hidden lines and brand new ones in the list.
   for (const [saved, shown] of [[[], ['b', 'a']], [['a', 'gone', 'b'], ['b', 'a']], [['a', 'b'], ['c', 'b', 'a']], [['gone', 'a', 'gone2', 'b'], ['b', 'c', 'a', 'd']]]) {
@@ -139,6 +141,7 @@ ok('the month starts and ends at local midnight', monthBounds(DEC).from === '202
   ok('the lines are one list with no space between them', (html.match(/<ul/g) ?? []).length === 1 && lines.every(([li]) => /^<li class="flex h-7"/.test(li)) && !/\b(mt|mb|my|gap|space-y)-/.test(html.match(/<ul[^>]*>/)[0]))
   ok('every date is across the top, once', (html.match(/data-day=/g) ?? []).length === 31)
   const page = readFileSync(new URL('../../src/app/month/page.tsx', import.meta.url), 'utf8')
+  ok('an order saved while he changes month re-reads the month on screen', /setData\(d => d && \{ \.\.\.d, order \}\)[^}]*void load\(shown\.current\)/.test(page))
   ok('a failed read shows an error on the page, not a month of blanks', /if \(!read\) \{ setFailed\(true\); return \}/.test(page))
   const { readMonth } = await import('../../src/lib/monthData.ts')
   const client = (bad) => ({ from: (t) => { const q = new Proxy({}, { get: (_, k) => k === 'then' ? (res) => res(t === bad ? { data: null, error: { message: 'x' } } : { data: [], error: null }) : () => q }); return q } })

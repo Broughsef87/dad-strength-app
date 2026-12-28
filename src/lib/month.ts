@@ -20,7 +20,7 @@ export interface Month { y: number; m: number }
  */
 export type Mark = 'done' | 'audible' | 'part' | 'open' | 'off'
 
-export interface MonthRow { key: string; label: string; slot: Slot; marks: Mark[]; done: number; of: number }
+export interface MonthRow { key: string; label: string; slot: Slot; marks: Mark[]; done: number; of: number; /** When a habit went into the stack. */ added?: string }
 
 export interface StackSpan { practiceId: string; title: string; slot: Slot; addedAt: string; removedAt: string | null }
 
@@ -98,7 +98,7 @@ export function monthRows({ month, stack, ticks, sessions, days, hasProgram, now
     const shown = live ?? spans[spans.length - 1]
     const r = row(`habit:${id}`, shown.title, shown.slot, day => (ticked.has(day) ? 'done' : asked(day) ? 'open' : 'off'))
     // A habit he is not running shows only in a month where he did it.
-    if (r.done > 0 || (live && r.marks.some(x => x !== 'off'))) habitRows.push(r)
+    if (r.done > 0 || (live && r.marks.some(x => x !== 'off'))) habitRows.push({ ...r, added: shown.addedAt })
   }
 
   const out: MonthRow[] = []
@@ -120,11 +120,13 @@ export function monthRows({ month, stack, ticks, sessions, days, hasProgram, now
 // Kept in month_order as row keys, top to bottom. It is only the order of these
 // lines: the time of day a habit sits under on Today is its slot.
 
-/** The rows in his order. One he has not placed yet goes at the bottom. */
+/** The rows in his order. One he has not placed yet goes at the bottom, newest last. */
 export function inOrder(rows: MonthRow[], order: string[]): MonthRow[] {
+  if (order.length === 0) return rows
   const at = new Map(order.map((k, i) => [k, i]))
   const place = (r: MonthRow) => at.get(r.key) ?? order.length
-  return [...rows].sort((a, b) => place(a) - place(b))
+  const added = (r: MonthRow) => (at.has(r.key) || !r.added ? 0 : Date.parse(r.added))
+  return [...rows].sort((a, b) => place(a) - place(b) || added(a) - added(b))
 }
 
 /** The order to save: `shown` as he left it. A line this month does not show keeps its place. */
