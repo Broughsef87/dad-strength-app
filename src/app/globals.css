@@ -361,6 +361,8 @@
   color: hsl(var(--foreground));
   font-weight: 500;
 }
+/* On a recessed row the recessed fill would vanish: the pill takes the card's. */
+.row-recessed .pill-quiet { background: hsl(var(--card)); }
 .pill-quiet:active { background: hsl(var(--muted)); }
 
 /* ── the live chip: live / earned / done (rule 02). brand-muted tint,

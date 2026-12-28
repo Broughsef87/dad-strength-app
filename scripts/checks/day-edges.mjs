@@ -1,8 +1,12 @@
-// A tick lands on the day he meant when the clocks change (FOR-531). Runs
-// the code in Denver time.
+// A tick lands on the day he meant when the clocks change (FOR-531), and a
+// skip asks the database to move the week (FOR-496). Runs the code in Denver
+// time. The database side is proved in scripts/proofs/small-race-fixes.sql.
 process.env.TZ = 'America/Denver'
 const { localDay } = await import('../../src/lib/today.ts')
 const { checkInHabit } = await import('../../src/lib/practice/checkin.ts')
+const { advanceAfterSkip } = await import('../../src/lib/programs/advance.ts')
+const { scheduledDayNumbers } = await import('../../src/lib/programs/schedule.ts')
+const { PROGRAMS } = await import('../../src/lib/programs/index.ts')
 
 let checks = 0, fails = 0
 const ok = (label, cond) => { checks++; if (!cond) { fails++; console.log(`FAIL  ${label}`) } }
@@ -57,6 +61,15 @@ const on = (r, d) => new Date(r.created_at).toDateString() === d.toDateString()
   ok('an end that is not one day on is refused, and writes nothing', got.every(r => !r.ok) && s.rows.length === 0)
   const old = await tick(s, now, { since: y.since, until: undefined })
   ok('an app loaded before this still works', old.ok && s.rows.length === 1 && on(s.rows[0], at(2027, 5, 1)))
+}
+
+{
+  const calls = [], program = PROGRAMS['hybrid-dad']
+  const db = { rpc: async (n, a) => (calls.push([n, a]), { error: null }) }
+  await advanceAfterSkip(db, '2026-12-01T00:00:00Z', program, 13)
+  ok('a skip sends the run, the week and what that week schedules', calls.length === 1 && calls[0][0] === 'advance_week_if_done' &&
+    JSON.stringify(calls[0][1]) === JSON.stringify({ p_started_at: '2026-12-01T00:00:00Z', p_week: 13, p_scheduled: scheduledDayNumbers(program, 13) }))
+  ok('a refusal is not swallowed', await advanceAfterSkip({ rpc: async () => ({ error: { message: 'no' } }) }, null, program, 1).then(() => false, () => true))
 }
 
 console.log(`day-edges: ${checks - fails}/${checks} passed`)
