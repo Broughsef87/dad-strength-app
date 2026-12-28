@@ -11,11 +11,11 @@ import { SWIPE } from './MonthGrid'
 
 const BTN = 'h-full w-11 shrink-0 flex items-center justify-center text-foreground aria-disabled:text-muted-foreground aria-disabled:saturate-[.15]'
 
-function Line({ row, at, of, onMove }: { row: MonthRow; at: number; of: number; onMove: (by: 1 | -1) => void }) {
+function Line({ row, at, of, locked, onMove }: { row: MonthRow; at: number; of: number; /** An order is saving, so no line moves. */ locked: boolean; onMove: (by: 1 | -1) => void }) {
   const drag = useDragControls()
   const move = (by: 1 | -1) => (e: React.MouseEvent<HTMLButtonElement>) => {
     const btn = e.currentTarget
-    if (at + by < 0 || at + by >= of) return
+    if (locked || at + by < 0 || at + by >= of) return
     onMove(by)
     // The line moves in the page, which can drop focus from its own button.
     requestAnimationFrame(() => btn.focus())
@@ -25,9 +25,9 @@ function Line({ row, at, of, onMove }: { row: MonthRow; at: number; of: number; 
       <span className={`flex flex-1 min-w-0 items-center px-2 text-[13px] leading-4 font-medium ${SWIPE[row.slot]}`}>
         <span className="line-clamp-2 break-words">{row.label}</span>
       </span>
-      <button type="button" className={BTN} aria-label={`move ${row.label} up`} aria-disabled={at === 0} onClick={move(-1)}><ChevronUp size={16} aria-hidden /></button>
-      <button type="button" className={BTN} aria-label={`move ${row.label} down`} aria-disabled={at === of - 1} onClick={move(1)}><ChevronDown size={16} aria-hidden /></button>
-      <span aria-hidden data-grip onPointerDown={e => { e.preventDefault(); drag.start(e) }} className="h-full w-11 shrink-0 flex items-center justify-center text-muted-foreground cursor-grab touch-none active:cursor-grabbing"><GripVertical size={16} /></span>
+      <button type="button" className={BTN} aria-label={`move ${row.label} up`} aria-disabled={locked || at === 0} onClick={move(-1)}><ChevronUp size={16} aria-hidden /></button>
+      <button type="button" className={BTN} aria-label={`move ${row.label} down`} aria-disabled={locked || at === of - 1} onClick={move(1)}><ChevronDown size={16} aria-hidden /></button>
+      <span aria-hidden data-grip onPointerDown={e => { e.preventDefault(); if (!locked) drag.start(e) }} className="h-full w-11 shrink-0 flex items-center justify-center text-muted-foreground cursor-grab touch-none active:cursor-grabbing"><GripVertical size={16} /></span>
     </Reorder.Item>
   )
 }
@@ -60,10 +60,10 @@ export default function MonthOrder({ rows, onSave, onCancel }: {
   return (
     <div data-check="month-order">
       <MotionConfig reducedMotion="user">
-        <Reorder.Group as="ul" axis="y" values={keys} onReorder={setKeys} aria-label="order of the lines">
+        <Reorder.Group as="ul" axis="y" values={keys} onReorder={next => { if (!saving) setKeys(next) }} aria-label="order of the lines">
           {keys.map((k, i) => {
             const row = byKey.get(k)
-            return row && <Line key={k} row={row} at={i} of={keys.length} onMove={by => move(k, by)} />
+            return row && <Line key={k} row={row} at={i} of={keys.length} locked={saving} onMove={by => move(k, by)} />
           })}
         </Reorder.Group>
       </MotionConfig>
