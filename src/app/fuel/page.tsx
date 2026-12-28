@@ -718,7 +718,7 @@ export default function FuelPage() {
               {step !== 'intake' && onHandWarnings.length > 0 && (
                 <div className="status-msg danger text-[12px] space-y-2" role="alert">
                   {onHandWarnings.map((w) => <p key={w}>{w}</p>)}
-                  <button type="button" className="pill-quiet px-3 py-1.5 text-[12px] lowercase" onClick={() => setStep('intake')}>fix it in settings</button>
+                  <button type="button" className="pill-quiet px-3 py-1.5 text-[12px] lowercase" disabled={busy} onClick={() => setStep('intake')}>fix it in settings</button>
                 </div>
               )}
               {refreshFailed && (
@@ -730,13 +730,13 @@ export default function FuelPage() {
               {live && plan && plan.id !== live.id && (
                 <div className="tile p-3 flex items-center justify-between gap-3">
                   <p className="text-[12px] text-muted-foreground lowercase">showing the menu starting {plan.week_start} · this week&apos;s started {live.week_start}</p>
-                  <button type="button" className="pill-quiet px-3 py-1.5 text-[12px] lowercase shrink-0" onClick={() => void openLive()}>back to this week</button>
+                  <button type="button" className="pill-quiet px-3 py-1.5 text-[12px] lowercase shrink-0" disabled={busy} onClick={() => void openLive()}>back to this week</button>
                 </div>
               )}
               {upcoming && (
                 <div className="tile p-3 flex items-center justify-between gap-3">
                   <p className="text-[12px] text-muted-foreground lowercase">next menu already planned · starts {upcoming.week_start}</p>
-                  <button type="button" className="pill-quiet px-3 py-1.5 text-[12px] lowercase shrink-0" onClick={() => void openUpcoming()}>open it</button>
+                  <button type="button" className="pill-quiet px-3 py-1.5 text-[12px] lowercase shrink-0" disabled={busy} onClick={() => void openUpcoming()}>open it</button>
                 </div>
               )}
               {step === 'intake' && <IntakeForm initial={household ?? DEFAULT_HOUSEHOLD} meals={meals} saving={busy} onSave={onSaveHousehold} />}
@@ -775,7 +775,7 @@ export default function FuelPage() {
                 // its outbox, refs and effects never straddle two lists (Codex, round 5).
                 <>
                   {shopped(list.items) && (
-                    <button type="button" className="pill-quiet w-full min-h-[48px] text-[13px] lowercase" onClick={() => setStep('week')}>all bought · see your week</button>
+                    <button type="button" className="pill-quiet w-full min-h-[48px] text-[13px] lowercase" disabled={busy} onClick={() => setStep('week')}>all bought · see your week</button>
                   )}
                   {askStarter && (
                     <section className="tile p-3 space-y-2" aria-label="staples and snacks">
@@ -787,10 +787,10 @@ export default function FuelPage() {
                       </div>
                     </section>
                   )}
-                  {starter === 'open' && customOn && <StarterList sectionOrder={sectionOrder} already={staples.map((x) => x.item)} onAdd={onAddCustom} onClose={closeStarter} />}
+                  {starter === 'open' && customOn && <StarterList sectionOrder={sectionOrder} already={staples.map((x) => x.item)} onAdd={onAddCustom} onSaving={setBusy} waiting={refreshing || refreshFailed} onClose={closeStarter} />}
                   <Checklist key={listId} listId={listId} version={list.version} versions={versions} items={list.items} sectionOrder={sectionOrder}
                     onRowItems={onRowItems} send={send} refetch={refetch} full={full} onHave={onHave} onSome={onSome}
-                    onRegenerate={() => setStep('plan')} paused={refreshing || refreshFailed}
+                    onRegenerate={() => setStep('plan')} locked={busy} paused={refreshing || refreshFailed}
                     onRemoveCustom={customOn ? (key) => void onRemoveCustom(key) : undefined} onStopStaple={customOn ? onStopStapleLine : undefined} />
                   {customOn && (
                     <AddItem sectionOrder={sectionOrder} staples={staples} busy={adding} onAdd={onAddCustom} onStopStaple={(id) => void onStopStaple(id)}

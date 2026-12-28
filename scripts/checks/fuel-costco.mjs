@@ -77,11 +77,22 @@ const on = render()
 ok('on: the pack, and what the dinners need beside it', /2 × 3 lb bag/.test(on) && /need 60 oz|need 3\.8 lb/.test(on) && /48 oz can/.test(on))
 ok('on: the Costco walk', on.indexOf('raw shrimp') < on.indexOf('olive oil') && on.indexOf('olive oil') < on.indexOf('coffee'))
 ok('on: it says sizes vary', /vary by warehouse/.test(on))
+{
+  const stock = [{ ...item({ item: 'chicken stock', qty: 0.75, unit: 'cup dry', section: 'Pantry' }) }, { ...item({ item: 'yellow onion', qty: 2, unit: 'each', section: 'Produce' }) }]
+  const h = renderToStaticMarkup(createElement(Checklist, { listId: 'l1', version: 1, versions: [1], items: stock, sectionOrder: ['Produce', 'Pantry'], onRowItems() {}, send: async () => null, refetch: async () => null, full: new Map(), onHave: async () => true, onSome: async () => true, onRegenerate() {}, locked: true }))
+  ok('on: stock says the cups the dinners use, never a carton beside a case', /need 0\.8 cup</.test(h) && !/carton \(32 oz\)/.test(h) && /need 2</.test(h))
+  ok('while the setup saves, the list cannot be left for the menu', /<button[^>]*disabled=""[^>]*>(<[^>]*>)*\s*change the menu/.test(h) || /disabled=""[^>]*>(?:(?!<button).)*change the menu/.test(h))
+}
 C.writeCostco(false)
 eq('off again leaves nothing behind', [render() === plain, store.size], [true, 0])
-const setup = renderToStaticMarkup(createElement(StarterList, { sectionOrder: ['Produce', 'Pantry'], already: ['bananas'], onAdd: async () => null, onClose() {} }))
+const setup = renderToStaticMarkup(createElement(StarterList, { sectionOrder: ['Produce', 'Pantry'], already: ['bananas'], onAdd: async () => null, onSaving() {}, onClose() {} }))
 const n = S.starterFor([], 1, ['bananas']).filter((s) => !s.lasts).length
 ok('the setup says how many it will add, and skips what is already on', setup.includes(`add ${n} to every list`) && !/bananas/.test(setup))
+
+const waitingSetup = renderToStaticMarkup(createElement(StarterList, { sectionOrder: ['Produce', 'Pantry'], already: [], onAdd: async () => null, onSaving() {}, waiting: true, onClose() {} }))
+ok('the setup waits for a list that is being re-read', /disabled=""[^>]*>add \d+ to every list/.test(waitingSetup) && !/disabled=""[^>]*>add \d+ to every list/.test(setup))
+const page = readFileSync(new URL('../../src/app/fuel/page.tsx', import.meta.url), 'utf8')
+ok('while the setup saves the page holds still: no step, menu, cycle or settings change can drop the form', /<StarterList [^>]*onSaving=\{setBusy\}/.test(page.replace(/=>/g, '')) && /locked=\{busy\}/.test(page) && ['openLive()', 'openUpcoming()'].every((f) => page.includes(`disabled={busy} onClick={() => void ${f}}`)) && ["setStep('week')}>all bought", "setStep('intake')}>fix it"].every((f) => page.includes(`disabled={busy} onClick={() => ${f}`)))
 
 if (fails.length) { console.error('fuel-costco FAILED:'); fails.forEach((f) => console.error('  x ' + f)); process.exit(1) }
 console.log(`fuel-costco: ${pass} checks passed`)

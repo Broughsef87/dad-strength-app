@@ -13,7 +13,7 @@ import { HAVE_IT_REASON, SECOND_TRIP_SECTION } from '../../lib/fuel/solve'
 import { haveUnit } from '../../lib/fuel/onhand'
 import { onHandOf } from '../../lib/fuel/havelist'
 import { isCustom, sectionsInOrder } from '../../lib/fuel/custom'
-import { buyableQty, exactQty } from '../../lib/fuel/buyable'
+import { buyableQty, exactQty, neededQty } from '../../lib/fuel/buyable'
 import { costcoOrder, costcoPack, readCostco, writeCostco } from '../../lib/fuel/costco'
 import { acknowledge, adopt, drop, enqueue, hold, nextExpiry, orphans, outboxKey, outboxPrefix, ORPHAN_AFTER_MS, outstanding, pendingFor, progress, reconcile, released, render, type StoredOutbox, type TickIntent } from '../../lib/fuel/ticks'
 
@@ -161,7 +161,7 @@ const qtyParts = (s: string): [string, string | null] => {
   return / lb$/.test(second) ? [second, first] : [first, second]
 }
 
-export default function Checklist({ listId, version, versions, items: rowItems, sectionOrder, onRowItems, send, refetch, full, onHave, onSome, onRegenerate, onRemoveCustom, onStopStaple, paused = false }: {
+export default function Checklist({ listId, version, versions, items: rowItems, sectionOrder, onRowItems, send, refetch, full, onHave, onSome, onRegenerate, onRemoveCustom, onStopStaple, paused = false, locked = false }: {
   listId: string
   version: number
   versions: number[]
@@ -188,6 +188,8 @@ export default function Checklist({ listId, version, versions, items: rowItems, 
   onStopStaple?: (key: string) => void
   /** The page is re-reading the household and the plan (on waking, on reconnect): nothing is sent until it has, so no tick lands on a superseded list (Codex, round 17). */
   paused?: boolean
+  /** The page is saving to this list: nothing here may leave it until that lands. */
+  locked?: boolean
 }) {
   const pausedRef = useRef(paused)
   pausedRef.current = paused
@@ -390,7 +392,7 @@ export default function Checklist({ listId, version, versions, items: rowItems, 
             <p className="stat-num text-[44px] mt-1">{p.done}<span className="text-muted-foreground">/{p.total}</span></p>
             <p className="text-[11px] text-muted-foreground lowercase">{p.total - p.done} to buy{had > 0 ? ` · ${had} you have` : ''}</p>
           </div>
-          <button type="button" onClick={onRegenerate} className="pill-quiet shrink-0 whitespace-nowrap px-3 min-h-[44px] text-[12px] lowercase flex items-center gap-1.5">
+          <button type="button" onClick={onRegenerate} disabled={locked} className="pill-quiet shrink-0 whitespace-nowrap px-3 min-h-[44px] text-[12px] lowercase flex items-center gap-1.5">
             <RefreshCw size={12} aria-hidden="true" /> change the menu
           </button>
         </div>
@@ -429,8 +431,8 @@ export default function Checklist({ listId, version, versions, items: rowItems, 
               const have = moving ?? i.stocked
               const ticked = i.shown && !have
               const part = have ? null : onHandOf(i, full)
-              const [amount, wide] = !have && !isCustom(i) && i.qty > 0 ? fmtQtyParts(i) : ['', '']
               const pack = costco && !have ? costcoPack(i) : null
+              const [amount, wide] = !have && !isCustom(i) && i.qty > 0 ? (pack ? qtyParts(neededQty(i)) : fmtQtyParts(i)) : ['', '']
               const under = have
                 ? (i.stocked && i.stocked_reason && i.stocked_reason !== HAVE_IT_REASON ? i.stocked_reason : 'you have it')
                 : ''

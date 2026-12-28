@@ -16,12 +16,16 @@ function Choice({ on, label, disabled, onClick }: { on: boolean; label: string; 
   )
 }
 
-export default function StarterList({ sectionOrder, already, onAdd, onClose }: {
+export default function StarterList({ sectionOrder, already, onAdd, onSaving, waiting = false, onClose }: {
   sectionOrder: string[]
   /** Names already on every list when this opened. */
   already: string[]
   /** Returns what went wrong, in words, or null when it landed. */
   onAdd: (item: string, section: string, everyList: boolean) => Promise<string | null>
+  /** True while the picks are being saved: the page holds still, so this form and its list outlive the save. */
+  onSaving: (on: boolean) => void
+  /** The page is re-reading the list: a save waits for it. */
+  waiting?: boolean
   onClose: () => void
 }) {
   // Held from the moment it opened: what this very form adds must not reshuffle it mid-save.
@@ -39,14 +43,15 @@ export default function StarterList({ sectionOrder, already, onAdd, onClose }: {
   const picks = offered.filter(ticked)
 
   const save = async () => {
-    if (!picks.length || saving) return
-    setSaving(true); setError(null)
+    if (!picks.length || saving || waiting) return
+    setSaving(true); onSaving(true); setError(null)
     for (const s of picks) {
       let e: string | null
       try { e = await onAdd(s.item, starterSection(s, sectionOrder, defaultSection(sectionOrder)), true) } catch { e = 'no signal' }
-      if (e) { setError(`stopped at ${s.item}: ${e}`); setSaving(false); return }
+      if (e) { setError(`stopped at ${s.item}: ${e}`); setSaving(false); onSaving(false); return }
       setAdded((xs) => [...xs, s.item])
     }
+    onSaving(false)
     onClose()
   }
 
@@ -91,7 +96,7 @@ export default function StarterList({ sectionOrder, already, onAdd, onClose }: {
       {error && <p className="status-msg danger text-[12px]" role="alert">{error}</p>}
       <div className="flex gap-2">
         <button type="button" className="pill-quiet shrink-0 px-4 min-h-[48px] text-[12px] lowercase" disabled={saving} onClick={onClose}>not now</button>
-        <button type="button" className={`${picks.length ? 'pill-volt' : 'pill-quiet text-muted-foreground'} flex-1 min-h-[48px] text-sm lowercase`} disabled={saving || !picks.length} onClick={() => void save()}>
+        <button type="button" className={`${picks.length ? 'pill-volt' : 'pill-quiet text-muted-foreground'} flex-1 min-h-[48px] text-sm lowercase`} disabled={saving || waiting || !picks.length} onClick={() => void save()}>
           {saving ? 'adding…' : picks.length ? `add ${picks.length} to every list` : 'nothing ticked'}
         </button>
       </div>
