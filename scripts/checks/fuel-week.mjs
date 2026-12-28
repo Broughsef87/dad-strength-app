@@ -10,7 +10,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import * as weekViewModule from '../../src/components/fuel/WeekView.tsx'
 const W = await import('../../src/lib/fuel/week.ts')
 const { dinnersIcs } = await import('../../src/lib/fuel/ics.ts')
-const { loadTonight } = await import('../../src/lib/fuel/store.ts')
+const { loadTonight, setDinnerDays } = await import('../../src/lib/fuel/store.ts')
 const unwrap = (m) => (m.default && m.default.default ? m.default.default : m.default)
 const WeekView = unwrap(weekViewModule)
 
@@ -72,6 +72,16 @@ const stored = { id: 'p', version: 1, week_start: MON, meal_ids: four, rules_sna
 eq('tonight reads the stored day', (await loadTonight(fake([stored]), 'u', day(2)))?.slug, 'thighs')
 eq('an open night has no dinner', await loadTonight(fake([stored]), 'u', day(4)), null)
 eq('before the column exists, the spread answers', (await loadTonight(fake([{ ...stored, dinner_days: undefined }], true), 'u', day(1)))?.slug, 'thighs')
+
+// ── a move says what it read ─────────────────────────────────────────────────
+{
+  let sent
+  const db = (error) => ({ rpc: async (fn, args) => { sent = { fn, ...args }; return { data: error ? null : args.p_days, error } } })
+  eq('a move sends the days it read beside the days it wants', [(await setDinnerDays(db(null), 'p', [6, 1], [0, 1])).days, sent], [[6, 1], { fn: 'fuel_set_dinner_days', p_plan_id: 'p', p_days: [6, 1], p_was: [0, 1] }])
+  await setDinnerDays(db(null), 'p', [6, 1], null)
+  ok('a plan nobody has moved says so', sent.p_was === null)
+  for (const [code, stale] of [['FU001', true], ['FU002', true], ['22023', false], [undefined, false]]) ok(`refused with ${code}: stale is ${stale}`, (await setDinnerDays(db({ code, message: 'x' }), 'p', [6, 1], null)).stale === stale)
+}
 
 // ── the calendar file ───────────────────────────────────────────────────────
 const ics = dinnersIcs(MON, [{ day: 27, name: 'Crème brûlée, thighs; rice\\beans with a very long name that has to be folded somewhere', note: '20 min active', url: 'https://x.test/fuel?recipe=a' }, { day: 0, name: 'fish' }], new Date('2027-01-03T18:00:00.123Z'))

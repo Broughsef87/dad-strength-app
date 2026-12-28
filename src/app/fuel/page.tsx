@@ -444,11 +444,18 @@ export default function FuelPage() {
     const newId = res.list.id, newKeys = new Set(res.list.items.map((i) => i.key))
     const stillHad = rebuild ? (list?.items ?? []).filter((i) => i.custom === 'staple' && i.stocked && newKeys.has(i.key)) : []
     if (stillHad.length) await writeHave(newId, stillHad.flatMap((i) => sayHave(i, true, new Map())))
-    // A dinner still on the rebuilt menu keeps its night (FOR-441). If this
-    // does not save, the week falls back to the spread.
+    // A dinner still on the rebuilt menu keeps its night (FOR-441). Tried
+    // twice; if it still does not save, the week is the usual spread and he is
+    // told, because the list itself did save.
     if (rebuild && plan) {
       const days = carryDays(plan, built, meals)
-      if (days.join() !== dinnerDays(built, meals).join()) await setDinnerDays(supabase, built.id, days).then((r) => { if (r.days) putDays(built.id, r.days) }, () => undefined)
+      if (days.join() !== dinnerDays(built, meals).join()) {
+        const keep = () => setDinnerDays(supabase, built.id, days, built.dinner_days ?? null).catch(() => null)
+        let r = await keep()
+        if (!r?.days && !r?.stale) r = await keep()
+        if (r?.days) putDays(built.id, r.days)
+        else setError('your list is saved, but the nights you picked for dinners did not carry over. check the week and move them again')
+      }
     }
     setBusy(false)
   }
@@ -463,8 +470,8 @@ export default function FuelPage() {
     const id = plan.id
     setMovingDinner(true); setError(null)
     try {
-      const r = await setDinnerDays(supabase, id, days)
-      if (r.superseded) { setError('this menu was changed somewhere else, so nothing moved. this is the newest one'); void refresh(); return false }
+      const r = await setDinnerDays(supabase, id, days, plan.dinner_days ?? null)
+      if (r.stale) { setError('this menu was changed somewhere else, so nothing moved. this is the newest one'); void refresh(); return false }
       if (r.error || !r.days) { setError(isMissingTable(r.error) ? 'moving dinners is not switched on yet' : 'that did not save — tap it again when you have signal'); return false }
       putDays(id, r.days)
       return true

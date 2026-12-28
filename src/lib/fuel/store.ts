@@ -333,11 +333,15 @@ export async function loadTonight(db: Db, userId: string, today: Date): Promise<
   return { slug: entry.slug, name: dinnerName(entry, meals), servings: entry.servings, minutes: meal?.active_cook_minutes ?? null, hasRecipe: !!meal }
 }
 
-/** Put every dinner of a plan on its day (FOR-441). Refused on a superseded plan, as a tick is on its list. */
-export async function setDinnerDays(db: Db, planId: string, days: number[]): Promise<{ days: number[] | null; error: { code?: string; message?: string } | null; superseded: boolean }> {
-  if (typeof db.rpc !== 'function') return { days: null, error: { message: 'no client' }, superseded: false }
-  const { data, error } = await db.rpc('fuel_set_dinner_days', { p_plan_id: planId, p_days: days })
-  return { days: (data as number[] | null) ?? null, error, superseded: error?.code === SUPERSEDED }
+/**
+ * Put every dinner of a plan on its day (FOR-441). `was` is the plan's stored
+ * days as this page read them: when another tab has moved a dinner since, the
+ * database writes nothing. That, and a superseded plan, come back as `stale`.
+ */
+export async function setDinnerDays(db: Db, planId: string, days: number[], was: number[] | null): Promise<{ days: number[] | null; error: { code?: string; message?: string } | null; stale: boolean }> {
+  if (typeof db.rpc !== 'function') return { days: null, error: { message: 'no client' }, stale: false }
+  const { data, error } = await db.rpc('fuel_set_dinner_days', { p_plan_id: planId, p_days: days, p_was: was })
+  return { days: (data as number[] | null) ?? null, error, stale: error?.code === SUPERSEDED || error?.code === DAYS_MOVED }
 }
 
 /** The newest list for a plan — used to resume a cycle the athlete chose. */
@@ -417,6 +421,8 @@ async function storedNights(db: Db, planId: string): Promise<Plan['entries'] | n
 /** The one write to checked. Returns the row's items as the row now holds them. */
 /** The SQLSTATE the tick function raises for a list whose cycle has a newer version (FOR-233, the write-side guard). */
 export const SUPERSEDED = 'FU001'
+/** The dinners of this plan were moved since they were read (fuel_set_dinner_days). */
+export const DAYS_MOVED = 'FU002'
 
 export async function setItemChecked(db: Db, listId: string, key: string, checked: boolean): Promise<{ items: ListItem[] | null; error: { code?: string; message?: string } | null; superseded: boolean }> {
   if (typeof db.rpc !== 'function') return { items: null, error: { message: 'no client' }, superseded: false }
