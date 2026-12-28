@@ -128,7 +128,11 @@ assert(!/attempt\s*<\s*\d/.test(dash), 'the dashboard has no bounded retry loop'
 // FOR-535: dayNonce only tells the month card to read again. It must never feed the protocol, the checklist or adherence.
 assert((dash.match(/\bdayNonce\b/g) ?? []).length === 2 && /<MonthCard refresh=\{dayNonce \+ protocolTick\}/.test(dash),
   'dayNonce feeds the month card and nothing else')
-assert((dash.replace(/const \[(?:openProtocolNonce, setOpenProtocolNonce|dayNonce, setDayNonce)\] = useState\(0\)/g, '').match(/useState\(0\)/g) ?? []).length === 1,
+// FOR-544: listNonce only tells the Today list to read again when a habit is added from the month card. Not a save signal.
+assert((ALL.get('src/app/dashboard/page.tsx').match(/\blistNonce\b/g) ?? []).length === 3 && /<TodayCard[^]*?listNonce=\{listNonce\}\s*\/>/.test(dash)
+  && (ALL.get('src/components/TodayCard.tsx').match(/\blistNonce\b/g) ?? []).length === 3 && /useEffect\(\(\) => \{ void load\(\) \}, \[load, listNonce\]\)/.test(dash),
+  'listNonce re-reads the Today list and nothing else')
+assert((dash.replace(/const \[(?:openProtocolNonce, setOpenProtocolNonce|dayNonce, setDayNonce|listNonce, setListNonce)\] = useState\(0\)/g, '').match(/useState\(0\)/g) ?? []).length === 1,
   'the dashboard carries ONE save signal, not a general one plus a protocol-only one')
 
 const guards = SRC.filter((p) => ALL.get(p).includes('beforeunload'))
