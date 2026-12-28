@@ -54,12 +54,12 @@ import RecipeView from '../../components/fuel/RecipeView'
 import type { Household, ListItem, MealRow, Plan, RotationMealRow, RotationRow } from '../../lib/fuel/types'
 import {
   DEFAULT_HOUSEHOLD, addCustomItem, addStaple, createOwnMeal, createVersion, isMissingColumn, isMissingTable, loadActive, loadHousehold, loadListFor, loadMeals, loadRotations, loadStaples, loadVersions,
-  readItems, removeCustomItem, saveHousehold, saveOnHand, setDinnerDays, setItemChecked, setItemHave, retireOwnMeal, stopStaple, updateOwnMeal, type ListRow, type PlanRow,
+  readItems, removeCustomItem, saveHousehold, saveOnHand, setDinnerDays, setItemChecked, setItemHave, settleDays, retireOwnMeal, stopStaple, updateOwnMeal, type ListRow, type PlanRow,
 } from '../../lib/fuel/store'
 import { customKey, isCustom, stapleIdFromKey, type StapleRow } from '../../lib/fuel/custom'
 import { answerStarter, starterAnswered } from '../../lib/fuel/starter'
 import { fullLines, rowsForBuild, sayHave, saySome, type HaveLine } from '../../lib/fuel/havelist'
-import { carryDays, dinnerDays, dinnerName, recipeHref, shopped } from '../../lib/fuel/week'
+import { dinnerDays, dinnerName, recipeHref, shopped } from '../../lib/fuel/week'
 import { dinnersIcs } from '../../lib/fuel/ics'
 import type { OwnMealDraft } from '../../lib/fuel/ownMeal'
 import { changed, inventoryFresh, listUnchanged } from '../../lib/fuel/version'
@@ -446,19 +446,12 @@ export default function FuelPage() {
     const newId = res.list.id, newKeys = new Set(res.list.items.map((i) => i.key))
     const stillHad = rebuild ? (list?.items ?? []).filter((i) => i.custom === 'staple' && i.stocked && newKeys.has(i.key)) : []
     if (stillHad.length) await writeHave(newId, stillHad.flatMap((i) => sayHave(i, true, new Map())))
-    // A dinner still on the rebuilt menu keeps its night (FOR-441). Tried
-    // twice; if it still does not save, the week is the usual spread and he is
-    // told, because the list itself did save.
-    if (rebuild && plan) {
-      const days = carryDays(plan, built, meals)
-      if (days.join() !== dinnerDays(built, meals).join()) {
-        const keep = () => setDinnerDays(supabase, built.id, days, built.dinner_days ?? null).catch(() => null)
-        let r = await keep()
-        if (!r?.days && !r?.stale) r = await keep()
-        if (r?.days) putDays(built.id, r.days)
-        else setError('your list is saved, but the nights you picked for dinners did not carry over. check the week and move them again')
-      }
-    }
+    // Every build stores its nights, and a dinner still on the menu keeps the
+    // one it had (FOR-441). If they do not save, the week is the usual spread
+    // and he is told when there were nights to keep: the list itself did save.
+    const nights = await settleDays(supabase, userId, built, meals).catch(() => ({ days: null, carried: built.version > 1 }))
+    if (nights.days) putDays(built.id, nights.days)
+    else if (nights.carried) setError('your list is saved, but the nights you picked for dinners did not carry over. check the week and move them again')
     setBusy(false)
   }
 
