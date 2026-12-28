@@ -378,6 +378,41 @@ ok('reply: title-only never shows a model reply', replyLines('title_only', 'Only
   const late = await dropIn({ url }, deps(s, good(), reader({ [url]: fullRead('Late') })))
   ok('two retries: a claim left behind runs out', late.status === 'added' && late.distilled && s.practice_items[0].title === 'Late' && !s.practice_items[0].flags.length)
 }
+{ // A claim whose answer comes back after it ran out must not write over a newer retry (FOR-548).
+  const s = newState()
+  const url = 'https://example.com/slow-claim'
+  const good = () => scripted({ distill: distill(), merge_judge: { judgments: [] } })
+  await dropIn({ url }, deps(s, scripted({ distill: null }), reader({ [url]: fullRead('First') })))
+  const now = Date.now
+  // `during` runs after A's claim lands and before A hears back, `late` ms later.
+  const slowClaim = (late, during) => { let held = false; return { from(t) {
+    const q = fakeDb(s).from(t), up = q.update
+    if (t === 'practice_items') q.update = p => {
+      up(p); if (held) return q
+      held = true
+      const then = q.then
+      q.then = (res, rej) => new Promise(r => then(r)).then(async v => { Date.now = () => now() + late; await during(); return v }).then(res, rej)
+      return q
+    }
+    return q
+  } } }
+  const alone = await dropIn({ url }, deps(s, good(), reader({ [url]: fullRead('Alone') }), { db: slowClaim(45_000, async () => {}) })).then(() => 'ok', e => e.code)
+  Date.now = now
+  ok('slow claim: with too little of it left, nothing is written and the item can be retried at once', alone === 'db' && s.practice_sources[0].title === 'First' && s.practice_items[0].flags.some(f => f.kind === 'distill_failed' && !f.claimed))
+  let b = null
+  const a = await dropIn({ url }, deps(s, good(), reader({ [url]: { ...fullRead('A'), text: words(60) } }), { db: slowClaim(70_000, async () => {
+    b = await dropIn({ url }, deps(s, good(), reader({ [url]: { ...fullRead('B'), text: words(90) } })))
+  }) })).then(r => r.status, e => e.code)
+  Date.now = now
+  ok('slow claim: the newer retry keeps its source and text', b?.status === 'added' && a === 'duplicate' && s.practice_items[0].title === 'B' && s.practice_sources[0].title === 'B' && s.practice_source_text[0].body === words(90) && !s.practice_items[0].flags.length)
+  const real = AbortSignal.timeout, asked = []
+  s.practice_items[0].flags = [{ kind: 'distill_failed' }]
+  AbortSignal.timeout = ms => { asked.push(ms); return real.call(AbortSignal, ms) }
+  signals.length = 0
+  await dropIn({ url }, deps(s, good(), reader({ [url]: fullRead('Timed') })))
+  AbortSignal.timeout = real
+  ok('slow claim: the claim has a time limit too, and with both writes it fits inside the claim', signals.slice(0, 3).map(x => x[0]).join() === 'practice_items,practice_sources,practice_source_text' && asked.slice(0, 3).reduce((x, y) => x + y, 0) < 60_000)
+}
 { // A source write that stalls gives up before its claim can run out (FOR-543).
   const real = AbortSignal.timeout, asked = []
   AbortSignal.timeout = ms => { asked.push(ms); return real.call(AbortSignal, ms) }
