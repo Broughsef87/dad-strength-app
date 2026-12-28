@@ -220,6 +220,10 @@
     {
       "file": "20261230_set_versions.sql",
       "reason": "not a Fuel migration: it adds a version column to workout_logs and ares_session_logs (FOR-513)"
+    },
+    {
+      "file": "20270102_month_order.sql",
+      "reason": "not a Fuel migration: one new table holding the order of the month tracker's lines (FOR-544), proved in scripts/proofs/month-order.sql"
     }
   ]
 }

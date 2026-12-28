@@ -47,6 +47,8 @@ interface Props {
   onSaved: () => void
   /** Something the month tracker shows was saved. */
   onDayChanged: () => void
+  /** Bumped when a habit was added outside this card, so the list reads again. */
+  listNonce?: number
 }
 
 const SLOT_LABEL: Record<Slot | 'anytime', string> = {
@@ -114,7 +116,7 @@ function WeekDots({ days }: { days: boolean[] }) {
 }
 
 const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
-  { trainingLine, trainingWeek = null, onStartSession, session, onTrainingSaved, forceProtocol, openProtocolNonce, onSaved, onDayChanged }, protocolRef,
+  { trainingLine, trainingWeek = null, onStartSession, session, onTrainingSaved, forceProtocol, openProtocolNonce, onSaved, onDayChanged, listNonce = 0 }, protocolRef,
 ) {
   const { isPro } = useSubscription()
   const [habits, setHabits] = useState<TodayHabit[]>([])
@@ -179,7 +181,7 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
       setLoadedFor(day)
     } catch { setHabitsFailed(true) }
   }, [])
-  useEffect(() => { void load() }, [load])
+  useEffect(() => { void load() }, [load, listNonce])
   // Coming back to the tab on a new day re-reads the list.
   useEffect(() => {
     const onShow = () => { if (document.visibilityState === 'visible' && loadedFor && loadedFor !== localMidnightIso(new Date())) void load() }

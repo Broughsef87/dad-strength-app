@@ -172,6 +172,7 @@ export default function Settings() {
         'practice_reviews',
         'practice_checkins',
         'practice_source_text',
+        'month_order',
       ] as const
 
       const results = await Promise.all(

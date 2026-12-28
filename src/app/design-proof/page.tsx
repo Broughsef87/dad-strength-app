@@ -18,7 +18,7 @@ import { useTheme } from '../../contexts/ThemeContext'
 import { TrainingDataView } from '../../components/TrainingData'
 import { WeekPulseView } from '../../components/WeekPulse'
 import { MaxTrendView } from '../../components/MaxTrend'
-import MonthGrid from '../../components/MonthGrid'
+import { MonthCardView } from '../../components/MonthCard'
 import { monthDays, monthRows, type DayRow } from '../../lib/month'
 import type { MaxSetRow, MaxHistoryRow } from '../../lib/analytics/maxTrend'
 import { weeklyLoad } from '../../lib/analytics/training'
@@ -273,7 +273,7 @@ function Proof() {
 
         {/* ── 02 · the workout card ── */}
         {show('month') && (<section className="space-y-3">
-          <div className="tile p-4 sm:p-6"><MonthGrid rows={PROOF_MONTH_ROWS} dayCount={31} today={27} /></div>
+          <MonthCardView link rows={PROOF_MONTH_ROWS} month={PROOF_MONTH} now={new Date(2026, 11, 27, 10)} onOrder={async () => true} />
         </section>)}
 
         {show('session') && (<section className="space-y-3">
