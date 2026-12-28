@@ -337,6 +337,16 @@
   border-radius: 1.5rem;
   box-shadow: var(--shadow-tile-lg);
 }
+/* the month page's dotted paper (FOR-544): one dot at each corner of a 22px
+   square. Painted per element, so a fixed column drawn over the scrolling days
+   keeps the same dots. paper-width trims a box to whole squares. */
+.dot-paper {
+  background-color: hsl(var(--surface-3));
+  background-image: radial-gradient(circle at 0.75px 0.75px, hsl(var(--foreground) / 0.2) 0.75px, transparent 1px);
+  background-size: 22px 22px;
+  background-origin: content-box;
+}
+.paper-width { width: round(down, 100%, 22px); }
 /* recessed row inside a tile (set rows, list items) */
 .row-recessed {
   background: hsl(var(--surface-2));

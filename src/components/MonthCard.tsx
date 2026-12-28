@@ -5,35 +5,40 @@
 // whichever month is open. It only shows the record: nothing is ticked here.
 
 import { useEffect, useRef, useState } from 'react'
+import { Architects_Daughter } from 'next/font/google'
 import Link from 'next/link'
 import { ChevronRight } from 'lucide-react'
 import { createClient } from '../utils/supabase/client'
 import { useUser } from '../contexts/UserContext'
-import MonthGrid, { MarkCell } from './MonthGrid'
+import MonthGrid, { InkMark } from './MonthGrid'
 import { monthDays, monthOf, monthRows, sameMonth, type Month, type MonthRow } from '../lib/month'
 import { readMonth, type MonthData } from '../lib/monthData'
+
+// The hand this page is written in, and nothing else in the app is (FOR-544).
+// next/font serves it from our own domain.
+const hand = Architects_Daughter({ subsets: ['latin'], weight: '400', preload: false })
 
 const monthName = (mo: Month) => new Date(mo.y, mo.m - 1, 1).toLocaleDateString('en-US', { month: 'long' }).toLowerCase()
 
 export function MonthCardView({ rows, month, now, link = false }: { rows: MonthRow[]; month: Month; now: Date; link?: boolean }) {
   const total = rows.reduce((a, r) => a + r.done, 0)
   return (
-    <section className="tile p-4 sm:p-6" aria-label={`${monthName(month)} grid`} data-check="month-card">
-      {link && <p className="eyebrow-mono mb-3">{monthName(month)} · habits</p>}
-      <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-2 mb-4">
-        <p><span className="stat-num text-[44px]">{total}</span> <span className="text-[12px] text-muted-foreground">done this month</span></p>
-        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
-          {([['done', 'done'], ['part', 'partly'], ['audible', 'audible']] as const)
-            .filter(([m]) => m === 'done' || rows.some(r => r.marks.includes(m)))
-            .map(([m, w]) => <span key={m} className="inline-flex items-center gap-1.5"><span className="w-3"><MarkCell mark={m} /></span>{w}</span>)}
-        </p>
+    <section className={`tile dot-paper px-[11px] py-[22px] sm:px-[22px] ${hand.className}`} aria-label={`${monthName(month)} grid`} data-check="month-card">
+      <div className="flex min-h-[44px] flex-wrap items-end justify-between gap-x-4 mb-[22px]">
+        {link && <p className="text-[30px] leading-[44px] text-foreground">{monthName(month)}</p>}
+        <p className="flex h-[44px] items-baseline gap-2 text-[13px] leading-[44px] text-muted-foreground"><span className="text-[30px] text-foreground" data-check="month-total">{total}</span>done this month</p>
       </div>
-      <MonthGrid stacked={link} rows={rows} dayCount={monthDays(month).length} today={sameMonth(month, monthOf(now)) ? now.getDate() : null} />
+      <MonthGrid rows={rows} dayCount={monthDays(month).length} today={sameMonth(month, monthOf(now)) ? now.getDate() : null} />
+      <p className="mt-[22px] flex flex-wrap items-center gap-x-4 text-[13px] leading-[22px] text-muted-foreground">
+        {([['done', 'done'], ['part', 'partly'], ['audible', 'audible']] as const)
+          .filter(([m]) => m === 'done' || rows.some(r => r.marks.includes(m)))
+          .map(([m, w]) => <span key={m} className="inline-flex items-center gap-1"><InkMark mark={m} />{w}</span>)}
+      </p>
       {link ? (
-        <Link href="/month" className="mt-3 min-h-12 flex items-center justify-between text-sm text-foreground" data-check="month-link">
+        <Link href="/month" className="mt-[11px] min-h-12 flex items-center justify-between text-[15px] text-foreground" data-check="month-link">
           <span className="lowercase">goals, past months, fix yesterday</span><ChevronRight size={16} aria-hidden className="text-muted-foreground" />
         </Link>
-      ) : <p className="mt-5 text-[12px] text-muted-foreground">Fills in from the Today list. Nothing to tick here.</p>}
+      ) : <p className="mt-[22px] text-[13px] leading-[22px] text-muted-foreground">Fills in from the Today list. Nothing to tick here.</p>}
     </section>
   )
 }

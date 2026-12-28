@@ -114,6 +114,18 @@ ok('the month starts and ends at local midnight', monthBounds(DEC).from === '202
   }))
   ok('each row says its days in words', html.includes('training: 2 of 19 days. done on 1. audible on 2') && html.includes('partly on 3'))
   ok('the grid has nothing to tap, so training cannot be ticked here', !/<(button|a|input)\b/.test(html))
+  // The bullet journal page (FOR-544). Rows come from the real builder.
+  const { InkMark } = gridModule
+  const draw = (mark, seed = 0) => InkMark ? renderToStaticMarkup(createElement(InkMark, { mark, seed })) : ''
+  const strokes = (mark) => (draw(mark).match(/<path/g) ?? []).length
+  ok('done is an X, partly a single stroke, audible an X with a ring round it', strokes('done') === 2 && strokes('part') === 1 && strokes('audible') === 3)
+  ok('a missed day and a day ahead are left blank', ['open', 'off'].every(m => draw(m).includes(`data-mark="${m}"`) && strokes(m) === 0))
+  ok('the X is not one stamp: the hand has at least three', new Set([0, 1, 2, 3, 4].map(n => draw('done', n))).size >= 3)
+  const lines = [...html.matchAll(/<li [^>]*data-row="([^"]+)"[^>]*>(.*?)<\/li>/gs)]
+  ok('a name, its days and its count are one line, in that order', lines.length > 0 && lines.every(([li, , body]) => /class="flex"/.test(li)
+    && /^<span class="sticky left-0[^"]*">.*?<\/span><\/span><\/span><span class="relative flex[^"]*" role="img"/s.test(body) && /<span class="sticky right-0[^"]*"[^>]*>\d+\/\d+<\/span>$/.test(body)))
+  ok('every line has a mark for each day of the month', lines.every(([, , body]) => (body.match(/data-mark=/g) ?? []).length === 31))
+  ok('today is washed only in the month it is in', html.includes('data-today') && !renderToStaticMarkup(createElement(MonthGrid, { rows: [], dayCount: 31, today: null })).includes('data-today'))
   const page = readFileSync(new URL('../../src/app/month/page.tsx', import.meta.url), 'utf8')
   ok('a failed read shows an error on the page, not a month of blanks', /if \(!read\) \{ setFailed\(true\); return \}/.test(page))
   const { readMonth } = await import('../../src/lib/monthData.ts')
