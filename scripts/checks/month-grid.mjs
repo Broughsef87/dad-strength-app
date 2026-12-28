@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import gridModule from '../../src/components/MonthGrid.tsx'
 // Local-day edges are the point, so pin a zone that is not UTC.
 process.env.TZ = 'America/Denver'
-const { addMonths, monthBounds, monthDays, monthRows, readGoals, yesterdayBlocks, yesterdayHabits } = await import('../../src/lib/month.ts')
+const { addMonths, inOrder, mergeOrder, monthBounds, monthDays, monthRows, readGoals, yesterdayBlocks, yesterdayHabits } = await import('../../src/lib/month.ts')
 const { checkInHabit } = await import('../../src/lib/practice/checkin.ts')
 const { localMidnightIso } = await import('../../src/lib/today.ts')
 
@@ -106,6 +106,22 @@ ok('the month starts and ends at local midnight', monthBounds(DEC).from === '202
   ok('another month\'s goals are not this month\'s', readGoals([{ date: '2026-11-01', spirit_state: null, mind_state: { monthGoals: { a: { text: 'x' } } } }], DEC).length === 0)
 }
 
+// ── his own order (FOR-544) ───────────────────────────────────────────────
+{
+  const rows = monthRows({ ...base, stack: [span('a', 'morning', at(1)), span('b', 'night', at(1))] })
+  const keys = (r) => r.map(x => x.key).join()
+  ok('with no saved order the lines run through the day', keys(inOrder(rows, [])) === 'morning,habit:a,training,evening,habit:b')
+  ok('a saved order wins, whatever the time of day', keys(inOrder(rows, ['habit:b', 'evening', 'morning', 'training', 'habit:a'])) === 'habit:b,evening,morning,training,habit:a')
+  ok('a line he has not placed goes at the bottom', keys(inOrder(rows, ['evening', 'morning', 'training', 'habit:b'])) === 'evening,morning,training,habit:b,habit:a')
+  ok('moving a line does not change its time of day', inOrder(rows, ['habit:b'])[0].slot === 'night')
+  // What he saw is what comes back, with hidden lines and brand new ones in the list.
+  for (const [saved, shown] of [[[], ['b', 'a']], [['a', 'gone', 'b'], ['b', 'a']], [['a', 'b'], ['c', 'b', 'a']], [['gone', 'a', 'gone2', 'b'], ['b', 'c', 'a', 'd']]]) {
+    const out = mergeOrder(saved, shown)
+    ok(`saving ${shown} over ${saved || 'nothing'} keeps his order and drops no line`, out.filter(k => shown.includes(k)).join() === shown.join()
+      && saved.every(k => out.includes(k)) && new Set(out).size === out.length)
+  }
+}
+
 // ── what is drawn ─────────────────────────────────────────────────────────
 {
   const MonthGrid = gridModule.default ?? gridModule
@@ -119,12 +135,14 @@ ok('the month starts and ends at local midnight', monthBounds(DEC).from === '202
   ok('a name, its days and its count are one line, in that order', lines.length > 0 && lines.every(([li, , body]) => /class="flex /.test(li)
     && /^<span class="sticky left-0[^"]*">.*?<\/span><\/span><\/span><span class="[^"]*" role="img"/s.test(body) && /<span class="sticky right-0[^"]*"[^>]*>\d+\/\d+<\/span>$/.test(body)))
   ok('every line has a mark for each day of the month', lines.length > 0 && lines.every(([, , body]) => (body.match(/data-mark=/g) ?? []).length === 31))
+  // "They should snap together" (Andrew, 2026-12-28): one list, one line height, no gap between times of day.
+  ok('the lines are one list with no space between them', (html.match(/<ul/g) ?? []).length === 1 && lines.every(([li]) => /^<li class="flex h-7"/.test(li)) && !/\b(mt|mb|my|gap|space-y)-/.test(html.match(/<ul[^>]*>/)[0]))
   ok('every date is across the top, once', (html.match(/data-day=/g) ?? []).length === 31)
   const page = readFileSync(new URL('../../src/app/month/page.tsx', import.meta.url), 'utf8')
   ok('a failed read shows an error on the page, not a month of blanks', /if \(!read\) \{ setFailed\(true\); return \}/.test(page))
   const { readMonth } = await import('../../src/lib/monthData.ts')
   const client = (bad) => ({ from: (t) => { const q = new Proxy({}, { get: (_, k) => k === 'then' ? (res) => res(t === bad ? { data: null, error: { message: 'x' } } : { data: [], error: null }) : () => q }); return q } })
-  const tables = ['practice_stack', 'practice_checkins', 'ares_session_logs', 'daily_checkins', 'user_programs']
+  const tables = ['practice_stack', 'practice_checkins', 'ares_session_logs', 'daily_checkins', 'user_programs', 'month_order']
   ok('a failed read of any one record fails the whole month', (await Promise.all(tables.map(t => readMonth(client(t), 'u', DEC)))).every(r => r === null) && (await readMonth(client(null), 'u', DEC)) !== null)
 }
 

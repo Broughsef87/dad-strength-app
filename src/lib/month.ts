@@ -116,6 +116,24 @@ export function monthRows({ month, stack, ticks, sessions, days, hasProgram, now
   return out
 }
 
+// ── His own order (FOR-544) ───────────────────────────────────────────────────
+// Kept in month_order as row keys, top to bottom. It is only the order of these
+// lines: the time of day a habit sits under on Today is its slot.
+
+/** The rows in his order. One he has not placed yet goes at the bottom. */
+export function inOrder(rows: MonthRow[], order: string[]): MonthRow[] {
+  const at = new Map(order.map((k, i) => [k, i]))
+  const place = (r: MonthRow) => at.get(r.key) ?? order.length
+  return [...rows].sort((a, b) => place(a) - place(b))
+}
+
+/** The order to save: `shown` as he left it. A line this month does not show keeps its place. */
+export function mergeOrder(saved: string[], shown: string[]): string[] {
+  const next = [...shown]
+  const out = saved.map(k => (shown.includes(k) ? next.shift()! : k))
+  return [...out, ...next]
+}
+
 /** Habits that were in the stack yesterday and still are: the ones a forgotten tick can be added to. */
 export function yesterdayHabits(stack: StackSpan[], ticks: MonthInput['ticks'], now: Date): { practiceId: string; title: string; done: boolean }[] {
   const y = localDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1))

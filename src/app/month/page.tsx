@@ -13,13 +13,14 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { Check, ChevronLeft, ChevronRight, Plus, X } from 'lucide-react'
 import BottomNav from '../../components/BottomNav'
-import { MonthCardView } from '../../components/MonthCard'
+import { MonthCardView, running } from '../../components/MonthCard'
+import { useSubscription } from '../../contexts/SubscriptionContext'
 import { createClient } from '../../utils/supabase/client'
 import { patchCheckin, setMorning } from '../../lib/checkins'
 import { localDay, localMidnightIso } from '../../lib/today'
-import { readMonth, type MonthData } from '../../lib/monthData'
+import { readMonth, saveMonthOrder, type MonthData } from '../../lib/monthData'
 import {
-  addMonths, GOALS_CAP, GOAL_MAX, monthDays, monthOf, monthRows, readGoals, sameMonth, yesterdayBlocks, yesterdayHabits,
+  addMonths, GOALS_CAP, GOAL_MAX, inOrder, mergeOrder, monthDays, monthOf, monthRows, readGoals, sameMonth, yesterdayBlocks, yesterdayHabits,
   type Goal, type Month,
 } from '../../lib/month'
 
@@ -27,6 +28,7 @@ const yesterdayOf = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDa
 
 export default function MonthPage() {
   const router = useRouter()
+  const { isPro } = useSubscription()
   const [now, setNow] = useState(() => new Date())
   const [month, setMonth] = useState<Month>(() => monthOf(new Date()))
   const [data, setData] = useState<MonthData | null>(null)
@@ -71,7 +73,7 @@ export default function MonthPage() {
 
   const current = sameMonth(month, monthOf(now))
   const name = new Date(month.y, month.m - 1, 1).toLocaleDateString('en-US', { month: 'long' }).toLowerCase()
-  const rows = data ? monthRows({ ...data, now }) : []
+  const rows = data ? inOrder(monthRows({ ...data, now }), data.order) : []
   const y = yesterdayOf(now)
   // On the 1st, yesterday is on last month's page.
   const showY = data !== null && sameMonth(month, monthOf(y))
@@ -90,6 +92,15 @@ export default function MonthPage() {
     if (!landed) { setError({ at: 'goals', text: 'That goal did not save. Try again.' }); return false }
     setGoals(g => (value ? [...g, { id, text: value.text }] : g.filter(x => x.id !== id)))
     // Read again, so a read that started before this write cannot paint over it.
+    void load(month)
+    return true
+  }
+  const saveOrder = async (keys: string[]) => {
+    if (!data) return false
+    const order = mergeOrder(data.order, keys)
+    if (!await saveMonthOrder(createClient(), order)) return false
+    // The order is the same on every month's page, so it is right whichever is open.
+    setData(d => d && { ...d, order })
     void load(month)
     return true
   }
@@ -183,7 +194,8 @@ export default function MonthPage() {
               </section>
             )}
 
-            <MonthCardView rows={rows} month={month} now={now} />
+            <MonthCardView key={`${month.y}-${month.m}`} rows={rows} month={month} now={now} onOrder={saveOrder}
+              add={current && isPro ? { stack: running(data), onAdded: () => load(month) } : undefined} />
 
             {yRows.length > 0 && (
               <section className="tile p-5" aria-label="yesterday">

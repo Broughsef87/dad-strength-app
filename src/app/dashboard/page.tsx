@@ -118,6 +118,8 @@ export default function Dashboard() {
   const [protocolTick, setProtocolTick] = useState(0)
   /** Bumped when a habit, session, recovery or evening save lands, so the month card reads it again. */
   const [dayNonce, setDayNonce] = useState(0)
+  /** Bumped when a habit is added from the month tracker, so the Today list shows it. */
+  const [listNonce, setListNonce] = useState(0)
   const dayChanged = useCallback(() => setDayNonce(n => n + 1), [])
 
   // ?protocol=1 no longer gates whether the protocol renders — it always does.
@@ -473,11 +475,12 @@ export default function Dashboard() {
                 openProtocolNonce={openProtocolNonce}
                 onSaved={() => setProtocolTick(t => t + 1)}
                 onDayChanged={dayChanged}
+                listNonce={listNonce}
               />
               {/* 5pm to 4am only; renders nothing outside that window. */}
               <EveningReview onSaved={dayChanged} />
               {/* The month, filled in by the list above it. */}
-              <MonthCard refresh={dayNonce + protocolTick} />
+              <MonthCard refresh={dayNonce + protocolTick} onHabitAdded={() => setListNonce(n => n + 1)} />
             </div>
           </motion.div>
 

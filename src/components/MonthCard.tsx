@@ -6,16 +6,34 @@
 
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import { ChevronRight } from 'lucide-react'
+import { ArrowUpDown, ChevronRight } from 'lucide-react'
 import { createClient } from '../utils/supabase/client'
 import { useUser } from '../contexts/UserContext'
+import { useSubscription } from '../contexts/SubscriptionContext'
+import AddHabit from './AddHabit'
 import MonthGrid, { MarkCell } from './MonthGrid'
-import { monthDays, monthOf, monthRows, sameMonth, type Month, type MonthRow } from '../lib/month'
-import { readMonth, type MonthData } from '../lib/monthData'
+import MonthOrder from './MonthOrder'
+import { inOrder, mergeOrder, monthDays, monthOf, monthRows, sameMonth, type Month, type MonthRow } from '../lib/month'
+import { readMonth, saveMonthOrder, type MonthData } from '../lib/monthData'
 
 const monthName = (mo: Month) => new Date(mo.y, mo.m - 1, 1).toLocaleDateString('en-US', { month: 'long' }).toLowerCase()
 
-export function MonthCardView({ rows, month, now, link = false }: { rows: MonthRow[]; month: Month; now: Date; link?: boolean }) {
+interface ViewProps {
+  rows: MonthRow[]
+  month: Month
+  now: Date
+  link?: boolean
+  /** Adding a habit from here. Left out for a past month, or without the plan habits need. */
+  add?: { stack: { practiceId: string; title: string }[]; onAdded: () => Promise<void> | void }
+  /** Saves the order of the lines; false when it did not land. */
+  onOrder?: (keys: string[]) => Promise<boolean>
+}
+
+/** What `add.stack` takes: the habits he is running now. */
+export const running = (data: MonthData) => data.stack.filter(s => !s.removedAt)
+
+export function MonthCardView({ rows, month, now, link = false, add, onOrder }: ViewProps) {
+  const [ordering, setOrdering] = useState(false)
   const total = rows.reduce((a, r) => a + r.done, 0)
   return (
     <section className="tile p-4 sm:p-6" aria-label={`${monthName(month)} grid`} data-check="month-card">
@@ -28,19 +46,36 @@ export function MonthCardView({ rows, month, now, link = false }: { rows: MonthR
             .map(([m, w]) => <span key={m} className="inline-flex items-center gap-1.5"><span className="w-3"><MarkCell mark={m} /></span>{w}</span>)}
         </p>
       </div>
-      <MonthGrid rows={rows} dayCount={monthDays(month).length} today={sameMonth(month, monthOf(now)) ? now.getDate() : null} />
+      {ordering && onOrder ? (
+        <MonthOrder rows={rows} onCancel={() => setOrdering(false)}
+          onSave={async keys => { const ok = await onOrder(keys); if (ok) setOrdering(false); return ok }} />
+      ) : (
+        <>
+          <MonthGrid rows={rows} dayCount={monthDays(month).length} today={sameMonth(month, monthOf(now)) ? now.getDate() : null} />
+          <div className="mt-1 flex flex-wrap items-start justify-between gap-x-4">
+            {add && <div className="flex-1 min-w-0 has-[form]:basis-full"><AddHabit {...add} /></div>}
+            {onOrder && rows.length > 1 && (
+              <button type="button" onClick={() => setOrdering(true)} data-check="month-reorder"
+                className="shrink-0 min-h-12 inline-flex items-center gap-1.5 eyebrow-mono text-muted-foreground hover:text-foreground transition-colors">
+                <ArrowUpDown size={12} strokeWidth={2.5} aria-hidden /> reorder
+              </button>
+            )}
+          </div>
+        </>
+      )}
       {link ? (
-        <Link href="/month" className="mt-3 min-h-12 flex items-center justify-between text-sm text-foreground" data-check="month-link">
+        <Link href="/month" className="min-h-12 flex items-center justify-between text-sm text-foreground" data-check="month-link">
           <span className="lowercase">goals, past months, fix yesterday</span><ChevronRight size={16} aria-hidden className="text-muted-foreground" />
         </Link>
-      ) : <p className="mt-5 text-[12px] text-muted-foreground">Fills in from the Today list. Nothing to tick here.</p>}
+      ) : <p className="mt-2 text-[12px] text-muted-foreground">Fills in from the Today list. Nothing to tick here.</p>}
     </section>
   )
 }
 
 /** This month, on Today. `refresh` changes each time a tick lands. */
-export default function MonthCard({ refresh }: { refresh: number }) {
+export default function MonthCard({ refresh, onHabitAdded }: { refresh: number; /** A habit was added here, so the list above is out of date. */ onHabitAdded: () => void }) {
   const { user } = useUser()
+  const { isPro } = useSubscription()
   const [data, setData] = useState<MonthData | null>(null)
   const [now, setNow] = useState(() => new Date())
   const [failed, setFailed] = useState(false)
@@ -64,6 +99,16 @@ export default function MonthCard({ refresh }: { refresh: number }) {
     return () => document.removeEventListener('visibilitychange', onShow)
   }, [])
 
+  const onOrder = async (shown: string[]) => {
+    if (!data) return false
+    const order = mergeOrder(data.order, shown)
+    if (!await saveMonthOrder(createClient(), order)) return false
+    setData(d => d && { ...d, order })
+    // Read again, so a read that started before this write cannot paint over it.
+    setNonce(n => n + 1)
+    return true
+  }
+
   return (
     <>
       {failed && (
@@ -72,7 +117,8 @@ export default function MonthCard({ refresh }: { refresh: number }) {
           <button type="button" className="btn-ghost text-xs shrink-0 min-h-11" onClick={() => setNonce(n => n + 1)}>Retry</button>
         </div>
       )}
-      {data ? <MonthCardView link rows={monthRows({ ...data, now })} month={data.month} now={now} />
+      {data ? <MonthCardView link rows={inOrder(monthRows({ ...data, now }), data.order)} month={data.month} now={now} onOrder={onOrder}
+        add={isPro ? { stack: running(data), onAdded: () => { setNonce(n => n + 1); onHabitAdded() } } : undefined} />
         : !failed && <div className="tile h-64" aria-busy="true" />}
     </>
   )

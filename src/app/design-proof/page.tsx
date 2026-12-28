@@ -273,7 +273,7 @@ function Proof() {
 
         {/* ── 02 · the workout card ── */}
         {show('month') && (<section className="space-y-3">
-          <MonthCardView link rows={PROOF_MONTH_ROWS} month={PROOF_MONTH} now={new Date(2026, 11, 27, 10)} />
+          <MonthCardView link rows={PROOF_MONTH_ROWS} month={PROOF_MONTH} now={new Date(2026, 11, 27, 10)} onOrder={async () => true} />
         </section>)}
 
         {show('session') && (<section className="space-y-3">
