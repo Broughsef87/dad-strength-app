@@ -1,8 +1,9 @@
 // ── Fuel: which day each dinner is on (FOR-441) ─────────────────────────────
 // A plan holds its dinners and which week each is in. The day is one array
 // beside them (fuel_plans.dinner_days), counted from the plan's Monday: 0 is
-// that Monday, 7 the second Monday of a fortnight. Null means nobody has moved
-// one, and the spread below stands. Pure: the store does the I/O.
+// that Monday, 7 the second Monday of a fortnight. Every build
+// stores them (settleDays); null is a plan from before that, and the spread
+// below stands. Pure: the store does the I/O.
 //
 // A dinner moves within its own week only. The second week's fresh food is
 // bought on the second trip, so a move across would cook what is not there.

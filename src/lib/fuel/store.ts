@@ -14,7 +14,7 @@ import { snapshot, type RulesSnapshot } from './version'
 import { withoutRecord } from './record'
 import type { StapleRow } from './custom'
 import type { HaveLine } from './havelist'
-import { dinnerDays, dinnerName, planForToday } from './week'
+import { carryDays, dinnerDays, dinnerName, daysFit, planForToday } from './week'
 import { activeCycle, historyFloor, upcomingCycle, type CycleRow } from './cycle'
 
 // The client util returns a stub when env is missing (build time); this is
@@ -60,7 +60,7 @@ export interface PlanRow {
   rules_snapshot: RulesSnapshot
   /** The menu this version was built from, as the database recorded it (FOR-279). Null on a plan built from no menu, or before the column existed. */
   rotation_slug?: string | null
-  /** The day each dinner is on (FOR-441, week.ts). Null or absent: nobody has moved one. */
+  /** The day each dinner is on (FOR-441, week.ts). Null or absent: never stored, so the spread stands. */
   dinner_days?: number[] | null
   /** When this version was built — the inventory's freshness is judged against it (Codex, round 17). */
   created_at?: string
@@ -342,6 +342,32 @@ export async function setDinnerDays(db: Db, planId: string, days: number[], was:
   if (typeof db.rpc !== 'function') return { days: null, error: { message: 'no client' }, stale: false }
   const { data, error } = await db.rpc('fuel_set_dinner_days', { p_plan_id: planId, p_days: days, p_was: was })
   return { days: (data as number[] | null) ?? null, error, stale: error?.code === SUPERSEDED || error?.code === DAYS_MOVED }
+}
+
+/**
+ * Store the days of a version just built (FOR-441). A dinner still on the menu
+ * keeps its night; the rest take the spread. Read from the versions it replaces
+ * only now, never from the page: the new version froze them (FU001), so a night
+ * another tab moved in the meantime is in what is read here, and none can move
+ * after. A version whose own days were never stored is passed over for one that
+ * has them. Storing the spread too keeps the week put when the phone changes
+ * time zone. `carried` says an earlier version had nights to keep.
+ */
+export async function settleDays(db: Db, userId: string, built: PlanRow, meals: Pick<MealRow, 'slug' | 'perishable_within_days'>[]): Promise<{ days: number[] | null; carried: boolean }> {
+  let old: PlanRow | undefined
+  if (built.version > 1) {
+    const read = () => db.from('fuel_plans').select(`${PLAN_COLUMNS}, dinner_days`).eq('user_id', userId).eq('week_start', built.week_start).lt('version', built.version).order('version', { ascending: false }).limit(50)
+    let { data, error } = await read()
+    if (error) ({ data, error } = await read())
+    if (error || !data?.length) return { days: null, carried: true }
+    const rows = data as PlanRow[]
+    old = rows.find((r) => daysFit(r.dinner_days, r.meal_ids)) ?? rows[0]
+  }
+  const days = old ? carryDays(old, built, meals) : dinnerDays(built, meals)
+  const keep = () => setDinnerDays(db, built.id, days, built.dinner_days ?? null).catch(() => null)
+  let saved = await keep()
+  if (!saved?.days && !saved?.stale) saved = await keep()
+  return { days: saved?.days ?? null, carried: !!old }
 }
 
 /** The newest list for a plan — used to resume a cycle the athlete chose. */

@@ -10,7 +10,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import * as weekViewModule from '../../src/components/fuel/WeekView.tsx'
 const W = await import('../../src/lib/fuel/week.ts')
 const { dinnersIcs } = await import('../../src/lib/fuel/ics.ts')
-const { loadTonight, setDinnerDays } = await import('../../src/lib/fuel/store.ts')
+const { loadTonight, setDinnerDays, settleDays } = await import('../../src/lib/fuel/store.ts')
 const unwrap = (m) => (m.default && m.default.default ? m.default.default : m.default)
 const WeekView = unwrap(weekViewModule)
 
@@ -81,6 +81,52 @@ eq('before the column exists, the spread answers', (await loadTonight(fake([{ ..
   await setDinnerDays(db(null), 'p', [6, 1], null)
   ok('a plan nobody has moved says so', sent.p_was === null)
   for (const [code, stale] of [['FU001', true], ['FU002', true], ['22023', false], [undefined, false]]) ok(`refused with ${code}: stale is ${stale}`, (await setDinnerDays(db({ code, message: 'x' }), 'p', [6, 1], null)).stale === stale)
+}
+
+// ── a build stores its nights ───────────────────────────────────────────────
+{
+  const v = (version, dinner_days, meal_ids = four) => ({ id: `v${version}`, version, week_start: MON, meal_ids, dinner_days, created_at: at(-1), rules_snapshot: {} })
+  // The store as the database keeps it: a plan a newer version replaced takes no move, and a write says what it read.
+  const fake = (rows, { failReads = 0, failWrites = 0 } = {}) => {
+    const db = { rows, from: () => {
+      const f = []
+      const q = { select: () => q, eq: (k, x) => (k === 'user_id' || f.push((r) => r[k] === x), q), lt: (k, x) => (f.push((r) => r[k] < x), q), order: () => q, limit: () => q,
+        then: (res, rej) => Promise.resolve(failReads-- > 0 ? { data: null, error: { message: 'no signal' } } : { data: rows.filter((r) => f.every((t) => t(r))).sort((a, b) => b.version - a.version), error: null }).then(res, rej) }
+      return q
+    }, rpc: async (_, { p_plan_id, p_days, p_was }) => {
+      if (failWrites-- > 0) return { data: null, error: { message: 'no signal' } }
+      const row = rows.find((r) => r.id === p_plan_id)
+      if (rows.some((r) => r.version > row.version)) return { data: null, error: { code: 'FU001' } }
+      if (JSON.stringify(row.dinner_days ?? null) !== JSON.stringify(p_was)) return { data: null, error: { code: 'FU002' } }
+      row.dinner_days = p_days
+      return { data: p_days, error: null }
+    } }
+    return db
+  }
+  // Tab A read v1 as [5,0,1,3]; tab B then moved the steak to Sunday; A rebuilt with other servings.
+  const two = fake([v(1, [6, 0, 1, 3]), v(2, null)])
+  eq('a rebuild keeps the night another tab picked', await settleDays(two, 'u', two.rows[1], meals), { days: [6, 0, 1, 3], carried: true })
+  ok('and once rebuilt the old plan takes no move', (await setDinnerDays(two, 'v1', [4, 0, 1, 3], [6, 0, 1, 3])).stale)
+  const gap = fake([v(1, [6, 0, 1, 3]), v(2, null), v(3, null)])
+  eq('a version whose nights never saved is passed over', (await settleDays(gap, 'u', gap.rows[2], meals)).days, [6, 0, 1, 3])
+  const first = fake([v(1, null)])
+  eq('a first build stores the spread', await settleDays(first, 'u', first.rows[0], meals), { days: [5, 0, 1, 3], carried: false })
+  const zone = process.env.TZ
+  process.env.TZ = 'America/New_York'
+  const late = { ...v(1, null), created_at: '2027-01-05T06:30:00Z' }
+  const east = W.dinnerDays(late, meals)
+  process.env.TZ = 'America/Denver'
+  const trip = fake([late])
+  const stored = (await settleDays(trip, 'u', late, meals)).days
+  process.env.TZ = 'America/New_York'
+  eq('stored nights stay put in another time zone, where the spread alone would not', [W.dinnerDays(trip.rows[0], meals), east.join() === stored.join()], [stored, false])
+  if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone
+  const blip = fake([v(1, [6, 0, 1, 3]), v(2, null)], { failReads: 1, failWrites: 1 })
+  eq('one lost read and one lost write are tried again', (await settleDays(blip, 'u', blip.rows[1], meals)).days, [6, 0, 1, 3])
+  const down = fake([v(1, [6, 0, 1, 3]), v(2, null)], { failReads: 2 })
+  eq('earlier nights that cannot be read are never guessed at', [await settleDays(down, 'u', down.rows[1], meals), down.rows[1].dinner_days], [{ days: null, carried: true }, null])
+  const page = readFileSync(new URL('../../src/app/fuel/page.tsx', import.meta.url), 'utf8')
+  ok('the page builds through it and keeps no copy of its own', /await settleDays\(supabase, userId, built, meals\)/.test(page) && !page.includes('carryDays'))
 }
 
 // ── the calendar file ───────────────────────────────────────────────────────
