@@ -21,7 +21,12 @@ export function sniffFile(bytes: Uint8Array): Pick<UploadedFile, 'kind' | 'media
   return null
 }
 
-const words = (s: string): number => (s.match(/\S+/g) ?? []).length
+// Chinese, Japanese and Thai put no spaces between words, so there each letter counts.
+const UNSPACED = '\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Thai}'
+const WORD = new RegExp(`[${UNSPACED}]|[^\\s${UNSPACED}]+`, 'gu')
+const words = (s: string): number => (s.match(WORD) ?? []).length
+/** Fewer words than this on a page is a scanner's stamp or a page number, not something to read. */
+const PAGE_MIN = 6
 const line = (s: unknown): string | null => (typeof s === 'string' && s.trim() ? s.trim().replace(/\s+/g, ' ').slice(0, 200) : null)
 
 export async function readPdf(bytes: Uint8Array, name: string): Promise<ReadResult> {
@@ -36,7 +41,7 @@ export async function readPdf(bytes: Uint8Array, name: string): Promise<ReadResu
     const text = pages.join('\n\n'), empty = pages.filter(p => !words(p)).length
     const info = (await getMeta(pdf).catch(() => null))?.info
     const named = line(info?.Title) ?? title
-    if (words(text) < 30) return unreadable('This PDF is pictures of pages, so there was no text to read. Add a screenshot of the part you want, or paste the text.', named)
+    if (words(text) < 30 && !pages.some(p => words(p) >= PAGE_MIN)) return unreadable('This PDF is pictures of pages, so there was no text to read. Add a screenshot of the part you want, or paste the text.', named)
     return {
       readState: empty ? 'partial' : 'full', title: named, creator: line(info?.Author), publishedAt: null, text: text.trim(),
       note: empty ? `I read ${totalPages - empty} of ${totalPages} pages. The rest had no text I could read. Add a screenshot of any you want.` : `I read the PDF, ${totalPages} ${totalPages === 1 ? 'page' : 'pages'}.`,
@@ -51,7 +56,7 @@ export async function readPdf(bytes: Uint8Array, name: string): Promise<ReadResu
 /** A read from what the model copied out of a picture. */
 export function imageResult(out: z.infer<typeof ImageTextSchema>): ReadResult {
   const text = out.text.trim()
-  if (words(text) < 6) return unreadable('I couldn\'t find enough text in this picture. Paste the text instead.')
+  if (words(text) < PAGE_MIN) return unreadable('I couldn\'t find enough text in this picture. Paste the text instead.')
   return {
     readState: out.cut_off ? 'partial' : 'full', title: text.split('\n')[0].slice(0, 90), creator: line(out.creator), publishedAt: null, text,
     note: out.cut_off ? 'I read the text in the picture. Some of it is cut off.' : 'I read the text in the picture.',

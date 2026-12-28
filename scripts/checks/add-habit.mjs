@@ -107,16 +107,22 @@ const pid = (s, title) => s.practice_practices.find(p => p.title === title)?.id
 }
 
 {
-  // Two tabs bring back a stopped habit at once; the other one lands between this tab's two writes.
+  // Two tabs bring back a stopped habit at once; the other one lands just before this tab's stack row.
   const s = fresh(), db = fakeDb(s)
   await addHabit(db, UID, 'walk', 'morning', '20 minutes')
   await removeHabit(db, UID, pid(s, 'walk'), false)
+  let other = null
   const late = { from(t) {
-    const b = db.from(t)
-    if (t === 'practice_practices') { const real = b.update; b.update = p => { if (p.how_long) Object.assign(s.practice_practices[0], { status: 'trying', how_long: '30 minutes' }); return real(p) } }
+    const b = db.from(t), insert = b.insert
+    if (t === 'practice_stack') b.insert = p => {
+      insert(p); const then = b.then
+      b.then = (res, rej) => (other ??= addHabit(db, UID, 'walk', 'morning', '30 minutes')).then(() => then(res, rej))
+      return b
+    }
     return b
   } }
-  await addHabit(late, UID, 'walk', 'morning', '10 minutes')
+  const lost = await addHabit(late, UID, 'walk', 'morning', '10 minutes')
+  ok('two tabs: the other one got in and this one is told so', (await other).ok && !lost.ok && live(s).length === 1)
   ok('the losing tab leaves the length the other one saved', s.practice_practices[0].how_long === '30 minutes')
 }
 

@@ -73,7 +73,7 @@ function library(n) {
   for (let i = 1; i <= n; i++) {
     s.practice_sources.push({ id: `s${i}`, user_id: UID, read_state: 'full' })
     s.practice_items.push({ id: `i${i}`, user_id: UID, source_id: `s${i}`, title: `Item ${i}`, status: 'inbox', merged_into: null, core_ideas: ['idea'],
-      practice_what: `Practice ${i}`, practice_when: 'after dinner', practice_how_long: '5 minutes' })
+      practice_what: ['stretch', 'pray', 'journal', 'walk', 'cook', 'sing', 'garden'][i - 1], practice_when: 'after dinner', practice_how_long: '5 minutes' })
   }
   s.practice_sources.push({ id: 'su', user_id: UID, read_state: 'unreadable' })
   s.practice_items.push({ id: 'iu', user_id: UID, source_id: 'su', title: null, status: 'inbox', merged_into: null, core_ideas: [], practice_what: null, practice_when: null, practice_how_long: null })

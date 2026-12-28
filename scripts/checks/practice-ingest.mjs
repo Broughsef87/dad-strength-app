@@ -123,6 +123,7 @@ ok('guard: a public IPv4 inside IPv6 still passes', !(await rejects(assertPublic
 const UID = 'dad-a'
 let seq = 0
 const fail = { nextItem: false }
+const signals = []
 function fakeDb(state) {
   const id = (t) => `${t.slice(9, 13)}-${++seq}`
   const join = (table, row, cols) => {
@@ -178,6 +179,7 @@ function fakeDb(state) {
         not(k, _o, v) { filters.push(r => (r[k] ?? null) !== v); return b },
         order(k, o) { filters.sort; return b },
         limit(n) { lim = n; return b },
+        abortSignal(sig) { signals.push([table, sig]); return b },
         single() { single = true; return b },
         maybeSingle() { single = true; return b },
         then(res, rej) { return Promise.resolve(run()).then(res, rej) },
@@ -375,6 +377,14 @@ ok('reply: title-only never shows a model reply', replyLines('title_only', 'Only
   s.practice_items[0].flags = [{ kind: 'distill_failed', claimed: new Date(Date.now() - 5 * 60_000).toISOString() }]
   const late = await dropIn({ url }, deps(s, good(), reader({ [url]: fullRead('Late') })))
   ok('two retries: a claim left behind runs out', late.status === 'added' && late.distilled && s.practice_items[0].title === 'Late' && !s.practice_items[0].flags.length)
+}
+{ // A source write that stalls gives up before its claim can run out (FOR-543).
+  const real = AbortSignal.timeout, asked = []
+  AbortSignal.timeout = ms => { asked.push(ms); return real.call(AbortSignal, ms) }
+  signals.length = 0
+  await dropIn({ url: 'https://example.com/slow-save' }, deps(newState(), scripted({ distill: distill(), merge_judge: { judgments: [] } }), reader({ 'https://example.com/slow-save': fullRead('Slow') })))
+  AbortSignal.timeout = real
+  ok('stalled save: the source and its text both have a time limit, and together they fit inside the claim', signals.map(x => x[0]).join() === 'practice_sources,practice_source_text' && asked.length === 2 && asked[0] + asked[1] < 60_000)
 }
 { // Pasting "habit:walk" is not the same source as a habit called walk (FOR-533).
   const s = newState()
