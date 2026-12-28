@@ -54,6 +54,13 @@ const moved = { ...plan, dinner_days: [6, 2, 1, 3] }
 eq('one dinner swapped: the rest keep their nights and the new one takes the free one nearest its spread',
   W.carryDays(moved, { ...plan, meal_ids: [e('steak'), e('fish'), e('thighs'), e('steak')] }, meals), [6, 2, 1, 5])
 ok('carried days always fit', W.daysFit(W.carryDays(moved, { ...plan, meal_ids: [...four, e('fish'), e('steak'), e('turkey')] }, meals), [...four, e('fish'), e('steak'), e('turkey')]))
+// Rebuilt on Thursday, keeping Thu, Fri and Sun (FOR-549).
+const midweek = { ...plan, meal_ids: [e('fish'), e('thighs'), e('turkey')], dinner_days: [3, 4, 6] }
+const added = [...midweek.meal_ids, e('steak')]
+eq('a dinner added mid-week goes on a night still to come', W.carryDays(midweek, { ...plan, meal_ids: added, created_at: at(3) }, meals), [3, 4, 6, 5])
+eq('and on one that has passed only when no other is open', W.daysFit(W.carryDays(midweek, { ...plan, meal_ids: [...added, e('steak')], created_at: at(3) }, meals), [...added, e('steak')]), true)
+eq('a menu planned ahead has every night open', W.carryDays({ ...midweek, dinner_days: [1, 2, 3] }, { ...plan, meal_ids: added, created_at: at(-3) }, meals)[3] >= 4, true)
+eq('week two of a fortnight rebuilt in its middle does the same', W.carryDays({ ...plan, meal_ids: [e('fish', 2), e('thighs', 2), e('turkey', 2)], dinner_days: [10, 11, 13] }, { ...plan, meal_ids: [e('fish', 2), e('thighs', 2), e('turkey', 2), e('steak', 2)], created_at: at(10) }, meals), [10, 11, 13, 12])
 eq('a dinner moved to the other week is new there', W.carryDays(moved, { ...plan, meal_ids: [e('fish', 2)] }, meals), [7])
 
 // ── tonight ─────────────────────────────────────────────────────────────────
@@ -133,10 +140,19 @@ eq('before the column exists, the spread answers', (await loadTonight(fake([{ ..
   if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone
   const blip = fake([v(1, [6, 0, 1, 3]), v(2, null)], { failReads: 1, failWrites: 1 })
   eq('one lost read and one lost write are tried again', (await settleDays(blip, 'u', blip.rows[1], meals)).days, [6, 0, 1, 3])
+  // The version saved, its nights did not: what the page holds must still be the nights he picked (FOR-549).
+  const lost = fake([v(1, [6, 0, 1, 3]), v(2, null)], { failWrites: 2 })
+  const kept = await settleDays(lost, 'u', lost.rows[1], meals)
+  const held = { ...lost.rows[1], before: kept.before }
+  eq('nights that did not save are still the picked ones on screen', [kept.days, W.dinnerDays(held, meals)], [null, [6, 0, 1, 3]])
+  eq('and moving one keeps the others', (await setDinnerDays(lost, 'v2', W.moveDinner(W.dinnerDays(held, meals), 3, 4), null)).days, [6, 0, 1, 4])
+  const beaten = fake([v(1, [6, 0, 1, 3]), v(2, null), v(3, null)])
+  ok('a plan another tab has replaced hands back no nights to move', !(await settleDays(beaten, 'u', beaten.rows[1], meals)).before)
   const down = fake([v(1, [6, 0, 1, 3]), v(2, null)], { failReads: 2 })
   eq('earlier nights that cannot be read are never guessed at', [await settleDays(down, 'u', down.rows[1], meals), down.rows[1].dinner_days], [{ days: null, carried: true }, null])
   const page = readFileSync(new URL('../../src/app/fuel/page.tsx', import.meta.url), 'utf8')
   ok('the page builds through it and keeps no copy of its own', /await settleDays\(supabase, userId, built, meals\)/.test(page) && !page.includes('carryDays'))
+  ok('and holds the nights that did not save, or takes no move until they are read again', /nights\.before \? \{ before: nights\.before \} : \{ nights_unread: true \}/.test(page) && /const r = plan\.nights_unread \? \{ days: null, error: null, stale: true \} : await setDinnerDays\(/.test(page) && /if \(r\.stale\) \{[^}]*void refresh\(\); return false \}/.test(page))
 }
 
 // ── the calendar file ───────────────────────────────────────────────────────

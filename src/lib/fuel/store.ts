@@ -64,6 +64,8 @@ export interface PlanRow {
   dinner_days?: number[] | null
   /** Not a column: the version whose nights this one takes while it has none stored (versionBefore). */
   before?: DayPlan
+  /** Not a column: built here, but the nights it took over could not be read or another tab changed them. No dinner moves until it is read again. */
+  nights_unread?: true
   /** When this version was built — the inventory's freshness is judged against it (Codex, round 17). */
   created_at?: string
 }
@@ -359,7 +361,7 @@ export async function setDinnerDays(db: Db, planId: string, days: number[], was:
  * has them. Storing the spread too keeps the week put when the phone changes
  * time zone. `carried` says an earlier version had nights to keep.
  */
-export async function settleDays(db: Db, userId: string, built: PlanRow, meals: Pick<MealRow, 'slug' | 'perishable_within_days'>[]): Promise<{ days: number[] | null; carried: boolean }> {
+export async function settleDays(db: Db, userId: string, built: PlanRow, meals: Pick<MealRow, 'slug' | 'perishable_within_days'>[]): Promise<{ days: number[] | null; carried: boolean; before?: DayPlan }> {
   let before: PlanRow | undefined
   if (built.version > 1) {
     const read = () => db.from('fuel_plans').select(`${PLAN_COLUMNS}, dinner_days`).eq('user_id', userId).eq('week_start', built.week_start).lt('version', built.version).order('version', { ascending: false }).limit(50)
@@ -372,7 +374,9 @@ export async function settleDays(db: Db, userId: string, built: PlanRow, meals: 
   const keep = () => setDinnerDays(db, built.id, days, built.dinner_days ?? null).catch(() => null)
   let saved = await keep()
   if (!saved?.days && !saved?.stale) saved = await keep()
-  return { days: saved?.days ?? null, carried: !!before }
+  if (saved?.days || !before) return { days: saved?.days ?? null, carried: !!before }
+  // Not saved: the plan still takes its nights from the version before, unless another tab got there first.
+  return { days: null, carried: true, ...(saved?.stale ? {} : { before }) }
 }
 
 /** The newest list for a plan — used to resume a cycle the athlete chose. */

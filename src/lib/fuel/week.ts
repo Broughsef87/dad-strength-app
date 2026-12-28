@@ -78,11 +78,14 @@ export function carryDays(old: DayPlan, next: DayPlan, meals: Keeps[]): number[]
     return k < 0 ? -1 : spare.splice(k, 1)[0].day
   })
   const taken = new Set(out)
+  const today = next.created_at ? daysInto(next.week_start, new Date(next.created_at)) : 0
   return out.map((d, i) => {
     if (d >= 0) return d
     const first = (next.meal_ids[i].week - 1) * 7
     // The day the spread gave it if free, then the days after it, then the earlier ones.
-    const order = [...Array(7).keys()].map((n) => first + ((fresh[i] - first + n) % 7))
+    // A day already gone when the menu was rebuilt comes last (FOR-549).
+    const near = [...Array(7).keys()].map((n) => first + ((fresh[i] - first + n) % 7))
+    const order = [...near.filter((x) => x >= today), ...near.filter((x) => x < today)]
     const day = order.find((x) => !taken.has(x)) ?? fresh[i]
     taken.add(day)
     return day
