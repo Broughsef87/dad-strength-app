@@ -332,8 +332,10 @@ export async function tryItem(
     return add.error.code === '23514' ? refused(`Your stack already holds ${cfg.stackCap}.`)
       : add.error.code === '23505' ? refused('That habit is already in your stack.') : dbFail
   }
+  // The habit takes its words from the idea every time it goes in, so what a
+  // failed add left on it does not outlive the next one.
   const okPractice = changed(await db.from('practice_practices').update({
-    status: 'trying', started_trying_at: new Date().toISOString(), ...(typed ? { title, what: title, how_long: typed.how_long } : {}),
+    status: 'trying', started_trying_at: new Date().toISOString(), title, what: item.practice_what, how_long: item.practice_how_long,
   }).eq('id', practiceId).select('id'))
   const okItem = okPractice && changed(await db.from('practice_items').update({
     status: 'trying', ...(typed ? { title, practice_what: title, practice_how_long: typed.how_long } : {}),

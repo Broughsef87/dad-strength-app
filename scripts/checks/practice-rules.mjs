@@ -133,6 +133,13 @@ ok('sounds: the same one word for another length of time', sounds('Walk for 10 m
   const [a, b] = await Promise.all([addHabit(db, UID, 'stretch', 'morning', '30 minutes'), addHabit(db, UID, 'stretch', 'evening', '40 minutes')])
   const won = a.ok ? '30 minutes' : '40 minutes'
   ok('two tabs: one gets in, and the length is the one that tab typed', a.ok !== b.ok && live(s).length === 1 && p.how_long === won && i.practice_how_long === won)
+  // The last write of an add fails: the habit has the new length, the idea still has the old one.
+  await setItemStatus(db, UID, i.id, 'inbox')
+  const failing = { from: (table) => { const q = db.from(table); const update = q.update; q.update = (v) => (table === 'practice_items' && v.status === 'trying' ? update({ ...v }).eq('id', 'no-such-row') : update(v)); return q } }
+  const half = await addHabit(failing, UID, 'stretch', 'morning', '50 minutes')
+  ok('a half-saved add is taken out again', !half.ok && live(s).length === 0 && i.practice_how_long === won)
+  const again = await tryItem(db, UID, i.id, 'morning')
+  ok('added from the library after that: the habit and the idea say the same length', again.ok && p.how_long === won && i.practice_how_long === won)
 }
 
 // ── swaps ──────────────────────────────────────────────────────────────────
