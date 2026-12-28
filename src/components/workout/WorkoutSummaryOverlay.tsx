@@ -33,18 +33,9 @@ export default function WorkoutSummaryOverlay({
     setSavingNote(true);
     setNoteFailed(false);
     try {
-      // The column is on user_profiles (20260823_reconcile_prod_drift.sql),
-      // one entry per workout. The owner-only policy keeps notes private.
-      const { data: existing, error: readError } = await supabase
-        .from('user_profiles')
-        .select('workout_notes')
-        .eq('id', userId)
-        .maybeSingle();
-      if (readError) throw readError;
-      const notes = { ...(existing?.workout_notes || {}), [workoutId]: note };
-      const { error: writeError } = await supabase
-        .from('user_profiles')
-        .upsert({ id: userId, workout_notes: notes }, { onConflict: 'id' });
+      // One entry per workout on user_profiles, added inside the update so a
+      // note saved for another workout at the same moment stays (FOR-515).
+      const { error: writeError } = await supabase.rpc('set_workout_note', { p_workout: workoutId, p_note: note });
       if (writeError) throw writeError;
       setNoteSaved(true);
     } catch (err) {

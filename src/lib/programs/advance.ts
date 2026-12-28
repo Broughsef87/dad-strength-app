@@ -1,6 +1,7 @@
 // A week advances when all scheduled days are done or skipped. The finish
 // transaction applies this rule under lock to the same scheduledDayNumbers.
-// Skips and clients awaiting the migration use advanceWeekIfDone directly.
+// A skip asks the database to do the same (advanceAfterSkip). Only a client
+// awaiting the finish migration still uses advanceWeekIfDone.
 
 import { RUN_EPOCH, runStartedAt } from './run'
 import { scheduledDayNumbers, scheduledDoneDays, sessionsThisWeek } from './schedule'
@@ -97,4 +98,17 @@ export async function advanceWeekIfDone(supabase: Db, userId: string, slug: stri
     .eq('user_id', userId).eq('program_slug', slug).eq('status', 'active').eq('current_week', week)
   const result = await (prog.started_at ? update.eq('started_at', prog.started_at) : update.is('started_at', null))
   if (result.error) throw new Error(result.error.message)
+}
+
+/**
+ * After a skip, moves the week on if it was the last day it waited for. The
+ * database checks and moves under the program lock (FOR-496): read here and
+ * written later, an audible undone in between would leave the week moved on
+ * with a day unfinished. The days it asks for come from the same schedule.
+ */
+export async function advanceAfterSkip(supabase: Db, startedAt: string | null, program: ProgramConfig, week: number): Promise<void> {
+  const { error } = await supabase.rpc('advance_week_if_done', {
+    p_started_at: startedAt, p_week: week, p_scheduled: scheduledDayNumbers(program, week),
+  })
+  if (error) throw new Error(error.message)
 }
