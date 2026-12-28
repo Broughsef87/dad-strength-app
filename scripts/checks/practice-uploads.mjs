@@ -43,6 +43,10 @@ const scan = await readPdf(pdf([[]]), 'scan.pdf')
 ok('a scan with no text is unreadable, and says what to do', scan.readState === 'unreadable' && scan.text === '' && /screenshot/.test(scan.note))
 const mixed = await readPdf(pdf([Array(4).fill(line), []]), 'half.pdf')
 ok('a PDF with a scanned page reads partial and says how much', mixed.readState === 'partial' && mixed.note.startsWith('I read 1 of 2 pages.') && mixed.text.includes('plain words'))
+// FOR-543: a short page is still a page; a scanner's stamp is not.
+ok('a short PDF is read, not called a scan', (await readPdf(pdf([['Walk ten minutes after dinner every night']]), 'x.pdf')).readState === 'full')
+ok('a scan with only a stamp on each page is unreadable', (await readPdf(pdf(Array(5).fill(['Scanned with CamScanner'])), 'x.pdf')).readState === 'unreadable')
+ok('Chinese text counts by the letter, not by spaces', imageResult({ text: '\u6bcf\u5929\u665a\u996d\u540e\u6563\u6b65\u5341\u5206\u949f', creator: null, cut_off: false }).readState === 'full')
 ok('a broken PDF is unreadable, not a crash', (await readPdf(bytes('%PDF-1.4 nothing here'), 'x.pdf')).readState === 'unreadable')
 
 // ── Pictures ───────────────────────────────────────────────────────────────
@@ -64,7 +68,7 @@ const db = { from(t) {
     return { data: one ? hit[0] ?? null : hit, error: null }
   }
   const b = { then: (a, z) => Promise.resolve(run()).then(a, z), eq: (k, v) => (f.push(r => r[k] === v), b), single: () => (one = true, b), maybeSingle: () => (one = true, b) }
-  for (const k of ['select', 'order', 'limit', 'not', 'is', 'gte', 'in', 'contains', 'or', 'neq']) b[k] = () => b
+  for (const k of ['select', 'order', 'limit', 'not', 'is', 'gte', 'in', 'contains', 'or', 'neq', 'abortSignal']) b[k] = () => b
   for (const k of ['insert', 'upsert', 'update']) b[k] = v => (op = k, p = v, b)
   return b
 } }
