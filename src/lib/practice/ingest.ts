@@ -81,6 +81,8 @@ export function distillProblems(d: Distilled, cfg: PracticeConfig): string[] {
 
 /** How long a retry's claim on an item holds, in case it died before letting go. */
 const CLAIM_MS = 60_000
+/** A source write gives up well before its claim runs out, so a stalled one cannot land on a newer retry's text. */
+const SAVE_MS = 20_000
 
 export async function dropIn(input: DropIn, deps: Deps): Promise<DropInResult> {
   const cfg = config(deps.cfg)
@@ -158,10 +160,10 @@ export async function dropIn(input: DropIn, deps: Deps): Promise<DropInResult> {
   const saveRead = async () => {
     const src = await db.from('practice_sources').update({
       read_state: readState, title: read.title, creator: read.creator, published_at: read.publishedAt,
-    }).eq('id', sourceId)
+    }).eq('id', sourceId).abortSignal(AbortSignal.timeout(SAVE_MS))
     const text = isRead(readState) ? await deps.admin.from('practice_source_text').upsert({
       source_id: sourceId, user_id: userId, body: cut.text, comments: read.comments ?? [], read_note: note, truncated: cut.cut,
-    }, { onConflict: 'source_id' }) : null
+    }, { onConflict: 'source_id' }).abortSignal(AbortSignal.timeout(SAVE_MS)) : null
     // Nothing is final yet, so dropping the same source again finishes it.
     if (src.error || text?.error) throw new DropInError('db', 'Couldn\'t save that. Try again.')
   }
