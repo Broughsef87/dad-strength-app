@@ -20,9 +20,11 @@ ok('past due after grace is refused (402)', await status({ subscription_tier: 'p
 
 const read = (p) => readFileSync(new URL('../../' + p, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 for (const route of ['src/app/api/practice/drop-in/route.ts', 'src/app/api/practice/action/route.ts']) {
-  const s = read(route)
+  // The handler itself: a helper above it may hold the parsing (FOR-417).
+  const s = read(route).split('export async function POST')[1] ?? ''
+  const work = s.search(/safeParse\(|readInput\(/)
   const gate = s.indexOf('await requirePro(supabase, user.id)')
-  ok(`${route} gates on Pro after sign-in and before any work`, gate > s.indexOf('auth.getUser()') && /if \(gate\) return gate/.test(s) && gate < s.indexOf('safeParse('))
+  ok(`${route} gates on Pro after sign-in and before any work`, gate > s.indexOf('auth.getUser()') && /if \(gate\) return gate/.test(s) && gate >= 0 && work > gate)
 }
 const page = read('src/app/practice/page.tsx')
 ok('the page sits behind PremiumGate', /<PremiumGate feature=/.test(page))

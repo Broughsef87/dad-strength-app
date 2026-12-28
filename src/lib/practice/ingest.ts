@@ -5,7 +5,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { canonicalUrl, contentHash, sourceTypeOf } from './canonical'
 import { config, type PracticeConfig } from './config'
-import { decide, pairKey, shortlist, type MergeJudgment } from './merge'
+import { counts, creatorConcentration, decide, pairKey, rootOf, shinyObjectTrap, shortlist, type MergeJudgment } from './merge'
+import type { UploadedFile } from './read/file'
 import { pastedResult, truncate, type ReadResult } from './read/parse'
 import { canTransition } from './status'
 import { isRead, type PracticeItem, type ReadState, type SourceType, type Topic } from './types'
@@ -20,10 +21,14 @@ import type { Step } from './model'
 export type Flag =
   | { kind: 'weak_evidence'; note: string }
   | { kind: 'hype'; note: string }
-  | { kind: 'distill_failed' }
+  // `on`: the day it was said, which can be later than the day the item was added.
+  | { kind: 'creator_concentration'; note: string; on: string }
+  | { kind: 'shiny_object'; note: string; on: string }
+  // `claimed`: a retry is saving its result now (an ISO time; see CLAIM_MS).
+  | { kind: 'distill_failed'; claimed?: string }
   | { kind: 'truncated' }
 
-export type DropIn = { url: string } | { text: string }
+export type DropIn = { url: string } | { text: string } | { file: UploadedFile }
 
 export interface DropInResult {
   status: 'added' | 'duplicate'
@@ -41,6 +46,8 @@ export interface Deps {
   admin: SupabaseClient // service role: only for the stored source text
   userId: string
   read: (canonical: string, type: SourceType) => Promise<ReadResult>
+  /** Reads an upload; null when reading failed and trying again may work. */
+  readFile?: (file: UploadedFile) => Promise<ReadResult | null>
   model: <T>(o: { userId: string; step: Step; schema: import('zod').ZodType<T>; system: string; prompt: string; check?: (out: T) => string[] }) => Promise<T | null>
   cfg?: Partial<PracticeConfig>
 }
@@ -52,7 +59,7 @@ export class DropInError extends Error {
 interface ItemRow {
   id: string; source_id: string; title: string | null; creator: string | null; topic: Topic | null
   secondary_topics: Topic[]; core_ideas: string[]; practice_what: string | null; status: PracticeItem['status']
-  merged_into: string | null; date_added: string; practice_sources: { read_state: ReadState } | null
+  merged_into: string | null; date_added: string; flags?: { kind?: string; on?: string }[]; practice_sources: { read_state: ReadState } | null
 }
 
 const toItem = (r: ItemRow): PracticeItem => ({
@@ -61,7 +68,7 @@ const toItem = (r: ItemRow): PracticeItem => ({
   readState: r.practice_sources?.read_state ?? 'unreadable', dateAdded: r.date_added,
 })
 
-const ITEM_COLS = 'id, source_id, title, creator, topic, secondary_topics, core_ideas, practice_what, status, merged_into, date_added, practice_sources(read_state)'
+const ITEM_COLS = 'id, source_id, title, creator, topic, secondary_topics, core_ideas, practice_what, status, merged_into, date_added, flags, practice_sources(read_state)'
 
 /** Code checks on a distill (spec 8.12). An empty list means it may be shown. */
 export function distillProblems(d: Distilled, cfg: PracticeConfig): string[] {
@@ -71,6 +78,9 @@ export function distillProblems(d: Distilled, cfg: PracticeConfig): string[] {
   if (d.secondary_topics.includes(d.topic)) out.push('secondary topic repeats the primary')
   return out
 }
+
+/** How long a retry's claim on an item holds, in case it died before letting go. */
+const CLAIM_MS = 60_000
 
 export async function dropIn(input: DropIn, deps: Deps): Promise<DropInResult> {
   const cfg = config(deps.cfg)
@@ -84,10 +94,17 @@ export async function dropIn(input: DropIn, deps: Deps): Promise<DropInResult> {
     canonical = canonicalUrl(input.url)
     if (!canonical) throw new DropInError('not_a_url', 'That doesn\'t look like a link.')
     type = sourceTypeOf(canonical)
+  } else if ('file' in input) {
+    hash = await contentHash(new Uint8Array(input.file.bytes).buffer)
+    type = input.file.kind
   } else {
     const text = input.text.trim()
     if (!text) throw new DropInError('empty', 'Nothing to add.')
-    hash = await contentHash(text)
+    // Typed habits are keyed on the hash of "habit:<words>" (actions.ts). The
+    // same words pasted here get a key that is not a bare hash, so it can equal
+    // no other text's key, nor one saved before this rule.
+    const h = await contentHash(text)
+    hash = text.startsWith('habit:') ? `pasted:${h}` : h
     type = 'text'
   }
 
@@ -98,12 +115,15 @@ export async function dropIn(input: DropIn, deps: Deps): Promise<DropInResult> {
   let sourceId: string
   const existing = await findSource(db, canonical, hash)
   let retryItemId: string | null = null
+  let priorFlags: unknown[] = []
   if (existing) {
     const prior = await db.from('practice_items').select('id, flags').eq('source_id', existing).limit(1)
     const row = Array.isArray(prior.data) ? prior.data[0] : prior.data
-    const failed = Array.isArray(row?.flags) && row.flags.some((f: { kind?: string }) => f?.kind === 'distill_failed')
-    if (row?.id && !failed) return duplicate(db, existing)
-    if (row?.id && failed) retryItemId = row.id
+    const flagged = (Array.isArray(row?.flags) ? row.flags : []) as { kind?: string; claimed?: string }[]
+    const failed = flagged.find(f => f?.kind === 'distill_failed')
+    // Not failed, or another retry is saving its result right now.
+    if (row?.id && (!failed || (failed.claimed && Date.now() - Date.parse(failed.claimed) < CLAIM_MS))) return duplicate(db, existing)
+    if (row?.id) { retryItemId = row.id; priorFlags = flagged }
     sourceId = existing
   } else {
     const ins = await db.from('practice_sources')
@@ -125,7 +145,10 @@ export async function dropIn(input: DropIn, deps: Deps): Promise<DropInResult> {
   // A retry reads before it writes. An unreadable retry must leave the
   // failed item and the stored read state alone, or the next healthy retry
   // looks like a duplicate and a slower failure can mark a good read unread.
-  const read = 'url' in input ? await deps.read(canonical!, type) : pastedResult(input.text)
+  // An upload that could not be read this time saves no item, so sending the
+  // same file again finishes it.
+  const read = 'url' in input ? await deps.read(canonical!, type) : 'file' in input ? await deps.readFile?.(input.file) : pastedResult(input.text)
+  if (!read) throw new DropInError('db', 'Couldn\'t read that this time. Try again.')
   const cut = truncate(read.text)
   const readState: ReadState = cut.cut && read.readState === 'full' ? 'partial' : read.readState
   const note = cut.cut && read.readState === 'full' ? 'It was long, so I read the first part.' : read.note
@@ -133,14 +156,14 @@ export async function dropIn(input: DropIn, deps: Deps): Promise<DropInResult> {
     throw new DropInError('db', 'Couldn\'t read that this time. Try again.')
   }
   const saveRead = async () => {
-    await db.from('practice_sources').update({
+    const src = await db.from('practice_sources').update({
       read_state: readState, title: read.title, creator: read.creator, published_at: read.publishedAt,
     }).eq('id', sourceId)
-    if (isRead(readState)) {
-      await deps.admin.from('practice_source_text').upsert({
-        source_id: sourceId, user_id: userId, body: cut.text, comments: read.comments ?? [], read_note: note, truncated: cut.cut,
-      }, { onConflict: 'source_id' })
-    }
+    const text = isRead(readState) ? await deps.admin.from('practice_source_text').upsert({
+      source_id: sourceId, user_id: userId, body: cut.text, comments: read.comments ?? [], read_note: note, truncated: cut.cut,
+    }, { onConflict: 'source_id' }) : null
+    // Nothing is final yet, so dropping the same source again finishes it.
+    if (src.error || text?.error) throw new DropInError('db', 'Couldn\'t save that. Try again.')
   }
   if (!retryItemId) await saveRead()
 
@@ -173,26 +196,47 @@ export async function dropIn(input: DropIn, deps: Deps): Promise<DropInResult> {
   if (d?.weak_evidence) flags.push({ kind: 'weak_evidence', note: d.weak_evidence })
   if (d?.hype_note) flags.push({ kind: 'hype', note: d.hype_note })
 
+  const patterns = d ? await patternFlags(db, library.filter(i => i.id !== retryItemId), { creator: read.creator, topic: d.topic, readState }, cfg) : []
+  flags.push(...patterns)
+
+  // A retry keeps its failed flag until its source is saved too (below), and
+  // claims the item with it: each write lands only on the flags it last saw, so
+  // one retry at a time can write the item and its source text.
+  const claim: Flag[] = [...flags, { kind: 'distill_failed', claimed: new Date().toISOString() }]
   const itemRow = {
     user_id: userId, source_id: sourceId, title: read.title, creator: read.creator,
     topic: d?.topic ?? null, secondary_topics: d?.secondary_topics ?? [], core_ideas: d?.core_ideas ?? [],
     practice_what: d?.practice?.what ?? null, practice_when: d?.practice?.when ?? null, practice_how_long: d?.practice?.how_long ?? null,
-    flags,
+    flags: retryItemId ? claim : flags,
   }
+  const ifFlags = (seen: unknown[], patch: Record<string, unknown>) => db.from('practice_items').update(patch)
+    .eq('id', retryItemId!).eq('flags', JSON.stringify(seen)).select(ITEM_COLS).maybeSingle()
   const itemIns = retryItemId
-    ? await db.from('practice_items').update(itemRow).eq('id', retryItemId).contains('flags', [{ kind: 'distill_failed' }]).select(ITEM_COLS).maybeSingle()
+    ? await ifFlags(priorFlags, itemRow)
     : await db.from('practice_items').insert(itemRow).select(ITEM_COLS).single()
   if (itemIns.error) {
     // The other drop of this source saved its item first.
     if (itemIns.error.code === '23505') return duplicate(db, sourceId)
     throw new DropInError('db', 'Couldn\'t save that. Try again.')
   }
-  // A slower retry that failed must not erase a distillation that already landed.
+  // Another retry claimed or finished it during the model call: it owns the source.
   if (retryItemId && !itemIns.data) return duplicate(db, sourceId)
   // The source is updated only after this retry owns the item, so a losing
   // retry cannot overwrite a successful read with unreadable.
-  if (retryItemId) await saveRead()
-  const item = toItem(itemIns.data as unknown as ItemRow)
+  let saved = itemIns.data
+  if (retryItemId) {
+    try { await saveRead() } catch (e) {
+      // Let go, so the next drop can finish it straight away.
+      await ifFlags(claim, { flags: [...flags, { kind: 'distill_failed' }] })
+      throw e
+    }
+    const done = await ifFlags(claim, { flags })
+    if (done.error) throw new DropInError('db', 'Couldn\'t save that. Try again.')
+    // This claim ran out and another retry took over.
+    if (!done.data) return duplicate(db, sourceId)
+    saved = done.data
+  }
+  const item = toItem(saved as unknown as ItemRow)
 
   // 4. Merge (spec 4). Code shortlists, the model judges, code decides and applies.
   type Link = { other: string; kind: 'merged_into' | 'overlaps' | 'contradicts'; reason: string; confidence?: string }
@@ -239,11 +283,14 @@ export async function dropIn(input: DropIn, deps: Deps): Promise<DropInResult> {
     .map(l => ({ user_id: userId, item_id: item.id, other_item_id: l.other, kind: l.kind, reason: l.reason, confidence: l.confidence ?? null }))
   if (rows.length) await db.from('practice_item_links').insert(rows)
 
-  return { status: 'added', itemId: item.id, lines: replyLines(readState, note, d, { merged, ask, contradicts: rows.some(r => r.kind === 'contradicts') }), merged, distilled: !!d }
+  // Counted from the merge links each time, never stored: one home per fact.
+  const now = merged ? [...library.filter(i => i.id !== item.id), { ...item, status: 'merged' as const, mergedInto: merged.into }] : []
+  const sources = merged ? counts(rootOf(item.id, new Map(now.map(i => [i.id, i]))), now).sources : undefined
+  return { status: 'added', itemId: item.id, lines: replyLines(readState, note, d, { merged, ask, contradicts: rows.some(r => r.kind === 'contradicts'), sources, notes: patterns.map(f => f.note) }), merged, distilled: !!d }
 }
 
 /** What the dad reads after a drop-in. Code-built where the model failed or was not called. */
-export function replyLines(rs: ReadState, note: string, d: Distilled | null, rel: { merged?: DropInResult['merged']; ask?: boolean; contradicts?: boolean } = {}): string[] {
+export function replyLines(rs: ReadState, note: string, d: Distilled | null, rel: { merged?: DropInResult['merged']; ask?: boolean; contradicts?: boolean; sources?: number; notes?: string[] } = {}): string[] {
   const lines: string[] = []
   if (rs !== 'full') lines.push(note)
   if (!isRead(rs)) {
@@ -255,9 +302,10 @@ export function replyLines(rs: ReadState, note: string, d: Distilled | null, rel
     return lines
   }
   lines.push(d.reply)
-  if (rel.merged) lines.push('This is close to something already in your library, so I filed it there.')
+  if (rel.merged) lines.push(`This is close to something already in your library, so I filed it there.${(rel.sources ?? 0) > 1 ? ` That idea now has ${rel.sources} sources.` : ''}`)
   else if (rel.ask) lines.push('It looks similar to something in your library. Check it to merge or keep it separate.')
-  if (rel.contradicts) lines.push('It disagrees with something in your library. It\'s flagged for your Sunday review.')
+  if (rel.contradicts) lines.push('It disagrees with something in your library. Below, say which one you keep.')
+  lines.push(...(rel.notes ?? []))
   return lines
 }
 
@@ -274,9 +322,40 @@ async function duplicate(db: SupabaseClient, sourceId: string): Promise<DropInRe
   return { status: 'duplicate', itemId: data?.[0]?.id ?? '', lines: ['That one is already in your library.'], distilled: false }
 }
 
-async function loadLibrary(db: SupabaseClient): Promise<(PracticeItem & { title: string | null })[]> {
+type LibraryItem = PracticeItem & { title: string | null; flags: { kind?: string; on?: string }[] }
+
+/**
+ * Patterns across his library that this source is part of (spec 4.6): most of
+ * it from one creator, or collecting more than practicing. Each is said once a
+ * week, on the item that showed it.
+ */
+async function patternFlags(
+  db: SupabaseClient, library: LibraryItem[], src: { creator: string | null; topic: Topic; readState: ReadState }, cfg: PracticeConfig, now = new Date(),
+): Promise<Extract<Flag, { kind: 'creator_concentration' | 'shiny_object' }>[]> {
+  const week = new Date(now.getTime() - 7 * 86_400_000).toISOString().slice(0, 10)
+  const said = (kind: Flag['kind']) => library.some(i => i.flags.some(f => f.kind === kind && (f.on ?? i.dateAdded) > week))
+  const on = now.toISOString().slice(0, 10)
+  const all: PracticeItem[] = [...library, {
+    id: 'new', sourceId: 'new', creator: src.creator, topic: src.topic, secondaryTopics: [], coreIdeas: [], practiceWhat: null,
+    status: 'inbox', mergedInto: null, readState: src.readState, dateAdded: now.toISOString().slice(0, 10),
+  }]
+  const out: Extract<Flag, { kind: 'creator_concentration' | 'shiny_object' }>[] = []
+  if (src.creator && !said('creator_concentration')) {
+    const c = creatorConcentration(all, cfg, src.creator)
+    if (c) out.push({ kind: 'creator_concentration', on, note: `${c.why} come from ${src.creator}. That's one voice. Look for one that disagrees.` })
+  }
+  if (!said('shiny_object')) {
+    const { data, error } = await db.from('practice_checkins').select('kind, created_at').in('kind', ['habit_done', 'status_change'])
+      .gte('created_at', new Date(now.getTime() - cfg.shinyWindowDays * 86_400_000).toISOString()).limit(1)
+    const acts = ((data ?? []) as { kind: string; created_at: string }[]).map(r => ({ kind: r.kind, createdAt: r.created_at }))
+    if (!error && shinyObjectTrap(all, acts, now, cfg)) out.push({ kind: 'shiny_object', on, note: 'You\'re collecting more than you\'re practicing. Try one idea you already have before adding another source.' })
+  }
+  return out
+}
+
+async function loadLibrary(db: SupabaseClient): Promise<LibraryItem[]> {
   const { data } = await db.from('practice_items').select(ITEM_COLS).order('created_at', { ascending: false }).limit(300)
-  return ((data ?? []) as unknown as ItemRow[]).map(r => ({ ...toItem(r), title: r.title }))
+  return ((data ?? []) as unknown as ItemRow[]).map(r => ({ ...toItem(r), title: r.title, flags: r.flags ?? [] }))
 }
 
 async function loadStackTitles(db: SupabaseClient): Promise<string[]> {
