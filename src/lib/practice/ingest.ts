@@ -83,6 +83,8 @@ export function distillProblems(d: Distilled, cfg: PracticeConfig): string[] {
 const CLAIM_MS = 60_000
 /** A source write gives up well before its claim runs out, so a stalled one cannot land on a newer retry's text. */
 const SAVE_MS = 20_000
+/** The claim request's own limit. Heard back later than this, there is no longer room for both source writes. */
+const CLAIM_WAIT_MS = 15_000
 
 export async function dropIn(input: DropIn, deps: Deps): Promise<DropInResult> {
   const cfg = config(deps.cfg)
@@ -204,21 +206,26 @@ export async function dropIn(input: DropIn, deps: Deps): Promise<DropInResult> {
   // A retry keeps its failed flag until its source is saved too (below), and
   // claims the item with it: each write lands only on the flags it last saw, so
   // one retry at a time can write the item and its source text.
-  const claim: Flag[] = [...flags, { kind: 'distill_failed', claimed: new Date().toISOString() }]
+  const claimedAt = Date.now()
+  const claim: Flag[] = [...flags, { kind: 'distill_failed', claimed: new Date(claimedAt).toISOString() }]
   const itemRow = {
     user_id: userId, source_id: sourceId, title: read.title, creator: read.creator,
     topic: d?.topic ?? null, secondary_topics: d?.secondary_topics ?? [], core_ideas: d?.core_ideas ?? [],
     practice_what: d?.practice?.what ?? null, practice_when: d?.practice?.when ?? null, practice_how_long: d?.practice?.how_long ?? null,
     flags: retryItemId ? claim : flags,
   }
-  const ifFlags = (seen: unknown[], patch: Record<string, unknown>) => db.from('practice_items').update(patch)
-    .eq('id', retryItemId!).eq('flags', JSON.stringify(seen)).select(ITEM_COLS).maybeSingle()
+  const ifFlags = (seen: unknown[], patch: Record<string, unknown>, ms = SAVE_MS) => db.from('practice_items').update(patch)
+    .eq('id', retryItemId!).eq('flags', JSON.stringify(seen)).select(ITEM_COLS).abortSignal(AbortSignal.timeout(ms)).maybeSingle()
+  // Let go of the claim, so the next drop can finish it straight away. Finds nothing when a newer retry has the item.
+  const letGo = () => ifFlags(claim, { flags: [...flags, { kind: 'distill_failed' }] })
   const itemIns = retryItemId
-    ? await ifFlags(priorFlags, itemRow)
+    ? await ifFlags(priorFlags, itemRow, CLAIM_WAIT_MS)
     : await db.from('practice_items').insert(itemRow).select(ITEM_COLS).single()
   if (itemIns.error) {
     // The other drop of this source saved its item first.
     if (itemIns.error.code === '23505') return duplicate(db, sourceId)
+    // The claim may have landed with only its answer lost.
+    if (retryItemId) await letGo()
     throw new DropInError('db', 'Couldn\'t save that. Try again.')
   }
   // Another retry claimed or finished it during the model call: it owns the source.
@@ -227,9 +234,15 @@ export async function dropIn(input: DropIn, deps: Deps): Promise<DropInResult> {
   // retry cannot overwrite a successful read with unreadable.
   let saved = itemIns.data
   if (retryItemId) {
+    // The answer took so long that the claim could run out during the source
+    // writes, and a newer retry may already have written its own.
+    if (Date.now() - claimedAt > CLAIM_WAIT_MS) {
+      const free = await letGo()
+      if (!free.error && !free.data) return duplicate(db, sourceId)
+      throw new DropInError('db', 'Couldn\'t save that. Try again.')
+    }
     try { await saveRead() } catch (e) {
-      // Let go, so the next drop can finish it straight away.
-      await ifFlags(claim, { flags: [...flags, { kind: 'distill_failed' }] })
+      await letGo()
       throw e
     }
     const done = await ifFlags(claim, { flags })
