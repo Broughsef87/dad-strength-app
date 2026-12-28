@@ -210,6 +210,10 @@
       "reason": "not a Fuel migration: it adds one nullable note column to practice_item_links (FOR-419)"
     },
     {
+      "file": "20261228b_practice_read_image_step.sql",
+      "reason": "not a Fuel migration: it widens the step check on practice_model_calls (FOR-417)"
+    },
+    {
       "file": "20261229_small_race_fixes.sql",
       "reason": "not a Fuel migration: two functions for skipping a day and saving a workout note (FOR-496, FOR-515), proved in scripts/proofs/small-race-fixes.sql"
     },

@@ -36,9 +36,33 @@ const addedText = (a: unknown): string | null =>
 
 type Filter<T> = T | 'all'
 
+// What the server takes: PDFs and these pictures, up to 4 MB, and the model
+// takes no side over 8000 pixels. A bigger picture, or one in another format
+// the browser can open, is redrawn smaller here. A very long screenshot would
+// shrink until nobody could read it, so he is asked to split it. A string says
+// why a file was refused.
+const FILE_MAX = 4 * 1024 * 1024, SIDE_MAX = 8000
+const FILE_WRONG = 'Couldn\'t use that file. Add a PDF under 4 MB or a picture, or paste the text.'
+async function fitFile(f: File): Promise<File | string> {
+  if (f.type === 'application/pdf') return f.size <= FILE_MAX ? f : FILE_WRONG
+  if (!f.type.startsWith('image/')) return FILE_WRONG
+  try {
+    const img = await createImageBitmap(f)
+    const long = Math.max(img.width, img.height), short = Math.min(img.width, img.height)
+    if (long > 2000 && long > short * 5) return 'That screenshot is too long to read in one go. Crop it into parts and add each one.'
+    if (f.size <= FILE_MAX && long <= SIDE_MAX && /^image\/(jpeg|png|webp|gif)$/.test(f.type)) return f
+    const k = Math.min(1, 2000 / long)
+    const c = document.createElement('canvas')
+    c.width = Math.round(img.width * k); c.height = Math.round(img.height * k)
+    c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height)
+    const blob = await new Promise<Blob | null>(done => c.toBlob(done, 'image/jpeg', 0.88))
+    return blob && blob.size <= FILE_MAX ? new File([blob], 'picture.jpg', { type: 'image/jpeg' }) : FILE_WRONG
+  } catch { return FILE_WRONG }
+}
+
 async function post(path: string, body: unknown): Promise<{ ok: boolean; status: number; data: Record<string, unknown> }> {
   try {
-    const r = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    const r = await fetch(path, body instanceof FormData ? { method: 'POST', body } : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
     return { ok: r.ok, status: r.status, data: await r.json().catch(() => ({})) }
   } catch {
     return { ok: false, status: 0, data: { error: 'No connection. Nothing was changed.' } }
@@ -128,16 +152,23 @@ export default function PracticePage() {
   const shown = items.filter(i => (status === 'all' || i.status === status) && (topic === 'all' || i.topic === topic || i.secondary_topics?.includes(topic)))
   const counts = useMemo(() => Object.fromEntries(STATUSES.map(s => [s, items.filter(i => i.status === s).length])) as Record<Status, number>, [items])
 
-  const addSource = async () => {
+  const addSource = async (file?: File) => {
     const v = drop.trim()
-    if (!v || adding) return
+    if ((!v && !file) || adding) return
     setAdding(true)
     setDropLines([])
-    const isUrl = /^https?:\/\/\S+$/i.test(v)
-    const r = await post('/api/practice/drop-in', isUrl ? { url: v } : { text: v })
+    let body: unknown = /^https?:\/\/\S+$/i.test(v) ? { url: v } : { text: v }
+    if (file) {
+      const fit = await fitFile(file)
+      if (typeof fit === 'string') { setAdding(false); setDropLines([fit]); return }
+      const form = new FormData()
+      form.append('file', fit)
+      body = form
+    }
+    const r = await post('/api/practice/drop-in', body)
     setAdding(false)
     if (!r.ok) { setDropLines([String(r.data.error ?? 'Couldn\'t add that. Try again.')]); return }
-    setDrop('')
+    if (!file) setDrop('')
     setDropLines((r.data.lines as string[]) ?? [])
     setStatus('inbox')
     await load()
@@ -294,10 +325,15 @@ export default function PracticePage() {
                   className="w-full mt-2 row-recessed p-3 text-sm resize-y focus:outline-none" />
                 {/* Adding a source is what this page exists for (Andrew 12-14:
                     "it needs some volt"). Full volt even while the box is empty. */}
-                <button type="button" onClick={addSource} disabled={adding || !drop.trim()}
+                <button type="button" onClick={() => void addSource()} disabled={adding || !drop.trim()}
                   className="pill-volt w-full mt-3 min-h-12 text-sm lowercase">
                   {adding ? 'reading it…' : 'add'}
                 </button>
+                <label className={`pill-quiet mt-2 min-h-12 text-sm lowercase flex items-center justify-center cursor-pointer focus-within:ring-2 focus-within:ring-foreground ${adding ? 'opacity-60' : ''}`}>
+                  add a pdf or screenshot
+                  <input type="file" className="sr-only" data-check="add-file" disabled={adding} accept="application/pdf,image/jpeg,image/png,image/webp,image/gif"
+                    onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void addSource(f) }} />
+                </label>
                 {dropLines.length > 0 && (
                   <div className="mt-3 space-y-1" aria-live="polite">
                     {dropLines.map((l, n) => <p key={n} className="text-sm leading-relaxed">{l}</p>)}
@@ -439,7 +475,7 @@ export default function PracticePage() {
                         {i.status === 'trying' && <span className="chip-live chip-live-sm">trying</span>}
                         {i.status !== 'inbox' && i.status !== 'trying' && <p className="eyebrow-mono-sm eyebrow-mono">{i.status}</p>}
                       </div>
-                      <h3 className="text-[15px] font-medium mt-1 leading-snug">{i.title ?? 'pasted text'}</h3>
+                      <h3 className="text-[15px] font-medium mt-1 leading-snug">{i.title ?? "untitled"}</h3>
                       {i.core_ideas[0] && <p className="text-sm leading-relaxed mt-1 line-clamp-2">{i.core_ideas[0]}</p>}
                       {!read && <p className="text-[12px] text-muted-foreground mt-1">Not read, so not summarized.</p>}
                       {read && i.core_ideas.length === 0 && !i.practice_what && <p className="text-[12px] text-muted-foreground mt-1">Not summarized yet.</p>}
