@@ -7,7 +7,7 @@
 // the names.
 
 import { useLayoutEffect, useRef } from 'react'
-import type { Slot } from '../lib/practice/types'
+import { SLOT_LABEL, type Slot } from '../lib/practice/types'
 import type { Mark, MonthRow } from '../lib/month'
 
 // The highlighter swipe behind each label: time of day, never status.
@@ -42,7 +42,8 @@ export function MarkCell({ mark, today = false, fill = false }: { mark: Mark; to
 function summary(row: MonthRow): string {
   const list = (m: Mark) => row.marks.map((x, i) => (x === m ? i + 1 : 0)).filter(Boolean).join(', ')
   const parts = (['done', 'audible', 'part'] as const).map(m => [WORD[m], list(m)]).filter(([, d]) => d).map(([w, d]) => `${w} on ${d}`)
-  return `${row.label}: ${row.done} of ${row.of} days${parts.length ? `. ${parts.join('. ')}` : ''}`
+  // The time of day is only a color on screen, so it is said here.
+  return `${row.label}, ${SLOT_LABEL[row.slot]}: ${row.done} of ${row.of} days${parts.length ? `. ${parts.join('. ')}` : ''}`
 }
 
 // A day is 22px, so a phone shows about a week and scrolls. A card wide enough

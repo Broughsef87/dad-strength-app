@@ -130,7 +130,7 @@ ok('the month starts and ends at local midnight', monthBounds(DEC).from === '202
   const html = renderToStaticMarkup(createElement(MonthGrid, {
     rows: monthRows({ ...base, sessions: [{ created_at: at(1), audible: false }, { created_at: at(2), audible: true }], days: [morning(3, [true, false, false])] }), dayCount: 31, today: 20,
   }))
-  ok('each row says its days in words', html.includes('training: 2 of 19 days. done on 1. audible on 2') && html.includes('partly on 3'))
+  ok('each row says its time of day and its days in words', html.includes('training, midday: 2 of 19 days. done on 1. audible on 2') && html.includes('partly on 3'))
   ok('the grid has nothing to tap, so training cannot be ticked here', !/<(button|a|input)\b/.test(html))
   // Laid out like a bullet journal page (FOR-544). Rows come from the real builder.
   const lines = [...html.matchAll(/<li [^>]*data-row="([^"]+)"[^>]*>(.*?)<\/li>/gs)]
