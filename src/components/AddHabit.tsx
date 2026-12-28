@@ -19,7 +19,7 @@ interface Props {
   onAdded: () => Promise<void> | void
 }
 
-const { stackCap: CAP, trialDays: TRIAL } = PRACTICE_DEFAULTS
+const { trialDays: TRIAL } = PRACTICE_DEFAULTS
 const FIELD = 'w-full min-h-12 bg-muted border border-border rounded-lg px-3 text-base focus:outline-none focus:ring-1 focus:ring-brand/50 placeholder:text-muted-foreground'
 
 export default function AddHabit({ stack, onAdded }: Props) {
@@ -65,7 +65,7 @@ export default function AddHabit({ stack, onAdded }: Props) {
         setFull(true)
         setOut(pick)
         // The list he sees may be older than the stack the server read.
-        if (stack.length < CAP || (pick && !stack.some(h => h.practiceId === pick))) await onAdded()
+        await onAdded()
       } else {
         setError(String(d.message ?? d.error ?? 'That habit did not save. Try again.'))
       }
