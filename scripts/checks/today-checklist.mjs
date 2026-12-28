@@ -152,7 +152,11 @@ const route = readFileSync(new URL('../../src/app/api/practice/action/route.ts',
     head.includes('midday') && !/\d+\/\d+|✓/.test(head) && !/aria-expanded|<ul hidden/.test(midday))
   ok('the opener, program line and week bar stay outside the folding habits',
     /data-check="session-card"[\s\S]*Dad Strong · session 2 of 5 this week[\s\S]*week 2 of 8[\s\S]*width:25%[\s\S]*data-check="session-row"[\s\S]*<ul/.test(midday))
-  ok('the workout button and both audible actions stay reachable when Midday folds',
+  ok('done training folds the session card to a line that opens it again; not done, it always shows',
+    /const sessionDone = trainedToday \|\| \(!!trainingHabit && doneIds\.has\(trainingHabit\.practiceId\)\)/.test(card) &&
+    card.includes("trainingLine !== null && !(sessionDone && isFolded(slot)) && (") &&
+    card.includes('(!sessionDone || sessionOpen) && <div') && card.includes('setSessionOpen(o => !o)'))
+  ok('the workout button and both audible actions sit above the folding habits',
     /onClick=\{onStartSession\}[\s\S]*<AudibleAction undo=[\s\S]*<AudibleAction session=[\s\S]*<ul hidden=\{isFolded\(slot\)\}>/.test(card) &&
     !/setUnfolded\(.*\.add\('training'\)/.test(card))
   const tally = card.slice(card.indexOf('const tally:'), card.indexOf('const arcs ='))

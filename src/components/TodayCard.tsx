@@ -137,6 +137,8 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
   const [openHabits, setOpenHabits] = useState<Set<string>>(new Set())
   /** Recovery, under the training box. Opens itself when he checks it. */
   const [recoveryOpen, setRecoveryOpen] = useState(false)
+  /** The session card, opened again after training was checked. */
+  const [sessionOpen, setSessionOpen] = useState(false)
   // The clock the NOW tag, trial days and week strip read. Ticks each minute
   // and on return to the tab, so a list left open moves with the day (Codex r1 P2).
   const [now, setNow] = useState(() => new Date())
@@ -207,6 +209,7 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
 
   const refreshTraining = () => {
     setCompletions(null)
+    setSessionOpen(false)
     onDayChanged()
     void onTrainingSaved().then(load).catch(() => setHabitsFailed(true))
   }
@@ -234,6 +237,7 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
       onDayChanged()
       if (h.practiceId === findTrainingHabit(habits)?.practiceId) {
         setRecoveryOpen(done)
+        setSessionOpen(false)
         // The last tick of the group folds it, and recovery would go with it.
         if (done) setUnfolded(u => new Set(u).add(h.slot))
       }
@@ -272,6 +276,9 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
   // One home for recovery: under the training box when he has one, else under
   // the session card once the workout is done.
   const trainingHabit = findTrainingHabit(habits)
+  // Training done, by the box, a finish or an audible, folds the session card to one line, and a folded Midday puts
+  // it away. Not done, it always shows: other habits done must not hide his workout.
+  const sessionDone = trainedToday || (!!trainingHabit && doneIds.has(trainingHabit.practiceId))
   const recovery = () => (
     <div className={trainingHabit ? 'border-t border-border' : ''} data-check="recovery">
       <button type="button" aria-expanded={recoveryOpen} onClick={() => setRecoveryOpen(o => !o)}
@@ -373,11 +380,18 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
             <div key={slot} ref={slot === 'morning' ? protocolRef : undefined} className="relative pb-3 scroll-mt-24" data-slot={slot}>
               {node(slot)}
               {header(slot, SLOT_LABEL[slot])}
-              {slot === 'training' && trainingLine !== null && (
-                <div className="my-1 p-3 rounded-2xl bg-surface-2 flex flex-wrap items-center gap-3" data-check="session-card">
+              {slot === 'training' && trainingLine !== null && !(sessionDone && isFolded(slot)) && (
+                <div className="my-1 rounded-2xl bg-surface-2" data-check="session-card">
+                  {sessionDone && (
+                    <button type="button" aria-expanded={sessionOpen} onClick={() => setSessionOpen(o => !o)} data-check="session-fold"
+                      className="w-full min-h-12 px-3 flex items-center justify-between text-left text-sm text-foreground">
+                      <span>Training session <span className="text-[12px] text-muted-foreground">{audible ? 'audible · done ✓' : 'done ✓'}</span></span>
+                      {sessionOpen ? <ChevronUp size={16} aria-hidden className="text-muted-foreground" /> : <ChevronDown size={16} aria-hidden className="text-muted-foreground" />}
+                    </button>
+                  )}
+                  {(!sessionDone || sessionOpen) && <div className={`px-3 pb-3 flex flex-wrap items-center gap-3 ${sessionDone ? '' : 'pt-3'}`}>
                   <span className="flex-1 basis-40 min-w-0">
-                    <span className="block text-[15px] font-medium leading-snug text-foreground">Training session</span>
-                    {trainedToday && <span className="block text-[12px] text-muted-foreground">{audible ? 'audible · done today' : 'done today'}</span>}
+                    {!sessionDone && <span className="block text-[15px] font-medium leading-snug text-foreground">Training session</span>}
                     <span className="block text-[12px] text-muted-foreground">{trainingLine}</span>
                     {trainingWeek && (
                       <span className="block mt-2">
@@ -394,6 +408,7 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
                     {audible ? <AudibleAction undo={audible} onSaved={refreshTraining} />
                       : session && completions && !trainedToday && <AudibleAction session={session} onSaved={refreshTraining} />}
                   </div>
+                  </div>}
                 </div>
               )}
               {slot === 'training' && trainingLine !== null && !trainingHabit && trainedToday && (
