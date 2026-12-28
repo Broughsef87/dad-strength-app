@@ -1,55 +1,41 @@
 'use client'
 
-// The month grid (FOR-529, redrawn as a bullet journal page in FOR-544). It
-// only draws what monthRows returns. Names run down the left on highlighter
-// strips, a ruled line, then one column per day in ink. The paper is dotted, so
-// a day with nothing on it is left blank. The days scroll under the names.
+// The month grid (FOR-529), laid out like a bullet journal page (FOR-544). It
+// only draws what monthRows returns. Names run down the left, each on the same
+// line as its days, with the dates across the top and a blank line between
+// times of day. Where the month is wider than the card, the days scroll under
+// the names.
 
 import { useLayoutEffect, useRef } from 'react'
 import { SLOT_LABEL, SLOTS, type Slot } from '../lib/practice/types'
 import type { Mark, MonthRow } from '../lib/month'
 
-/** One square of the paper, in px: a day's width, and a line's height. */
-export const SQUARE = 22
-
-// The highlighter behind each name: time of day, never status.
-const STRIP: Record<Slot, string> = {
-  morning: 'bg-category-core/25',
-  training: 'bg-category-condition/25',
-  work: 'bg-category-general/20',
-  evening: 'bg-category-push/25',
-  night: 'bg-category-pull/25',
+// The highlighter swipe behind each label: time of day, never status.
+const SWIPE: Record<Slot, string> = {
+  morning: 'text-category-core bg-category-core/10',
+  training: 'text-category-condition bg-category-condition/10',
+  work: 'text-category-general bg-category-general/10',
+  evening: 'text-category-push bg-category-push/10',
+  night: 'text-category-pull bg-category-pull/10',
 }
-// The pen lifts a little differently each time.
-const STRIP_EDGE = [
-  'polygon(0 12%, 38% 5%, 100% 9%, 98.5% 50%, 100% 90%, 52% 95%, 1% 91%, 2% 48%)',
-  'polygon(1.5% 7%, 60% 10%, 99% 5%, 100% 60%, 98% 94%, 40% 90%, 0 95%, 1% 55%)',
-  'polygon(0 6%, 45% 11%, 98.5% 7%, 99.5% 45%, 99% 93%, 65% 96%, 2% 90%, 0 60%)',
-]
-
-// Each X is two slightly bowed strokes, so a row of them looks written.
-const CROSS = [
-  ['M4.2 4.6C7.6 7.9 11.9 12 15.9 15.7', 'M15.4 4C11.9 8.3 7.9 12.1 4.4 16.2'],
-  ['M4.9 3.9C8 8.4 11.6 11.6 15.2 16.3', 'M16.1 4.9C12.3 7.8 8.1 12.7 3.9 15.4'],
-  ['M3.8 5.2C8.3 8.1 12.2 12.5 16.2 15.1', 'M14.8 3.7C12.2 8 7.4 11.8 5 16.4'],
-]
-const TILT = [-5, 3, 0, 6, -2]
 
 const WORD: Record<Mark, string> = { done: 'done', audible: 'audible', part: 'partly', open: 'not done', off: '' }
 
-/** One mark in ink. `seed` picks which of the hand's X's it is. */
-export function InkMark({ mark, seed = 0 }: { mark: Mark; seed?: number }) {
-  if (mark === 'open' || mark === 'off') return <span aria-hidden data-mark={mark} className="block h-[22px] w-[22px] shrink-0" />
-  const [down, up] = CROSS[seed % CROSS.length]
+export function MarkCell({ mark, today = false }: { mark: Mark; today?: boolean }) {
+  const box = mark === 'done' ? 'bg-brand text-brand-ink'
+    : mark === 'audible' || mark === 'part' ? 'border border-muted-foreground text-foreground'
+    : today ? 'border border-dashed border-muted-foreground text-muted-foreground'
+    : 'text-muted-foreground'
   return (
-    <svg aria-hidden data-mark={mark} viewBox="0 0 20 20" className="block h-[22px] w-[22px] shrink-0 p-[2px] text-foreground" fill="none"
-      stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round">
-      <g transform={`rotate(${TILT[seed % TILT.length]} 10 10)${mark === 'audible' ? ' translate(3.4 3.4) scale(0.66)' : ''}`}>
-        <path d={up} />
-        {mark !== 'part' && <path d={down} />}
-      </g>
-      {mark === 'audible' && <path strokeWidth={1.2} d="M11.6 1.5C6.4.6 1.6 4.4 1.5 9.8 1.4 15 5.3 18.7 10.3 18.6 15.4 18.5 18.8 14.6 18.5 9.6 18.2 4.6 14.3 1.4 9.2 1.9" />}
-    </svg>
+    <span aria-hidden data-mark={mark} className={`flex aspect-square w-full max-w-5 mx-auto items-center justify-center rounded-[3px] ${box}`}>
+      {mark === 'open' && !today && <span className="h-[3px] w-[3px] rounded-full bg-current" />}
+      {(mark === 'done' || mark === 'audible' || mark === 'part') && (
+        <svg viewBox="0 0 10 10" className="h-[78%] w-[78%]" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round">
+          <path d="M2 8.1 8 1.9" />
+          {mark !== 'part' && <path d="M2.1 2 7.9 8" />}
+        </svg>
+      )}
+    </span>
   )
 }
 
@@ -59,10 +45,12 @@ function summary(row: MonthRow): string {
   return `${row.label}: ${row.done} of ${row.of} days${parts.length ? `. ${parts.join('. ')}` : ''}`
 }
 
-// The names and the counts stay put while the days move, so they are paper too:
-// every width here is a whole number of squares, which keeps the dots lined up.
-const NAME = 'sticky left-0 z-10 w-[var(--name)] shrink-0 dot-paper border-r border-foreground/50'
-const COUNT = 'sticky right-0 z-10 w-[44px] shrink-0 dot-paper'
+// A day is 22px, so a phone shows about a week and scrolls. A card wide enough
+// for the whole month at once shows it, with narrower days.
+const DAY = 'w-[var(--day)] shrink-0'
+// The names and the counts stay put while the days move under them.
+const NAME = 'sticky left-0 z-10 flex w-[var(--name)] shrink-0 items-center bg-surface-3 pr-2'
+const COUNT = 'sticky right-0 z-10 flex w-11 shrink-0 items-center justify-end bg-surface-3 font-mono text-[12px] text-foreground'
 
 export default function MonthGrid({ rows, dayCount, today }: {
   rows: MonthRow[]
@@ -75,66 +63,49 @@ export default function MonthGrid({ rows, dayCount, today }: {
   useLayoutEffect(() => {
     const el = scroller.current
     if (!el) return
-    const name = el.querySelector<HTMLElement>('[data-name]')?.offsetWidth ?? 0
-    const shown = Math.floor((el.clientWidth - name - 2 * SQUARE) / SQUARE)
-    el.scrollLeft = today === null ? 0 : Math.max(0, today - shown) * SQUARE
+    const fixed = [...el.querySelectorAll<HTMLElement>('[data-fixed]')].reduce((a, x) => a + x.offsetWidth, 0)
+    const day = el.querySelector<HTMLElement>('[data-day]')?.offsetWidth || 1
+    const shown = Math.floor((el.clientWidth - fixed) / day)
+    el.scrollLeft = today === null ? 0 : Math.max(0, today - shown) * day
   }, [today, dayCount])
 
-  let n = 0
   return (
     <div className="@container">
-    <div ref={scroller} data-check="month-grid" tabIndex={0} role="region" aria-label="days of the month"
-      className="paper-width overflow-x-auto overscroll-x-contain snap-x snap-proximity scroll-pl-[var(--name)] [--name:110px] @min-[280px]:[--name:132px] @min-[640px]:[--name:242px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden focus-visible:outline-2 focus-visible:outline-foreground">
-      <div className="relative w-max">
-        {today !== null && (
-          // Today, run down the page with the highlighter.
-          <span aria-hidden data-today className="absolute inset-y-0 w-[22px] rounded-[5px_3px_6px_4px] bg-brand/40"
-            style={{ left: `calc(var(--name) + ${(today - 1) * SQUARE}px)` }} />
-        )}
-        <div className="flex h-[22px] text-[13px] leading-[22px]" aria-hidden>
-          <span data-name className={NAME} />
-          {Array.from({ length: dayCount }, (_, i) => i + 1).map(d => (
-            <span key={d} data-day={d} className={`relative w-[22px] shrink-0 snap-start text-center ${d === today ? 'text-foreground' : 'text-muted-foreground'}`}>
-              {d}
-              {d === today && (
-                <svg viewBox="0 0 22 22" className="absolute inset-0 h-[22px] w-[22px]" fill="none" stroke="currentColor" strokeWidth={1.2} strokeLinecap="round">
-                  <path d="M13.6 1.9C7.4.8 1.7 4.9 1.5 11 1.4 17 6.2 20.6 11.6 20.3 17.2 20 20.8 15.8 20.4 10.6 20 5.2 15.6 1.7 9.8 2.6" />
-                </svg>
-              )}
-            </span>
-          ))}
-          <span className={COUNT} />
-        </div>
-        {SLOTS.map(slot => {
-          const mine = rows.filter(r => r.slot === slot)
-          if (mine.length === 0) return null
-          return (
-            <section key={slot} aria-label={SLOT_LABEL[slot]}>
-              <ul>
-                {mine.map((r, k) => {
-                  const line = n++
-                  // A blank line of paper between groups, ruled like the rest.
-                  const gap = k === 0 ? 'pt-[22px]' : ''
-                  return (
-                    <li key={r.key} className="flex" data-row={r.key}>
-                      <span className={`${NAME} ${gap} pr-[6px]`}>
-                        <span className={`block px-1.5 ${STRIP[slot]}`} style={{ clipPath: STRIP_EDGE[line % STRIP_EDGE.length] }}>
-                          <span className="line-clamp-2 break-words text-[13px] leading-[22px] text-foreground" title={r.label}>{r.label}</span>
+      <div ref={scroller} data-check="month-grid" tabIndex={0} role="region" aria-label="days of the month"
+        className="overflow-x-auto overscroll-x-contain snap-x snap-proximity scroll-pl-[var(--name)] [--day:22px] [--name:118px] @min-[320px]:[--name:140px] @min-[640px]:[--name:148px] @min-[640px]:[--day:calc((100cqw-192px)/31)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden focus-visible:outline-2 focus-visible:outline-foreground">
+        <div className="w-max min-w-full">
+          <div className="flex h-6 font-mono text-[11px] leading-6" aria-hidden>
+            <span data-fixed className={NAME} />
+            {Array.from({ length: dayCount }, (_, i) => i + 1).map(d => (
+              <span key={d} data-day={d} className={`${DAY} snap-start text-center ${d === today ? 'text-foreground font-semibold' : 'text-muted-foreground'}`}>{d}</span>
+            ))}
+            <span data-fixed className={`${COUNT} ml-auto`} />
+          </div>
+          {SLOTS.map(slot => {
+            const mine = rows.filter(r => r.slot === slot)
+            if (mine.length === 0) return null
+            return (
+              <section key={slot} className="mt-5 first-of-type:mt-1" aria-label={SLOT_LABEL[slot]}>
+                <ul>
+                  {mine.map(r => (
+                    <li key={r.key} className="flex min-h-7 py-0.5" data-row={r.key}>
+                      <span className={NAME}>
+                        <span className={`w-full rounded-[3px] px-1.5 py-0.5 text-[12px] leading-4 font-medium ${SWIPE[slot]}`} title={r.label}>
+                          <span className="line-clamp-2 break-words">{r.label}</span>
                         </span>
                       </span>
-                      <span className={`relative flex shrink-0 ${gap}`} role="img" aria-label={summary(r)}>
-                        {r.marks.map((m, i) => <InkMark key={i} mark={m} seed={line * 7 + i * 4 + (i >> 2)} />)}
+                      <span className="flex shrink-0 items-center" role="img" aria-label={summary(r)}>
+                        {r.marks.map((m, i) => <span key={i} className={`${DAY} px-px`}><MarkCell mark={m} today={i + 1 === today} /></span>)}
                       </span>
-                      <span className={`${COUNT} ${gap} text-right text-[12px] leading-[22px] text-muted-foreground`} aria-hidden>{r.done}/{r.of}</span>
+                      <span className={`${COUNT} ml-auto`} aria-hidden>{r.done}/{r.of}</span>
                     </li>
-                  )
-                })}
-              </ul>
-            </section>
-          )
-        })}
+                  ))}
+                </ul>
+              </section>
+            )
+          })}
+        </div>
       </div>
-    </div>
     </div>
   )
 }

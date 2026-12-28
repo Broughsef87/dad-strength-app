@@ -78,12 +78,6 @@ Two families, loaded in `src/app/layout.tsx` with `next/font`: Space Grotesk
 300–700 (`--font-sans`, `--font-display`) and Geist Mono 400/500/600/700
 (`--font-mono`, Space Mono as fallback). There is no serif.
 
-One exception (FOR-544, Andrew asked for the month tracker to look "straight out
-of a bullet journal"): the month card is set in Architects Daughter on
-`.dot-paper`. The face is loaded in `src/components/MonthCard.tsx`, not in the
-layout, so nothing else can pick it up. Do not use it elsewhere.
-
-
 | DS role | app | spec |
 |---|---|---|
 | `stat-num` | `.stat-num` | **Geist Mono 600**, tabular, `-0.045em`, `0.92`. Size from the call site — the DS scale is 72 / 44 / 30px (`text-[72px]`, `text-[44px]`, `text-3xl`) |
