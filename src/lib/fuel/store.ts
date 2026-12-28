@@ -14,6 +14,7 @@ import { snapshot, type RulesSnapshot } from './version'
 import { withoutRecord } from './record'
 import type { StapleRow } from './custom'
 import type { HaveLine } from './havelist'
+import { dinnerDays, dinnerName, planForToday, versionBefore, type DayPlan } from './week'
 import { activeCycle, historyFloor, upcomingCycle, type CycleRow } from './cycle'
 
 // The client util returns a stub when env is missing (build time); this is
@@ -59,6 +60,10 @@ export interface PlanRow {
   rules_snapshot: RulesSnapshot
   /** The menu this version was built from, as the database recorded it (FOR-279). Null on a plan built from no menu, or before the column existed. */
   rotation_slug?: string | null
+  /** The day each dinner is on (FOR-441, week.ts). Null or absent: never stored, so the spread stands. */
+  dinner_days?: number[] | null
+  /** Not a column: the version whose nights this one takes while it has none stored (versionBefore). */
+  before?: DayPlan
   /** When this version was built — the inventory's freshness is judged against it (Codex, round 17). */
   created_at?: string
 }
@@ -293,21 +298,81 @@ export async function loadActive(db: Db, userId: string, today: Date): Promise<{
   // always were, and which menu each ran is worked out from its nights.
   const recentPlans = (columns: string) => db.from('fuel_plans').select(columns)
     .eq('user_id', userId).gte('week_start', historyFloor(today)).order('week_start', { ascending: false }).order('version', { ascending: false }).limit(500)
-  let { data: rows, error } = await recentPlans(`${PLAN_COLUMNS}, rotation_slug`)
+  let { data: rows, error } = await recentPlans(`${PLAN_COLUMNS}, rotation_slug, dinner_days`)
+  if (error && isMissingColumn(error)) ({ data: rows, error } = await recentPlans(`${PLAN_COLUMNS}, rotation_slug`))
   if (error && isMissingColumn(error)) ({ data: rows, error } = await recentPlans(PLAN_COLUMNS))
   if (error || !rows?.length) return { plan: null, list: null, upcoming: null, recent: [], newestPlanAt, newestPlanKnown, error: error ?? newestError }
-  const candidates = (rows as PlanRow[]).map((r) => ({ ...r, shop_cadence_days: Number(r.rules_snapshot?.shop_cadence_days ?? 7) }))
+  const recent = withBefore(rows as PlanRow[])
+  const candidates = recent.map((r) => ({ ...r, shop_cadence_days: Number(r.rules_snapshot?.shop_cadence_days ?? 7) }))
   // A cycle planned ahead is loadable before it is live (Codex, round 4) —
   // but it never STANDS IN for a live one: with nothing live, the page must
   // be able to plan the current week, not only rebuild the cycle ahead
   // (Codex, round 17).
   const upcoming = upcomingCycle<PlanRow & CycleRow>(candidates, today)
   const plan = activeCycle<PlanRow & CycleRow>(candidates, today)
-  const recent = rows as PlanRow[]
   if (!plan) return { plan: null, list: null, upcoming, recent, newestPlanAt, newestPlanKnown, error: newestError }
   const { data: list, error: lerr } = await db.from('fuel_lists').select('id, plan_id, version, items, updated_at')
     .eq('plan_id', plan.id).order('version', { ascending: false }).limit(1).maybeSingle()
   return { plan, list: (list as ListRow | null) ?? null, upcoming, recent, newestPlanAt, newestPlanKnown, error: lerr ?? newestError }
+}
+
+/** Every plan with the version its nights come from, for the ones that have none stored. */
+const withBefore = (rows: PlanRow[]): PlanRow[] => rows.map((r) => (r.dinner_days ? r : { ...r, before: versionBefore(r, rows) }))
+
+export interface Tonight { slug: string; name: string; servings: number; minutes: number | null; hasRecipe: boolean }
+
+/** Tonight's dinner, for the Today list (FOR-441), or null: no plan covers today, or nothing is on it tonight. Undefined when it could not be read. */
+export async function loadTonight(db: Db, userId: string, today: Date): Promise<Tonight | null | undefined> {
+  const read = (columns: string) => db.from('fuel_plans').select(columns).eq('user_id', userId).gte('week_start', historyFloor(today)).order('version', { ascending: false }).limit(500)
+  let { data, error } = await read(`${PLAN_COLUMNS}, dinner_days`)
+  if (error && isMissingColumn(error)) ({ data, error } = await read(PLAN_COLUMNS))
+  if (error) return undefined
+  if (!data?.length) return null
+  const on = planForToday<PlanRow & CycleRow>(withBefore(data as PlanRow[]).map((r) => ({ ...r, shop_cadence_days: Number(r.rules_snapshot?.shop_cadence_days ?? 7) })), today)
+  if (!on) return null
+  const { data: rows, error: mealsError } = await db.from('fuel_meals').select('slug, name, active_cook_minutes, perishable_within_days').eq('active', true).in('slug', [...on.plan.meal_ids, ...(on.plan.before?.meal_ids ?? [])].map((e) => e.slug))
+  if (mealsError) return undefined
+  const meals = (rows ?? []) as Pick<MealRow, 'slug' | 'name' | 'active_cook_minutes' | 'perishable_within_days'>[]
+  const entry = on.plan.meal_ids[dinnerDays(on.plan, meals).indexOf(on.day)]
+  if (!entry) return null
+  const meal = meals.find((m) => m.slug === entry.slug)
+  return { slug: entry.slug, name: dinnerName(entry, meals), servings: entry.servings, minutes: meal?.active_cook_minutes ?? null, hasRecipe: !!meal }
+}
+
+/**
+ * Put every dinner of a plan on its day (FOR-441). `was` is the plan's stored
+ * days as this page read them: when another tab has moved a dinner since, the
+ * database writes nothing. That, and a superseded plan, come back as `stale`.
+ */
+export async function setDinnerDays(db: Db, planId: string, days: number[], was: number[] | null): Promise<{ days: number[] | null; error: { code?: string; message?: string } | null; stale: boolean }> {
+  if (typeof db.rpc !== 'function') return { days: null, error: { message: 'no client' }, stale: false }
+  const { data, error } = await db.rpc('fuel_set_dinner_days', { p_plan_id: planId, p_days: days, p_was: was })
+  return { days: (data as number[] | null) ?? null, error, stale: error?.code === SUPERSEDED || error?.code === DAYS_MOVED }
+}
+
+/**
+ * Store the days of a version just built (FOR-441). A dinner still on the menu
+ * keeps its night; the rest take the spread. Read from the versions it replaces
+ * only now, never from the page: the new version froze them (FU001), so a night
+ * another tab moved in the meantime is in what is read here, and none can move
+ * after. A version whose own days were never stored is passed over for one that
+ * has them. Storing the spread too keeps the week put when the phone changes
+ * time zone. `carried` says an earlier version had nights to keep.
+ */
+export async function settleDays(db: Db, userId: string, built: PlanRow, meals: Pick<MealRow, 'slug' | 'perishable_within_days'>[]): Promise<{ days: number[] | null; carried: boolean }> {
+  let before: PlanRow | undefined
+  if (built.version > 1) {
+    const read = () => db.from('fuel_plans').select(`${PLAN_COLUMNS}, dinner_days`).eq('user_id', userId).eq('week_start', built.week_start).lt('version', built.version).order('version', { ascending: false }).limit(50)
+    let { data, error } = await read()
+    if (error) ({ data, error } = await read())
+    if (error || !data?.length) return { days: null, carried: true }
+    before = versionBefore(built, data as PlanRow[])
+  }
+  const days = dinnerDays({ ...built, before }, meals)
+  const keep = () => setDinnerDays(db, built.id, days, built.dinner_days ?? null).catch(() => null)
+  let saved = await keep()
+  if (!saved?.days && !saved?.stale) saved = await keep()
+  return { days: saved?.days ?? null, carried: !!before }
 }
 
 /** The newest list for a plan — used to resume a cycle the athlete chose. */
@@ -387,6 +452,8 @@ async function storedNights(db: Db, planId: string): Promise<Plan['entries'] | n
 /** The one write to checked. Returns the row's items as the row now holds them. */
 /** The SQLSTATE the tick function raises for a list whose cycle has a newer version (FOR-233, the write-side guard). */
 export const SUPERSEDED = 'FU001'
+/** The dinners of this plan were moved since they were read (fuel_set_dinner_days). */
+export const DAYS_MOVED = 'FU002'
 
 export async function setItemChecked(db: Db, listId: string, key: string, checked: boolean): Promise<{ items: ListItem[] | null; error: { code?: string; message?: string } | null; superseded: boolean }> {
   if (typeof db.rpc !== 'function') return { items: null, error: { message: 'no client' }, superseded: false }

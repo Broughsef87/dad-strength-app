@@ -48,13 +48,17 @@ import IntakeForm from '../../components/fuel/IntakeForm'
 import PlanBuilder from '../../components/fuel/PlanBuilder'
 import Checklist, { sendQueued } from '../../components/fuel/Checklist'
 import AddItem from '../../components/fuel/AddItem'
+import WeekView from '../../components/fuel/WeekView'
+import RecipeView from '../../components/fuel/RecipeView'
 import type { Household, ListItem, MealRow, Plan, RotationMealRow, RotationRow } from '../../lib/fuel/types'
 import {
   DEFAULT_HOUSEHOLD, addCustomItem, addStaple, createOwnMeal, createVersion, isMissingColumn, isMissingTable, loadActive, loadHousehold, loadListFor, loadMeals, loadRotations, loadStaples, loadVersions,
-  readItems, removeCustomItem, saveHousehold, saveOnHand, setItemChecked, setItemHave, retireOwnMeal, stopStaple, updateOwnMeal, type ListRow, type PlanRow,
+  readItems, removeCustomItem, saveHousehold, saveOnHand, setDinnerDays, setItemChecked, setItemHave, settleDays, retireOwnMeal, stopStaple, updateOwnMeal, type ListRow, type PlanRow,
 } from '../../lib/fuel/store'
 import { customKey, isCustom, stapleIdFromKey, type StapleRow } from '../../lib/fuel/custom'
 import { fullLines, rowsForBuild, sayHave, saySome, type HaveLine } from '../../lib/fuel/havelist'
+import { dinnerDays, dinnerName, recipeHref, shopped } from '../../lib/fuel/week'
+import { dinnersIcs } from '../../lib/fuel/ics'
 import type { OwnMealDraft } from '../../lib/fuel/ownMeal'
 import { changed, inventoryFresh, listUnchanged } from '../../lib/fuel/version'
 import { buildShoppingList, cycleWeeks, householdFor, inventoryWarnings, validatePlan } from '../../lib/fuel/solve'
@@ -62,10 +66,10 @@ import { activeCycle, cycleKeyFor, expired, newestVersion, nextCycleKey, nextCyc
 import { builderStart, builderStartRotation } from '../../lib/fuel/rotation'
 import { planIssueSentences } from '../../lib/fuel/planner'
 
-// 'intake' is settings, behind the gear. The two steps of the flow, in order,
-// are 'plan' (pick the menu) and 'list'.
-type Step = 'intake' | 'plan' | 'list'
-const FLOW: Array<{ step: Step; label: string; short: string }> = [{ step: 'plan', label: 'the menu', short: 'menu' }, { step: 'list', label: 'your list', short: 'list' }]
+// 'intake' is settings, behind the gear. The flow, in order, is 'plan' (pick
+// the menu), 'list', and 'week': which night each dinner is on (FOR-441).
+type Step = 'intake' | 'plan' | 'list' | 'week'
+const FLOW: Array<{ step: Step; label: string; short: string }> = [{ step: 'plan', label: 'the menu', short: 'menu' }, { step: 'list', label: 'your list', short: 'list' }, { step: 'week', label: 'your week', short: 'week' }]
 
 /** "dec 14" from a YYYY-MM-DD week start, read as a local calendar date. */
 const weekOfLabel = (ymd: string) => {
@@ -128,6 +132,9 @@ export default function FuelPage() {
   // the checklist stays paused until a retry succeeds (FOR-233, finding 1).
   const [refreshing, setRefreshing] = useState(false)
   const [refreshFailed, setRefreshFailed] = useState(false)
+  // A recipe opened from the week, or by a link from Today or a calendar.
+  const [recipe, setRecipe] = useState<{ slug: string; servings?: number } | null>(null)
+  const [movingDinner, setMovingDinner] = useState(false)
   const [versions, setVersions] = useState<number[]>([])
   const [step, setStep] = useState<Step>('intake')
   const [busy, setBusy] = useState(false)
@@ -171,7 +178,11 @@ export default function FuelPage() {
       if (cancelled) return
       setStaples(st.staples); setCustomReady(st.available)
       if (st.error) setError(st.error.message ?? 'could not load the items you put on every list')
-      setStep(active.list && !persistedStale ? 'list' : h.household ? 'plan' : 'intake')
+      // Shopped: the list is done with, and the week is what is left to use.
+      const asked = new URLSearchParams(window.location.search)
+      const slug = asked.get('recipe')
+      if (slug && h.household && m.meals.some((x) => x.slug === slug)) setRecipe({ slug, servings: Number(asked.get('servings')) || undefined })
+      setStep(active.list && !persistedStale ? (slug || shopped(active.list.items) ? 'week' : 'list') : h.household ? 'plan' : 'intake')
       setLoading(false)
     })()
     return () => { cancelled = true }
@@ -234,7 +245,7 @@ export default function FuelPage() {
       setUpcoming(active.upcoming && active.upcoming.week_start !== nextPlan?.week_start ? active.upcoming : null)
       setRefreshFailed(false)
       const persistedStale = !!(nextPlan && h.household && changed(nextPlan.rules_snapshot, h.household, { entries: nextPlan.meal_ids }))
-      setStep((s) => (s === 'list' && (!nextList || persistedStale) ? 'plan' : s))
+      setStep((s) => ((s === 'list' && (!nextList || persistedStale)) || (s === 'week' && !nextList) ? 'plan' : s))
       if (nextPlan) {
         const vs = await loadVersions(supabase, userId, nextPlan.week_start)
         if (gen !== genRef.current) return
@@ -433,8 +444,46 @@ export default function FuelPage() {
     const newId = res.list.id, newKeys = new Set(res.list.items.map((i) => i.key))
     const stillHad = rebuild ? (list?.items ?? []).filter((i) => i.custom === 'staple' && i.stocked && newKeys.has(i.key)) : []
     if (stillHad.length) await writeHave(newId, stillHad.flatMap((i) => sayHave(i, true, new Map())))
+    // Every build stores its nights, and a dinner still on the menu keeps the
+    // one it had (FOR-441). If they do not save, a reload
+    // finds them from the version before, and he is told: the list itself did save.
+    const nights = await settleDays(supabase, userId, built, meals).catch(() => ({ days: null, carried: built.version > 1 }))
+    if (nights.days) putDays(built.id, nights.days)
+    else if (nights.carried) setError('your list is saved, but the nights of your dinners are not up to date here. reload before you move one')
     setBusy(false)
   }
+
+  const putDays = (id: string, days: number[]) => {
+    const put = (p: PlanRow) => (p.id === id ? { ...p, dinner_days: days } : p)
+    setPlan((p) => p && put(p)); setLive((p) => p && put(p)); setUpcoming((p) => p && put(p)); setRecent((rs) => rs.map(put))
+  }
+  // A dinner to another night. The screen moves when the row has.
+  const onMoveDinner = async (days: number[]): Promise<boolean> => {
+    if (!plan || movingDinner) return false
+    const id = plan.id
+    setMovingDinner(true); setError(null)
+    try {
+      const r = await setDinnerDays(supabase, id, days, plan.dinner_days ?? null)
+      if (r.stale) { setError('this menu was changed somewhere else, so nothing moved. this is the newest one'); void refresh(); return false }
+      if (r.error || !r.days) { setError(isMissingTable(r.error) ? 'moving dinners is not switched on yet' : 'that did not save — tap it again when you have signal'); return false }
+      putDays(id, r.days)
+      return true
+    } catch { setError('that did not save — tap it again when you have signal'); return false } finally { setMovingDinner(false) }
+  }
+  const onExport = () => {
+    if (!plan) return
+    const days = dinnerDays(plan, meals)
+    const file = dinnersIcs(plan.week_start, plan.meal_ids.map((e, i) => {
+      const m = meals.find((x) => x.slug === e.slug)
+      return { day: days[i], name: dinnerName(e, meals), note: m ? `${m.active_cook_minutes} min active` : undefined, url: m ? window.location.origin + recipeHref(e.slug, e.servings) : undefined }
+    }), new Date())
+    const url = URL.createObjectURL(new Blob([file], { type: 'text/calendar;charset=utf-8' }))
+    const a = document.createElement('a')
+    a.href = url; a.download = `dinners-${plan.week_start}.ics`
+    document.body.appendChild(a); a.click(); a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 60_000)
+  }
+  const closeRecipe = () => { setRecipe(null); if (window.location.search) window.history.replaceState(null, '', '/fuel') }
 
   // Resume the cycle planned ahead (Codex, round 4). The live cycle stays
   // held; "back to this week" brings it back (FOR-233, finding 2).
@@ -589,6 +638,7 @@ export default function FuelPage() {
   const onHandWarnings = household ? inventoryWarnings(household.inventory, meals) : []
 
   const builderKey = household ? `${household.shop_cadence_days}-${household.cook_cap_minutes}-${plan?.id ?? 'new'}-${nextCycle ? 'next' : 'this'}-${rotations.length}` : ''
+  const recipeMeal = recipe ? meals.find((m) => m.slug === recipe.slug) : undefined
   const flowAt = FLOW.findIndex((f) => f.step === step)
 
   return (
@@ -615,7 +665,10 @@ export default function FuelPage() {
               Fuel&apos;s tables are not applied to this database yet. Apply <span className="data-mono">supabase/migrations/20260914_fuel_phase_1.sql</span> and reload.
             </div>
           )}
-          {!loading && !notReady && (
+          {!loading && !notReady && recipe && recipeMeal && household && (
+            <RecipeView meal={recipeMeal} household={household} servings={recipe.servings} backTo={step === 'week' ? 'week' : 'dinners'} onClose={closeRecipe} />
+          )}
+          {!loading && !notReady && !(recipe && recipeMeal && household) && (
             <>
               {step === 'intake' ? (
                 <div className="flex items-center justify-between gap-3">
@@ -630,14 +683,14 @@ export default function FuelPage() {
                   {FLOW.map(({ step: s, label, short }, n) => {
                     // Nowhere while a build or a save is in flight: what it lands on is
                     // the page it left, and an edit made meanwhile would be thrown away (Codex r10).
-                    const locked = busy || (s === 'plan' && !household) || (s === 'list' && !list)
+                    const locked = busy || (s === 'plan' && !household) || ((s === 'list' || s === 'week') && !list)
                     const current = step === s
                     const done = !current && n < flowAt
                     // While a build or save runs every chip is held, whatever its prerequisites; say that, not a step the athlete already did.
-                    const why = busy ? 'one moment, saving' : s === 'list' ? 'build the list first' : 'set up your household first'
+                    const why = busy ? 'one moment, saving' : s !== 'plan' ? 'build the list first' : 'set up your household first'
                     return (
                       <button key={s} type="button" onClick={() => setStep(s)} aria-current={step === s ? 'step' : undefined}
-                        disabled={busy || (s === 'plan' && !household) || (s === 'list' && !list)} aria-disabled={locked || undefined} title={locked && !current && !done ? why : undefined}
+                        disabled={busy || (s === 'plan' && !household) || ((s === 'list' || s === 'week') && !list)} aria-disabled={locked || undefined} title={locked && !current && !done ? why : undefined}
                         aria-label={`${label}${current ? ', current step' : done ? ', done' : locked ? `, locked: ${why}` : ''}`}
                         className={`pill px-3 py-1.5 text-[12px] lowercase inline-flex items-center gap-1 whitespace-nowrap ${current ? 'bg-foreground text-background font-semibold' : locked ? 'pill-quiet text-muted-foreground' : 'pill-quiet'}`}>
                         {done && <Check size={12} aria-hidden="true" />}
@@ -699,10 +752,17 @@ export default function FuelPage() {
                   <button type="button" className="pill-volt w-full py-3 text-sm" onClick={() => setStep('plan')}>rebuild the list</button>
                 </div>
               )}
+              {step === 'week' && plan && (
+                <WeekView key={plan.id} plan={plan} meals={meals} weeks={cycleWeeks(asCycle(plan))} today={new Date()} saving={movingDinner || busy || refreshing}
+                  onMove={onMoveDinner} onRecipe={(slug, servings) => setRecipe({ slug, servings })} onExport={onExport} />
+              )}
               {step === 'list' && list && plan && listId && !stale && (
                 // Keyed by the list: opening another cycle REMOUNTS the checklist, so
                 // its outbox, refs and effects never straddle two lists (Codex, round 5).
                 <>
+                  {shopped(list.items) && (
+                    <button type="button" className="pill-quiet w-full min-h-[48px] text-[13px] lowercase" onClick={() => setStep('week')}>all bought · see your week</button>
+                  )}
                   <Checklist key={listId} listId={listId} version={list.version} versions={versions} items={list.items} sectionOrder={sectionOrder}
                     onRowItems={onRowItems} send={send} refetch={refetch} full={full} onHave={onHave} onSome={onSome}
                     onRegenerate={() => setStep('plan')} paused={refreshing || refreshFailed}

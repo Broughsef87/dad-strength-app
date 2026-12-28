@@ -613,6 +613,53 @@ BEGIN
 END
 $t$;
 
+-- 32. the day of each dinner (FOR-441): written beside the meals and nowhere else
+DO $t$
+DECLARE v jsonb; p1 uuid; days jsonb; was jsonb; now_ jsonb;
+BEGIN
+  v := public.fuel_create_version_with_staples('2027-02-01', '[{"slug":"a","week":1,"servings":4},{"slug":"b","week":1,"servings":4},{"slug":"c","week":2,"servings":4}]'::jsonb, '{"shop_cadence_days":14}'::jsonb, '[]'::jsonb);
+  p1 := (v->>'plan_id')::uuid;
+  SELECT to_jsonb(p) INTO was FROM public.fuel_plans p WHERE p.id = p1;
+  IF was->'dinner_days' <> 'null' THEN RAISE EXCEPTION 'FAIL a new plan has days nobody chose: %', was; END IF;
+  days := public.fuel_set_dinner_days(p1, '[6,0,9]'::jsonb, NULL);
+  SELECT to_jsonb(p) INTO now_ FROM public.fuel_plans p WHERE p.id = p1;
+  IF days <> '[6,0,9]' OR now_->'dinner_days' <> '[6,0,9]' OR (now_ - 'dinner_days') IS DISTINCT FROM (was - 'dinner_days') THEN
+    RAISE EXCEPTION 'FAIL the days, or something beside them: %', now_; END IF;
+  PERFORM set_config('t.p441', p1::text, true);
+  RAISE NOTICE 'PASS 32 (FOR-441) a dinner moves by its day alone, and nothing else on the plan changes';
+END
+$t$;
+
+-- 33. what fuel_set_dinner_days refuses: junk, a replaced plan, someone else's plan
+DO $t$
+DECLARE bad jsonb; p1 uuid := current_setting('t.p441')::uuid;
+BEGIN
+  -- not a list, too few, too many, two on a day, not a whole day, past the fortnight, and a dinner in the other week
+  FOR bad IN SELECT * FROM jsonb_array_elements('[{}, null, [0,1], [0,1,7,8], [1,1,7], [0,1.5,7], [0,"1",7], [0,-1,7], [0,1,14], [0,1,null], [0,7,8], [0,1,2]]'::jsonb) LOOP
+    BEGIN PERFORM public.fuel_set_dinner_days(p1, bad, '[6,0,9]'::jsonb); RAISE EXCEPTION 'FAIL junk days were written: %', bad;
+    EXCEPTION WHEN SQLSTATE '22023' THEN NULL; END;
+  END LOOP;
+  -- a tab that read the plan before the last move, or before any move, changes nothing
+  FOR bad IN SELECT * FROM jsonb_array_elements('[null, [0,1,7]]'::jsonb) LOOP
+    BEGIN PERFORM public.fuel_set_dinner_days(p1, '[6,1,9]'::jsonb, bad); RAISE EXCEPTION 'FAIL a stale tab undid a move: %', bad;
+    EXCEPTION WHEN SQLSTATE 'FU002' THEN NULL; END;
+  END LOOP;
+  IF (SELECT dinner_days FROM public.fuel_plans WHERE id = p1) <> '[6,0,9]' THEN RAISE EXCEPTION 'FAIL a refused move was written'; END IF;
+  -- the same days again are a retry, not a conflict; and a move from the stored days lands
+  IF public.fuel_set_dinner_days(p1, '[6,0,9]'::jsonb, NULL) <> '[6,0,9]' OR public.fuel_set_dinner_days(p1, '[5,0,9]'::jsonb, '[6,0,9]'::jsonb) <> '[5,0,9]' THEN RAISE EXCEPTION 'FAIL a retry or a second move'; END IF;
+  PERFORM public.fuel_create_version_with_staples('2027-02-01', '[]'::jsonb, '{}'::jsonb, '[]'::jsonb);
+  BEGIN PERFORM public.fuel_set_dinner_days(p1, '[0,1,7]'::jsonb, '[6,0,9]'::jsonb); RAISE EXCEPTION 'FAIL a replaced plan took days';
+  EXCEPTION WHEN SQLSTATE 'FU001' THEN NULL; END;
+  PERFORM set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-0000000002ff","role":"authenticated"}', true);
+  PERFORM set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-0000000002ff', true);
+  BEGIN PERFORM public.fuel_set_dinner_days(p1, '[0,1,7]'::jsonb, '[6,0,9]'::jsonb); RAISE EXCEPTION 'FAIL someone else moved a dinner';
+  EXCEPTION WHEN SQLSTATE '42501' THEN NULL; END;
+  PERFORM set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000240","role":"authenticated"}', true);
+  PERFORM set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-000000000240', true);
+  RAISE NOTICE 'PASS 33 (FOR-441) the days refuse junk and the wrong week (22023), a tab that read before the last move (FU002), a plan a newer version replaced (FU001) and a plan that is not yours (42501)';
+END
+$t$;
+
 -- 10. someone else cannot touch the list, see the staples, or plant one
 SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-0000000002ff","role":"authenticated"}', true);
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-0000000002ff', true);
@@ -669,6 +716,8 @@ BEGIN
   BEGIN PERFORM public.fuel_create_version_with_staples('2026-09-28', '[]'::jsonb, '{}'::jsonb, '[]'::jsonb); RAISE EXCEPTION 'FAIL anon called fuel_create_version_with_staples';
   EXCEPTION WHEN insufficient_privilege THEN NULL; END;
   BEGIN PERFORM public.fuel_set_item_have(gen_random_uuid(), '[]'::jsonb); RAISE EXCEPTION 'FAIL anon called fuel_set_item_have';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  BEGIN PERFORM public.fuel_set_dinner_days(gen_random_uuid(), '[]'::jsonb, NULL); RAISE EXCEPTION 'FAIL anon called fuel_set_dinner_days';
   EXCEPTION WHEN insufficient_privilege THEN NULL; END;
   RAISE NOTICE 'PASS 11b anon cannot call any of the four functions';
 END

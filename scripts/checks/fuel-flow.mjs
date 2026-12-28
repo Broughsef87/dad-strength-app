@@ -231,14 +231,14 @@ const BANNED = /fortnight|rotation|cycle/i
   assert(/const prior = plan && rebuild && \(plan\.rules_snapshot\?\.inventory_counted \?\? true\) \? \{ items: null, inventory: plan\.rules_snapshot\?\.inventory \?\? \[\] \} : null/.test(pg),
     'a rebuild keeps only the ticks its own snapshot holds, and counts all stock: there is no step to offer a row back on, and an uncounted row would be erased by the save')
   assert(/disabled=\{busy \|\| \(s === 'plan' && !household\)/.test(pg) && /aria-label="settings" aria-pressed=\{step === 'intake'\} disabled=\{busy\}/.test(pg), 'the steps and the gear do nothing while a build or a save is in flight (Codex r10)')
-  assert(/type Step = 'intake' \| 'plan' \| 'list'\n/.test(pg) && /const FLOW: [^\n]*= \[\{ step: 'plan', label: 'the menu', short: 'menu' \}, \{ step: 'list', label: 'your list', short: 'list' \}\]/.test(pg) && /onBuild=\{\(p\) => void onBuild\(p\)\}/.test(pg),
-    'the flow is menu → list: "use this menu" builds the list, with no step between (FOR-446)')
+  assert(/type Step = 'intake' \| 'plan' \| 'list' \| 'week'\n/.test(pg) && /const FLOW: [^\n]*= \[\{ step: 'plan', label: 'the menu', short: 'menu' \}, \{ step: 'list', label: 'your list', short: 'list' \}, \{ step: 'week', label: 'your week', short: 'week' \}\]/.test(pg) && /onBuild=\{\(p\) => void onBuild\(p\)\}/.test(pg),
+    'the flow is menu → list → week: "use this menu" builds the list, with no step between (FOR-446, FOR-441)')
   {
     const tail = pg.slice(pg.indexOf('const res = await createVersion('), pg.indexOf('const openUpcoming = async'))
     assert(tail.indexOf("setNextCycle(false); setStep('list')") > 0 && tail.indexOf("setNextCycle(false); setStep('list')") < tail.indexOf('await loadVersions(') && !/setNextCycle/.test(tail.slice(tail.indexOf('await loadVersions('))),
       'a built list is on screen in the same breath as its plan — the page never falls back to an editable menu while the build\'s last reads are on their way (Codex r8)')
   }
-  assert(/setStep\(active\.list && !persistedStale \? 'list' : h\.household \? 'plan' : 'intake'\)/.test(pg), 'a returning athlete lands on the list when there is a current one, otherwise on the menu; a first visit starts in settings')
+  assert(/setStep\(active\.list && !persistedStale \? \(slug \|\| shopped\(active\.list\.items\) \? 'week' : 'list'\) : h\.household \? 'plan' : 'intake'\)/.test(pg), 'a returning athlete lands on the list when there is a current one, or on the week once it is all bought or a recipe link brought him, otherwise on the menu; a first visit starts in settings')
 }
 
 // ── 4. the screens, rendered ────────────────────────────────────────────────
@@ -306,7 +306,7 @@ const show = (name, el) => { const s = { name, ...paint(el) }; screens.push(s); 
 
   // the literals a person can be shown, in the page and every Fuel component: quoted strings and JSX text, comments and code aside
   const files = ['src/app/fuel/page.tsx', ...readdirSync(join(ROOT, 'src/components/fuel')).filter((f) => f.endsWith('.tsx')).map((f) => `src/components/fuel/${f}`)]
-  assert(files.length === 7, `the page and every Fuel component are read — ${files.length} files`)
+  assert(files.length === 9, `the page and every Fuel component are read — ${files.length} files`)
   for (const f of files) {
     const code = readLF(f).replace(/\/\*[\s\S]*?\*\//g, ' ').split('\n').filter((l) => !/^\s*\/\//.test(l) && !/^\s*import /.test(l)).map((l) => l.replace(/\s\/\/ .*$/, '')).join('\n')
     const literals = [

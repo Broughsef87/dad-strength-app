@@ -229,7 +229,7 @@ const stored = (plan, household, at = {}) => ({ week_start: '2026-10-12', versio
   })
   await loadActive(reader((columns) => (columns.includes('rotation_slug') ? { data: null, error: { code: '42703', message: 'column fuel_plans.rotation_slug does not exist' } } : { data: [], error: null })), 'u1', new Date(2026, 9, 13))
   const planReads = selects.filter((c) => c.includes('meal_ids'))
-  assert(planReads.length === 2 && planReads[0].includes('rotation_slug') && !planReads[1].includes('rotation_slug'), `the plans are read with the menu, and again without it where the column is missing — reads: ${planReads.join(' | ')}`)
+  assert(planReads.length === 3 && planReads[0].includes('rotation_slug') && !planReads[2].includes('rotation_slug'), `the plans are read with the menu, and again without it where the column is missing (the newest column, dinner_days, is dropped first: FOR-441) — reads: ${planReads.join(' | ')}`)
   selects.length = 0
   const r2 = await loadActive(reader(() => ({ data: null, error: { code: '42501', message: 'permission denied' } })), 'u1', new Date(2026, 9, 13))
   assert(selects.filter((c) => c.includes('meal_ids')).length === 1 && r2.error?.code === '42501', 'any other failure is reported, never retried around')
