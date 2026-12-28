@@ -501,7 +501,7 @@ assert(usableInventoryFraction(50) === 0.5, 'at 50% only half of meat on hand co
   // Pinned by how many times the code NAMES `refresh`, not by trigger names: a trigger re-added in any form has to name it to call it (FOR-233, review of ad68a14).
   const code17 = pg.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n')
   assert(/const refresh = useCallback\(async \(\) => \{/.test(pg) && !/visibilitychange/.test(pg) && !/pageshow/.test(pg) && !/addEventListener\(['"]online['"]/.test(pg)
-    && (code17.match(/\brefresh\b/g) || []).length === 6 && /if \(r\.superseded\) \{ setError\([^\n]*\); void refresh\(\); return false \}/.test(code17) && /if \(r\.superseded\) \{ if \(listIdRef\.current === id\) void refresh\(\); return false \}/.test(code17) && /if \(superseded && listIdRef\.current === listId\) void refresh\(\)\n/.test(code17) && /\}, \[supabase, listId, refresh\]\)/.test(code17) && /onClick=\{\(\) => void refresh\(\)\}>retry</.test(code17)
+    && (code17.match(/\brefresh\b/g) || []).length === 6 && /if \(r\.stale\) \{ setError\([^\n]*\); void refresh\(\); return false \}/.test(code17) && /if \(r\.superseded\) \{ if \(listIdRef\.current === id\) void refresh\(\); return false \}/.test(code17) && /if \(superseded && listIdRef\.current === listId\) void refresh\(\)\n/.test(code17) && /\}, \[supabase, listId, refresh\]\)/.test(code17) && /onClick=\{\(\) => void refresh\(\)\}>retry</.test(code17)
     && /setStep\(\(s\) => \(\(s === 'list' && \(!nextList \|\| persistedStale\)\) \|\| \(s === 'week' && !nextList\) \? 'plan' : s\)\)/.test(pg) && /paused=\{refreshing \|\| refreshFailed\}/.test(pg) && /if \(!userId \|\| busyRef\.current\) return/.test(pg),
     'the page does NOT re-read on waking or reconnecting — the wake refresh is deleted; `refresh` is named in exactly six places in code — its definition, the refused-tick answer and its dependency list, the refused have/need answer (FOR-446), the refused move of a dinner (FOR-441), the retry — so no trigger can come back in any form; never mid-build, leaves a superseded list, and pauses the checklist meanwhile')
   const cl17 = readLF('src/components/fuel/Checklist.tsx')
@@ -1185,7 +1185,7 @@ const buildAgainst = async (storedItems) => {
     'a build reads no staples on the client — the database is the only source of staple lines')
   assert(!/withStaples|customLine/.test(readLF('src/lib/fuel/custom.ts') + pg14 + st14), 'nothing on the client merges staples — the client merge has left the write path')
   assert(/if \(error\) return \{ staples: \[\], available: false, error: isMissingTable\(error\) \? null : error \}/.test(st14), 'before the migration is applied: no staples, no add form, and never "not ready"')
-  assert(/db\.rpc\('fuel_add_custom_item'/.test(st14) && /db\.rpc\('fuel_remove_custom_item'/.test(st14) && (st14.match(/superseded: error\?\.code === SUPERSEDED/g) || []).length === 5,
+  assert(/db\.rpc\('fuel_add_custom_item'/.test(st14) && /db\.rpc\('fuel_remove_custom_item'/.test(st14) && (st14.match(/superseded: error\?\.code === SUPERSEDED/g) || []).length === 4 && /stale: error\?\.code === SUPERSEDED \|\| error\?\.code === DAYS_MOVED/.test(st14),
     'an add and a remove go through guarded database functions and name the refusal, as a tick does')
   assert(/canonical\(solverLines\(items\)\.map/.test(readLF('src/lib/fuel/version.ts')), "the unchanged-plan shortcut compares the solver's lines")
   assert(/\{customOn && \(\n\s+<AddItem /.test(pg14) && /onRemoveCustom=\{customOn \? /.test(pg14) && /sectionOrder=\{sectionOrder\}/.test(pg14),
