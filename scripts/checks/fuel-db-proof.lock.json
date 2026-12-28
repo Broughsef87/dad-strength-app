@@ -2,7 +2,7 @@
   "image": "public.ecr.aws/supabase/postgres:17.6.1.156",
   "proof": {
     "file": "scripts/checks/fuel-db-proof.sql",
-    "sha256": "c7e2ba07e29ff41ebfe195ad39a8e42281dba459c37058f6ebbed3df5dd2e90a",
+    "sha256": "2a179117423f32bb8da1155baaaf0ddd39a58fdbac520de6a8c078371489d2cc",
     "cases": 34
   },
   "migrations": [
@@ -68,7 +68,7 @@
     },
     {
       "file": "supabase/migrations/20270101_fuel_dinner_days.sql",
-      "sha256": "4477daae58a4b8756a24b0ff7557ede791d1f76bcdcbcff3060dd3d0956203db"
+      "sha256": "402e0142db36e2474c78d1171fa84a54724adc330bd4ffd7eaf630539df9fab7"
     }
   ],
   "comparator": [
