@@ -48,6 +48,7 @@ import IntakeForm from '../../components/fuel/IntakeForm'
 import PlanBuilder from '../../components/fuel/PlanBuilder'
 import Checklist, { sendQueued } from '../../components/fuel/Checklist'
 import AddItem from '../../components/fuel/AddItem'
+import StarterList from '../../components/fuel/StarterList'
 import WeekView from '../../components/fuel/WeekView'
 import RecipeView from '../../components/fuel/RecipeView'
 import type { Household, ListItem, MealRow, Plan, RotationMealRow, RotationRow } from '../../lib/fuel/types'
@@ -56,6 +57,7 @@ import {
   readItems, removeCustomItem, saveHousehold, saveOnHand, setDinnerDays, setItemChecked, setItemHave, settleDays, retireOwnMeal, stopStaple, updateOwnMeal, type ListRow, type PlanRow,
 } from '../../lib/fuel/store'
 import { customKey, isCustom, stapleIdFromKey, type StapleRow } from '../../lib/fuel/custom'
+import { answerStarter, starterAnswered } from '../../lib/fuel/starter'
 import { fullLines, rowsForBuild, sayHave, saySome, type HaveLine } from '../../lib/fuel/havelist'
 import { dinnerDays, dinnerName, recipeHref, shopped } from '../../lib/fuel/week'
 import { dinnersIcs } from '../../lib/fuel/ics'
@@ -487,24 +489,32 @@ export default function FuelPage() {
 
   // Resume the cycle planned ahead (Codex, round 4). The live cycle stays
   // held; "back to this week" brings it back (FOR-233, finding 2).
+  // Switching weeks holds the page like a save does: a staples save started
+  // while the other week is on its way would add to the week he is leaving.
   const openUpcoming = async () => {
-    if (!upcoming || !userId) return
-    const l = await loadListFor(supabase, upcoming.id)
-    moved(upcoming)
-    setPlan(upcoming); setList(l); setUpcoming(null); setNextCycle(false)
-    setVersions((await loadVersions(supabase, userId, upcoming.week_start)).map((v) => v.version))
-    setStep(l ? 'list' : 'plan')
+    if (!upcoming || !userId || busyRef.current) return
+    setBusy(true)
+    try {
+      const l = await loadListFor(supabase, upcoming.id)
+      moved(upcoming)
+      setPlan(upcoming); setList(l); setUpcoming(null); setNextCycle(false)
+      setVersions((await loadVersions(supabase, userId, upcoming.week_start)).map((v) => v.version))
+      setStep(l ? 'list' : 'plan')
+    } finally { setBusy(false) }
   }
   // The way back: from any selection made ahead of it, this week's cycle is
   // one tap away, and the cycle just left is offered ahead again.
   const openLive = async () => {
-    if (!live || !userId) return
-    const l = await loadListFor(supabase, live.id)
-    moved(live)
-    setPlan(live); setList(l); setNextCycle(false)
-    setUpcoming(upcomingCycle(recent.map((r) => ({ ...r, ...asCycle(r) })), new Date()))
-    setVersions((await loadVersions(supabase, userId, live.week_start)).map((v) => v.version))
-    setStep(l ? 'list' : 'plan')
+    if (!live || !userId || busyRef.current) return
+    setBusy(true)
+    try {
+      const l = await loadListFor(supabase, live.id)
+      moved(live)
+      setPlan(live); setList(l); setNextCycle(false)
+      setUpcoming(upcomingCycle(recent.map((r) => ({ ...r, ...asCycle(r) })), new Date()))
+      setVersions((await loadVersions(supabase, userId, live.week_start)).map((v) => v.version))
+      setStep(l ? 'list' : 'plan')
+    } finally { setBusy(false) }
   }
 
   const send = useCallback(async (key: string, checked: boolean) => {
@@ -622,6 +632,11 @@ export default function FuelPage() {
     })
     return () => { cancelled = true }
   }, [supabase, userId, listId])
+  // The starter list (FOR-442): offered once, above the list, to someone with no
+  // staples; after that it is a link under "add your own".
+  const [starter, setStarter] = useState<'ask' | 'open' | 'closed'>('ask')
+  const askStarter = starter === 'ask' && customReady && staples.length === 0 && !starterAnswered()
+  const closeStarter = () => { answerStarter(); setStarter('closed') }
   const customOn = customReady || !!list?.items.some((l) => isCustom(l))
   // A list is STALE when the household has changed since it was solved — a
   // rule change invalidates the list (L7), on load as much as on save. A
@@ -704,7 +719,7 @@ export default function FuelPage() {
               {step !== 'intake' && onHandWarnings.length > 0 && (
                 <div className="status-msg danger text-[12px] space-y-2" role="alert">
                   {onHandWarnings.map((w) => <p key={w}>{w}</p>)}
-                  <button type="button" className="pill-quiet px-3 py-1.5 text-[12px] lowercase" onClick={() => setStep('intake')}>fix it in settings</button>
+                  <button type="button" className="pill-quiet px-3 py-1.5 text-[12px] lowercase" disabled={busy} onClick={() => setStep('intake')}>fix it in settings</button>
                 </div>
               )}
               {refreshFailed && (
@@ -716,13 +731,13 @@ export default function FuelPage() {
               {live && plan && plan.id !== live.id && (
                 <div className="tile p-3 flex items-center justify-between gap-3">
                   <p className="text-[12px] text-muted-foreground lowercase">showing the menu starting {plan.week_start} · this week&apos;s started {live.week_start}</p>
-                  <button type="button" className="pill-quiet px-3 py-1.5 text-[12px] lowercase shrink-0" onClick={() => void openLive()}>back to this week</button>
+                  <button type="button" className="pill-quiet px-3 py-1.5 text-[12px] lowercase shrink-0" disabled={busy} onClick={() => void openLive()}>back to this week</button>
                 </div>
               )}
               {upcoming && (
                 <div className="tile p-3 flex items-center justify-between gap-3">
                   <p className="text-[12px] text-muted-foreground lowercase">next menu already planned · starts {upcoming.week_start}</p>
-                  <button type="button" className="pill-quiet px-3 py-1.5 text-[12px] lowercase shrink-0" onClick={() => void openUpcoming()}>open it</button>
+                  <button type="button" className="pill-quiet px-3 py-1.5 text-[12px] lowercase shrink-0" disabled={busy} onClick={() => void openUpcoming()}>open it</button>
                 </div>
               )}
               {step === 'intake' && <IntakeForm initial={household ?? DEFAULT_HOUSEHOLD} meals={meals} saving={busy} onSave={onSaveHousehold} />}
@@ -761,14 +776,26 @@ export default function FuelPage() {
                 // its outbox, refs and effects never straddle two lists (Codex, round 5).
                 <>
                   {shopped(list.items) && (
-                    <button type="button" className="pill-quiet w-full min-h-[48px] text-[13px] lowercase" onClick={() => setStep('week')}>all bought · see your week</button>
+                    <button type="button" className="pill-quiet w-full min-h-[48px] text-[13px] lowercase" disabled={busy} onClick={() => setStep('week')}>all bought · see your week</button>
                   )}
+                  {askStarter && (
+                    <section className="tile p-3 space-y-2" aria-label="staples and snacks">
+                      <p className="text-sm px-1 lowercase">staples and snacks, set up once</p>
+                      <p className="text-[12px] text-muted-foreground px-1">coffee, fruit, snacks: pick them now and every list has them.</p>
+                      <div className="flex gap-2">
+                        <button type="button" className="pill-quiet px-4 min-h-[44px] text-[12px] lowercase" onClick={closeStarter}>not now</button>
+                        <button type="button" className="pill-quiet flex-1 min-h-[44px] text-[12px] lowercase font-semibold" onClick={() => setStarter('open')}>set it up</button>
+                      </div>
+                    </section>
+                  )}
+                  {starter === 'open' && customOn && <StarterList sectionOrder={sectionOrder} already={staples.map((x) => x.item)} onAdd={onAddCustom} onSaving={setBusy} waiting={busy || refreshing || refreshFailed} onClose={closeStarter} />}
                   <Checklist key={listId} listId={listId} version={list.version} versions={versions} items={list.items} sectionOrder={sectionOrder}
                     onRowItems={onRowItems} send={send} refetch={refetch} full={full} onHave={onHave} onSome={onSome}
-                    onRegenerate={() => setStep('plan')} paused={refreshing || refreshFailed}
+                    onRegenerate={() => setStep('plan')} locked={busy} paused={refreshing || refreshFailed}
                     onRemoveCustom={customOn ? (key) => void onRemoveCustom(key) : undefined} onStopStaple={customOn ? onStopStapleLine : undefined} />
                   {customOn && (
-                    <AddItem sectionOrder={sectionOrder} staples={staples} busy={adding} onAdd={onAddCustom} onStopStaple={(id) => void onStopStaple(id)} />
+                    <AddItem sectionOrder={sectionOrder} staples={staples} busy={adding} onAdd={onAddCustom} onStopStaple={(id) => void onStopStaple(id)}
+                      onStarter={starter === 'open' || askStarter ? undefined : () => { setStarter('open'); window.scrollTo({ top: 0 }) }} />
                   )}
                 </>
               )}

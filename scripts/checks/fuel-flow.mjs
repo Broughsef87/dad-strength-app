@@ -306,7 +306,7 @@ const show = (name, el) => { const s = { name, ...paint(el) }; screens.push(s); 
 
   // the literals a person can be shown, in the page and every Fuel component: quoted strings and JSX text, comments and code aside
   const files = ['src/app/fuel/page.tsx', ...readdirSync(join(ROOT, 'src/components/fuel')).filter((f) => f.endsWith('.tsx')).map((f) => `src/components/fuel/${f}`)]
-  assert(files.length === 9, `the page and every Fuel component are read — ${files.length} files`)
+  assert(files.length === 10, `the page and every Fuel component are read — ${files.length} files`)
   for (const f of files) {
     const code = readLF(f).replace(/\/\*[\s\S]*?\*\//g, ' ').split('\n').filter((l) => !/^\s*\/\//.test(l) && !/^\s*import /.test(l)).map((l) => l.replace(/\s\/\/ .*$/, '')).join('\n')
     const literals = [

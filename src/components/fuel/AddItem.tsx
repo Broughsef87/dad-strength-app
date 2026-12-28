@@ -9,7 +9,7 @@
 import { useState } from 'react'
 import { defaultSection, type StapleRow } from '../../lib/fuel/custom'
 
-export default function AddItem({ sectionOrder, staples, busy, onAdd, onStopStaple }: {
+export default function AddItem({ sectionOrder, staples, busy, onAdd, onStopStaple, onStarter }: {
   sectionOrder: string[]
   /** What is on every list, as the store holds it now. */
   staples: StapleRow[]
@@ -18,6 +18,8 @@ export default function AddItem({ sectionOrder, staples, busy, onAdd, onStopStap
   onAdd: (item: string, section: string, everyList: boolean) => Promise<string | null>
   /** Stop a staple: off this list and every list built from now on. */
   onStopStaple: (id: string) => void
+  /** Open the starter list. Absent while it is already on the page. */
+  onStarter?: () => void
 }) {
   const [item, setItem] = useState('')
   const [section, setSection] = useState(() => defaultSection(sectionOrder))
@@ -51,6 +53,7 @@ export default function AddItem({ sectionOrder, staples, busy, onAdd, onStopStap
         {everyList ? 'on this list and every list you build, until you stop it' : 'on this list only — a rebuilt list starts without it'}
       </p>
       {error && <p className="status-msg danger text-[12px]" role="status">{error}</p>}
+      {onStarter && <button type="button" onClick={onStarter} className="text-[12px] text-muted-foreground lowercase underline underline-offset-2 px-1 min-h-[44px]">pick from the starter list</button>}
       {staples.length > 0 && (
         <div className="pt-1">
           <p className="eyebrow-mono-sm px-1 mb-1">on every list</p>

@@ -127,6 +127,7 @@ const SUITES = [
   ['fuel have memory (FOR-440)', 'fuel-have-memory.mjs'],
   ['fuel have / need on the list (FOR-446)', 'fuel-have-list.mjs'],
   ['the week of dinners, tonight and the calendar file (FOR-441)', 'fuel-week.mjs'],
+  ['the starter staples and Costco mode (FOR-442)', 'fuel-costco.mjs'],
   // One name and one unit per ingredient, so the list has one line for each — its own suite (FOR-280).
   ['fuel ingredient names (FOR-280)', 'fuel-ingredient-names.mjs'],
   // A plan reports the menu it was built from, whatever its nights say — its own suite (FOR-279).

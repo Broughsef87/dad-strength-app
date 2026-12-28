@@ -30,6 +30,13 @@ export const CAN_OZ = 14.5
 // Shelf-floor arithmetic (0.1 + 0.2): a quantity a hair over a whole number is that whole number.
 const up = (n: number) => Math.ceil(n - 1e-9)
 
+/** What the dinners use, for a line whose pack is named beside it. A carton or a can is itself a
+ *  pack, so those stay in cups or ounces; everything else already reads as an amount. */
+export function neededQty(i: QtyLine): string {
+  const item = i.item ?? ''
+  return STOCK.test(item) || CANNED_TOMATO.test(item) ? exactQty({ qty: i.qty, unit: i.unit.replace(' dry', '') }) : buyableQty(i)
+}
+
 /** What goes in the cart, for one list line. Falls back to the exact amount for anything without a rule. */
 export function buyableQty(i: QtyLine): string {
   // Nothing to buy: show the stored amount as it is, never a rounded-up 1.
