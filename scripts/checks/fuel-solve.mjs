@@ -469,7 +469,7 @@ assert(usableInventoryFraction(50) === 0.5, 'at 50% only half of meat on hand co
     && pg.indexOf('const weekStart = buildTarget(new Date())') < pg.indexOf('const late = validatePlan(') && pg.indexOf('const late = validatePlan(') < pg.indexOf('if (carriesKept && rebuild && plan && list && !changed('),
     'the plan is validated again at build time against the target the build lands on — before the shortcut, before any write')
   const st10 = readLF('src/lib/fuel/store.ts')
-  assert(/recent: PlanRow\[\]/.test(st10) && /const recent = rows as PlanRow\[\]/.test(st10), 'loadActive hands back every recent cycle, all versions')
+  assert(/recent: PlanRow\[\]/.test(st10) && /const recent = withBefore\(rows as PlanRow\[\]\)/.test(st10), 'loadActive hands back every recent cycle, all versions')
   // round 9: the next-cycle target is checked against today, and a cycle planned ahead that the build passed is let go
   assert(/nextCycleKey\(liveCycle, upcoming\?\.week_start \?\? null, household\.shop_cadence_days, now\)/.test(pg) && /if \(upcoming && \(upcoming\.week_start === weekStart \|\| weekStart > upcoming\.week_start\)\) setUpcoming\(null\)/.test(pg), 'a next-cycle build keys through nextCycleKey — checked against today — and drops an upcoming cycle it has passed')
   // round 11: the shortcut stands only when a fresh solve comes out identical — the library can have been corrected

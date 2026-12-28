@@ -23,12 +23,19 @@ function fold(line: string): string {
   return [...out, cur].join('\r\n')
 }
 
-/** The dinners of one plan. The id is the plan's week and the day, so opening the file again updates a day instead of adding it twice. */
+/**
+ * The dinners of one plan, in the plan's own order. The id is the plan's week
+ * and the dinner's place in it, never its day: a dinner moved to another night
+ * moves in the calendar when the file is opened again, and a swapped one is
+ * renamed. SEQUENCE goes up with time, so the later file wins.
+ */
 export function dinnersIcs(weekStart: string, dinners: CalendarDinner[], now: Date): string {
   const stamp = now.toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '')
-  const events = [...dinners].sort((a, b) => a.day - b.day).flatMap((d) => [
+  const sequence = Math.floor(now.getTime() / 60_000)
+  const events = dinners.map((d, place) => ({ ...d, place })).sort((a, b) => a.day - b.day).flatMap((d) => [
     'BEGIN:VEVENT',
-    `UID:dinner-${weekStart}-${d.day}@dadstrength.tech`,
+    `UID:dinner-${weekStart}-${d.place}@dadstrength.tech`,
+    `SEQUENCE:${sequence}`,
     `DTSTAMP:${stamp}`,
     `DTSTART;VALUE=DATE:${ymd(dateOf(weekStart, d.day))}`,
     `DTEND;VALUE=DATE:${ymd(dateOf(weekStart, d.day + 1))}`,

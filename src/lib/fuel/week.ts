@@ -42,11 +42,24 @@ export function daysFit(days: unknown, entries: PlanEntry[]): days is number[] {
     && days.every((d, i) => Number.isInteger(d) && d >= 0 && Math.floor(d / 7) + 1 === entries[i].week)
 }
 
-export interface DayPlan { week_start: string; meal_ids: PlanEntry[]; dinner_days?: unknown; created_at?: string }
+export interface DayPlan { week_start: string; meal_ids: PlanEntry[]; dinner_days?: unknown; created_at?: string; before?: DayPlan }
 
-/** The day of every dinner on a plan, in the plan's own order. */
+/**
+ * The version whose nights a plan with none of its own takes over: the newest
+ * earlier one that has them stored, else the one just before it. A build writes
+ * its version first and its nights second, so a tab closed in between leaves a
+ * newest plan with none, and every reader finds them again through this.
+ */
+export function versionBefore<T extends DayPlan & { version: number }>(plan: T, rows: T[]): T | undefined {
+  const earlier = rows.filter((r) => r.week_start === plan.week_start && r.version < plan.version).sort((a, b) => b.version - a.version)
+  return earlier.find((r) => daysFit(r.dinner_days, r.meal_ids)) ?? earlier[0]
+}
+
+const spreadOf = (plan: DayPlan, meals: Keeps[]) => spreadDays(plan.meal_ids, meals, plan.week_start, plan.created_at)
+
+/** The day of every dinner on a plan, in the plan's own order: stored, else carried from the version before, else the spread. */
 export function dinnerDays(plan: DayPlan, meals: Keeps[]): number[] {
-  return daysFit(plan.dinner_days, plan.meal_ids) ? plan.dinner_days : spreadDays(plan.meal_ids, meals, plan.week_start, plan.created_at)
+  return daysFit(plan.dinner_days, plan.meal_ids) ? plan.dinner_days : plan.before ? carryDays(plan.before, plan, meals) : spreadOf(plan, meals)
 }
 
 /** One dinner to another day of its week. A dinner already there takes the day it left. */
@@ -58,7 +71,7 @@ export function moveDinner(days: number[], index: number, to: number): number[] 
 
 /** A menu rebuilt mid-week: a dinner still on it keeps its day, and the new ones take the days left over. */
 export function carryDays(old: DayPlan, next: DayPlan, meals: Keeps[]): number[] {
-  const had = dinnerDays(old, meals), fresh = dinnerDays(next, meals)
+  const had = dinnerDays(old, meals), fresh = spreadOf(next, meals)
   const spare = old.meal_ids.map((e, i) => ({ slug: e.slug, week: e.week, day: had[i] }))
   const out = next.meal_ids.map((e) => {
     const k = spare.findIndex((s) => s.slug === e.slug && s.week === e.week)

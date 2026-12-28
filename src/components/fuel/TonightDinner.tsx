@@ -10,21 +10,26 @@ import { createClient } from '../../utils/supabase/client'
 import { loadTonight, type Tonight } from '../../lib/fuel/store'
 import { recipeHref } from '../../lib/fuel/week'
 
-/** Read again when `day` changes, so an open tab does not show last night's dinner. */
+/** Read again when `day` changes and when the tab is looked at again: dinners move on another page. */
 export function useTonight(on: boolean, day: string): Tonight | null {
   const [tonight, setTonight] = useState<{ day: string; dinner: Tonight | null } | null>(null)
   useEffect(() => {
     if (!on) return
-    let gone = false
-    void (async () => {
+    let gone = false, asked = 0
+    const read = async () => {
+      const mine = ++asked
       try {
         const db = createClient()
         const { data: { user } } = await db.auth.getUser()
-        const dinner = user ? await loadTonight(db, user.id, new Date()) : null
-        if (!gone) setTonight({ day, dinner })
+        const dinner = user ? await loadTonight(db, user.id, new Date()) : undefined
+        // A read that failed changes nothing: what was last read still shows.
+        if (!gone && mine === asked && dinner !== undefined) setTonight({ day, dinner })
       } catch { /* no signal: no row, the rest of the day still shows */ }
-    })()
-    return () => { gone = true }
+    }
+    const onShow = () => { if (document.visibilityState === 'visible') void read() }
+    void read()
+    document.addEventListener('visibilitychange', onShow)
+    return () => { gone = true; document.removeEventListener('visibilitychange', onShow) }
   }, [on, day])
   return on && tonight?.day === day ? tonight.dinner : null
 }

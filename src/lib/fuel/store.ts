@@ -14,7 +14,7 @@ import { snapshot, type RulesSnapshot } from './version'
 import { withoutRecord } from './record'
 import type { StapleRow } from './custom'
 import type { HaveLine } from './havelist'
-import { carryDays, dinnerDays, dinnerName, daysFit, planForToday } from './week'
+import { dinnerDays, dinnerName, planForToday, versionBefore, type DayPlan } from './week'
 import { activeCycle, historyFloor, upcomingCycle, type CycleRow } from './cycle'
 
 // The client util returns a stub when env is missing (build time); this is
@@ -62,6 +62,8 @@ export interface PlanRow {
   rotation_slug?: string | null
   /** The day each dinner is on (FOR-441, week.ts). Null or absent: never stored, so the spread stands. */
   dinner_days?: number[] | null
+  /** Not a column: the version whose nights this one takes while it has none stored (versionBefore). */
+  before?: DayPlan
   /** When this version was built — the inventory's freshness is judged against it (Codex, round 17). */
   created_at?: string
 }
@@ -300,32 +302,36 @@ export async function loadActive(db: Db, userId: string, today: Date): Promise<{
   if (error && isMissingColumn(error)) ({ data: rows, error } = await recentPlans(`${PLAN_COLUMNS}, rotation_slug`))
   if (error && isMissingColumn(error)) ({ data: rows, error } = await recentPlans(PLAN_COLUMNS))
   if (error || !rows?.length) return { plan: null, list: null, upcoming: null, recent: [], newestPlanAt, newestPlanKnown, error: error ?? newestError }
-  const candidates = (rows as PlanRow[]).map((r) => ({ ...r, shop_cadence_days: Number(r.rules_snapshot?.shop_cadence_days ?? 7) }))
+  const recent = withBefore(rows as PlanRow[])
+  const candidates = recent.map((r) => ({ ...r, shop_cadence_days: Number(r.rules_snapshot?.shop_cadence_days ?? 7) }))
   // A cycle planned ahead is loadable before it is live (Codex, round 4) —
   // but it never STANDS IN for a live one: with nothing live, the page must
   // be able to plan the current week, not only rebuild the cycle ahead
   // (Codex, round 17).
   const upcoming = upcomingCycle<PlanRow & CycleRow>(candidates, today)
   const plan = activeCycle<PlanRow & CycleRow>(candidates, today)
-  const recent = rows as PlanRow[]
   if (!plan) return { plan: null, list: null, upcoming, recent, newestPlanAt, newestPlanKnown, error: newestError }
   const { data: list, error: lerr } = await db.from('fuel_lists').select('id, plan_id, version, items, updated_at')
     .eq('plan_id', plan.id).order('version', { ascending: false }).limit(1).maybeSingle()
   return { plan, list: (list as ListRow | null) ?? null, upcoming, recent, newestPlanAt, newestPlanKnown, error: lerr ?? newestError }
 }
 
+/** Every plan with the version its nights come from, for the ones that have none stored. */
+const withBefore = (rows: PlanRow[]): PlanRow[] => rows.map((r) => (r.dinner_days ? r : { ...r, before: versionBefore(r, rows) }))
+
 export interface Tonight { slug: string; name: string; servings: number; minutes: number | null; hasRecipe: boolean }
 
-/** Tonight's dinner, for the Today list (FOR-441), or null: no plan covers today, nothing is on it tonight, or it could not be read. */
-export async function loadTonight(db: Db, userId: string, today: Date): Promise<Tonight | null> {
+/** Tonight's dinner, for the Today list (FOR-441), or null: no plan covers today, or nothing is on it tonight. Undefined when it could not be read. */
+export async function loadTonight(db: Db, userId: string, today: Date): Promise<Tonight | null | undefined> {
   const read = (columns: string) => db.from('fuel_plans').select(columns).eq('user_id', userId).gte('week_start', historyFloor(today)).order('version', { ascending: false }).limit(500)
   let { data, error } = await read(`${PLAN_COLUMNS}, dinner_days`)
   if (error && isMissingColumn(error)) ({ data, error } = await read(PLAN_COLUMNS))
-  if (error || !data?.length) return null
-  const on = planForToday<PlanRow & CycleRow>((data as PlanRow[]).map((r) => ({ ...r, shop_cadence_days: Number(r.rules_snapshot?.shop_cadence_days ?? 7) })), today)
+  if (error) return undefined
+  if (!data?.length) return null
+  const on = planForToday<PlanRow & CycleRow>(withBefore(data as PlanRow[]).map((r) => ({ ...r, shop_cadence_days: Number(r.rules_snapshot?.shop_cadence_days ?? 7) })), today)
   if (!on) return null
-  const { data: rows, error: mealsError } = await db.from('fuel_meals').select('slug, name, active_cook_minutes, perishable_within_days').eq('active', true).in('slug', on.plan.meal_ids.map((e) => e.slug))
-  if (mealsError) return null
+  const { data: rows, error: mealsError } = await db.from('fuel_meals').select('slug, name, active_cook_minutes, perishable_within_days').eq('active', true).in('slug', [...on.plan.meal_ids, ...(on.plan.before?.meal_ids ?? [])].map((e) => e.slug))
+  if (mealsError) return undefined
   const meals = (rows ?? []) as Pick<MealRow, 'slug' | 'name' | 'active_cook_minutes' | 'perishable_within_days'>[]
   const entry = on.plan.meal_ids[dinnerDays(on.plan, meals).indexOf(on.day)]
   if (!entry) return null
@@ -354,20 +360,19 @@ export async function setDinnerDays(db: Db, planId: string, days: number[], was:
  * time zone. `carried` says an earlier version had nights to keep.
  */
 export async function settleDays(db: Db, userId: string, built: PlanRow, meals: Pick<MealRow, 'slug' | 'perishable_within_days'>[]): Promise<{ days: number[] | null; carried: boolean }> {
-  let old: PlanRow | undefined
+  let before: PlanRow | undefined
   if (built.version > 1) {
     const read = () => db.from('fuel_plans').select(`${PLAN_COLUMNS}, dinner_days`).eq('user_id', userId).eq('week_start', built.week_start).lt('version', built.version).order('version', { ascending: false }).limit(50)
     let { data, error } = await read()
     if (error) ({ data, error } = await read())
     if (error || !data?.length) return { days: null, carried: true }
-    const rows = data as PlanRow[]
-    old = rows.find((r) => daysFit(r.dinner_days, r.meal_ids)) ?? rows[0]
+    before = versionBefore(built, data as PlanRow[])
   }
-  const days = old ? carryDays(old, built, meals) : dinnerDays(built, meals)
+  const days = dinnerDays({ ...built, before }, meals)
   const keep = () => setDinnerDays(db, built.id, days, built.dinner_days ?? null).catch(() => null)
   let saved = await keep()
   if (!saved?.days && !saved?.stale) saved = await keep()
-  return { days: saved?.days ?? null, carried: !!old }
+  return { days: saved?.days ?? null, carried: !!before }
 }
 
 /** The newest list for a plan — used to resume a cycle the athlete chose. */

@@ -10,7 +10,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import * as weekViewModule from '../../src/components/fuel/WeekView.tsx'
 const W = await import('../../src/lib/fuel/week.ts')
 const { dinnersIcs } = await import('../../src/lib/fuel/ics.ts')
-const { loadTonight, setDinnerDays, settleDays } = await import('../../src/lib/fuel/store.ts')
+const { loadActive, loadTonight, setDinnerDays, settleDays } = await import('../../src/lib/fuel/store.ts')
 const unwrap = (m) => (m.default && m.default.default ? m.default.default : m.default)
 const WeekView = unwrap(weekViewModule)
 
@@ -86,6 +86,8 @@ eq('before the column exists, the spread answers', (await loadTonight(fake([{ ..
 // ── a build stores its nights ───────────────────────────────────────────────
 {
   const v = (version, dinner_days, meal_ids = four) => ({ id: `v${version}`, version, week_start: MON, meal_ids, dinner_days, created_at: at(-1), rules_snapshot: {} })
+  const reader = (rows) => ({ from: (t) => { const b = { select: () => b, eq: () => b, gte: () => b, in: () => b, order: () => b, limit: () => b, maybeSingle: async () => ({ data: null, error: null }),
+    then: (r) => r({ data: t === 'fuel_plans' ? [...rows].sort((x, y) => y.version - x.version) : meals, error: null }) }; return b } })
   // The store as the database keeps it: a plan a newer version replaced takes no move, and a write says what it read.
   const fake = (rows, { failReads = 0, failWrites = 0 } = {}) => {
     const db = { rows, from: () => {
@@ -109,6 +111,14 @@ eq('before the column exists, the spread answers', (await loadTonight(fake([{ ..
   ok('and once rebuilt the old plan takes no move', (await setDinnerDays(two, 'v1', [4, 0, 1, 3], [6, 0, 1, 3])).stale)
   const gap = fake([v(1, [6, 0, 1, 3]), v(2, null), v(3, null)])
   eq('a version whose nights never saved is passed over', (await settleDays(gap, 'u', gap.rows[2], meals)).days, [6, 0, 1, 3])
+  // The tab closed after the version was written and before its nights were: nothing stored, nothing lost.
+  const cut = [v(1, [6, 0, 1, 3]), v(2, null)]
+  const reopened = await loadActive(reader(cut), 'u', day(1))
+  eq('a rebuild cut short still shows the nights it replaced, on Fuel', [reopened.plan.version, W.dinnerDays(reopened.plan, meals), reopened.plan.dinner_days], [2, [6, 0, 1, 3], null])
+  eq('every version is still handed back', reopened.recent.map((r) => r.version), [2, 1])
+  eq('and on Today', [(await loadTonight(reader(cut), 'u', day(6)))?.slug, await loadTonight(reader(cut), 'u', day(5))], ['steak', null])
+  eq('a stored week is never overruled by the one before', W.dinnerDays((await loadActive(reader([v(1, [6, 0, 1, 3]), v(2, [4, 0, 1, 3])]), 'u', day(1))).plan, meals), [4, 0, 1, 3])
+  ok('a read that fails is not an empty night', (await loadTonight({ from: () => { const b = { select: () => b, eq: () => b, gte: () => b, order: () => b, limit: () => b, then: (r) => r({ data: null, error: { message: 'no signal' } }) }; return b } }, 'u', day(1))) === undefined)
   const first = fake([v(1, null)])
   eq('a first build stores the spread', await settleDays(first, 'u', first.rows[0], meals), { days: [5, 0, 1, 3], carried: false })
   const zone = process.env.TZ
@@ -136,7 +146,14 @@ ok('every line ends CRLF, none past 75 octets', !/[^\r]\n/.test(ics) && ics.ends
 const flat = ics.replace(/\r\n /g, '')
 ok('text is escaped, and folding loses nothing', flat.includes('SUMMARY:Dinner: Crème brûlée\\, thighs\\; rice\\\\beans with a very long name that has to be folded somewhere\r\n'))
 ok('all-day, over a month end, and not busy', flat.includes('DTSTART;VALUE=DATE:20270131\r\nDTEND;VALUE=DATE:20270201') && flat.includes('TRANSP:TRANSPARENT'))
-ok('days in order, with a stamp and an id that does not change between downloads', flat.indexOf('UID:dinner-2027-01-04-0@') < flat.indexOf('UID:dinner-2027-01-04-27@') && flat.includes('DTSTAMP:20270103T180000Z'))
+ok('days in order, with a stamp', flat.indexOf('SUMMARY:Dinner: fish') < flat.indexOf('SUMMARY:Dinner: Cr') && flat.includes('DTSTAMP:20270103T180000Z'))
+{
+  const file = (days, at) => dinnersIcs(MON, days.map((d, i) => ({ day: d, name: four[i].slug })), new Date(at))
+  const events = (s) => Object.fromEntries(s.split('BEGIN:VEVENT').slice(1).map((x) => [/SUMMARY:Dinner: (.*)\r/.exec(x)[1], { uid: /UID:(.*)\r/.exec(x)[1], start: /DTSTART;VALUE=DATE:(\d+)/.exec(x)[1], seq: Number(/SEQUENCE:(\d+)/.exec(x)[1]) }]))
+  const a = events(file([5, 0, 1, 3], '2027-01-03T18:00:00Z')), b = events(file([5, 4, 1, 3], '2027-01-04T18:00:00Z'))
+  ok('a dinner moved to an open night is the same event on its new day, in a later revision', a.fish.uid === b.fish.uid && a.fish.start === '20270104' && b.fish.start === '20270108' && b.fish.seq > a.fish.seq)
+  ok('every dinner has its own id', new Set(Object.values(a).map((x) => x.uid)).size === 4)
+}
 ok('the recipe is linked', flat.includes('DESCRIPTION:20 min active\\nhttps://x.test/fuel?recipe=a') && flat.includes('\r\nURL:https://x.test/fuel?recipe=a'))
 
 // ── the screen ──────────────────────────────────────────────────────────────
@@ -154,6 +171,8 @@ ok('not shopped: one left, or nothing to buy', !W.shopped([it({ checked: true })
 
 const today = readFileSync(new URL('../../src/components/TodayCard.tsx', import.meta.url), 'utf8')
 ok('tonight sits outside the evening fold', today.indexOf("slot === 'evening' && tonight && <TonightDinner") > 0 && today.indexOf("slot === 'evening' && tonight && <TonightDinner") < today.indexOf('<ul hidden={isFolded(slot)}>'))
+
+ok('Today reads dinner again when its tab is looked at', /addEventListener\('visibilitychange', onShow\)/.test(readFileSync(new URL('../../src/components/fuel/TonightDinner.tsx', import.meta.url), 'utf8')))
 
 if (fails.length) { console.error('fuel-week FAILED:'); fails.forEach((f) => console.error('  x ' + f)); process.exit(1) }
 console.log(`fuel-week: ${pass} checks passed`)
