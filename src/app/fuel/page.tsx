@@ -447,16 +447,20 @@ export default function FuelPage() {
     const stillHad = rebuild ? (list?.items ?? []).filter((i) => i.custom === 'staple' && i.stocked && newKeys.has(i.key)) : []
     if (stillHad.length) await writeHave(newId, stillHad.flatMap((i) => sayHave(i, true, new Map())))
     // Every build stores its nights, and a dinner still on the menu keeps the
-    // one it had (FOR-441). If they do not save, a reload
-    // finds them from the version before, and he is told: the list itself did save.
-    const nights = await settleDays(supabase, userId, built, meals).catch(() => ({ days: null, carried: built.version > 1 }))
-    if (nights.days) putDays(built.id, nights.days)
-    else if (nights.carried) setError('your list is saved, but the nights of your dinners are not up to date here. reload before you move one')
+    // one it had (FOR-441). If they do not save, the plan here takes them from
+    // the version before, as a reload would. If those could not be read he is
+    // told, and nothing moves until they are (FOR-549).
+    const nights: Awaited<ReturnType<typeof settleDays>> = await settleDays(supabase, userId, built, meals).catch(() => ({ days: null, carried: built.version > 1 }))
+    if (nights.days) putNights(built.id, { dinner_days: nights.days })
+    else if (nights.carried) {
+      putNights(built.id, nights.before ? { before: nights.before } : { nights_unread: true })
+      if (!nights.before) setError('your list is saved, but the nights of your dinners are not up to date here. reload before you move one')
+    }
     setBusy(false)
   }
 
-  const putDays = (id: string, days: number[]) => {
-    const put = (p: PlanRow) => (p.id === id ? { ...p, dinner_days: days } : p)
+  const putNights = (id: string, nights: Pick<PlanRow, 'dinner_days' | 'before' | 'nights_unread'>) => {
+    const put = (p: PlanRow) => (p.id === id ? { ...p, ...nights } : p)
     setPlan((p) => p && put(p)); setLive((p) => p && put(p)); setUpcoming((p) => p && put(p)); setRecent((rs) => rs.map(put))
   }
   // A dinner to another night. The screen moves when the row has.
@@ -465,10 +469,11 @@ export default function FuelPage() {
     const id = plan.id
     setMovingDinner(true); setError(null)
     try {
-      const r = await setDinnerDays(supabase, id, days, plan.dinner_days ?? null)
-      if (r.stale) { setError('this menu was changed somewhere else, so nothing moved. this is the newest one'); void refresh(); return false }
+      // Nights that were never read are no base for a move: refused like a stale one, and read again.
+      const r = plan.nights_unread ? { days: null, error: null, stale: true } : await setDinnerDays(supabase, id, days, plan.dinner_days ?? null)
+      if (r.stale) { setError(plan.nights_unread ? 'the nights here were not up to date, so nothing moved. reading them again' : 'this menu was changed somewhere else, so nothing moved. this is the newest one'); void refresh(); return false }
       if (r.error || !r.days) { setError(isMissingTable(r.error) ? 'moving dinners is not switched on yet' : 'that did not save — tap it again when you have signal'); return false }
-      putDays(id, r.days)
+      putNights(id, { dinner_days: r.days })
       return true
     } catch { setError('that did not save — tap it again when you have signal'); return false } finally { setMovingDinner(false) }
   }
