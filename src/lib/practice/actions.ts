@@ -163,6 +163,9 @@ function coveredBy(f: Facts, id: string | null, what: string, leaving?: string):
   })
 }
 
+/** The habit a swap takes out. With room in the stack nothing is taken out, whatever an old page asked for. */
+const leavingOf = (stack: StackHabit[], swapOut: string | undefined, cfg: PracticeConfig) => (stack.length >= cfg.stackCap ? swapOut : undefined)
+
 const askCovered = (covers: Cover[]): ActionResult => ({
   ok: false, code: 'covered', covers, message: `This looks like ${covers.map(c => `"${c.title}"`).join(' and ')}, already in your stack.`,
 })
@@ -206,7 +209,7 @@ export async function addHabit(
   const found = await findSource()
   if (found.error) return dbFail
   const known = (found.data as { id: string } | null)?.id
-  const covers = separate ? [] : coveredBy(facts, facts.library.find(i => i.sourceId === known)?.id ?? null, title, swapOut)
+  const covers = separate ? [] : coveredBy(facts, facts.library.find(i => i.sourceId === known)?.id ?? null, title, leavingOf(stack, swapOut, cfg))
   if (covers.length) return askCovered(covers)
   const no = hitConstraint(facts.constraints, title, slot)
   if (no) return ruledOut(no)
@@ -235,25 +238,23 @@ export async function addHabit(
       const back = await setItemStatus(db, userId, item.id, 'inbox')
       if (!back.ok) return back
     }
-    // What he typed this time is what the habit says now. Only while it is still
-    // an idea: if another tab just added it, tryItem refuses and nothing changes.
-    const put = await db.from('practice_items').update({ title, practice_what: title, practice_how_long: how_long }).eq('id', item.id).eq('status', 'inbox').select('id')
-    if (put.error) return dbFail
-    if (changed(put) && (await db.from('practice_practices').update({ title, what: title, how_long }).eq('primary_item_id', item.id)
-      // Not once another tab has put it in the stack.
-      .in('status', ['candidate', 'dropped'])).error) return dbFail
   }
-  return tryItem(db, userId, item.id, slot, swapOut, cfgOver, separate)
+  // What he typed this time is what the habit says now. tryItem writes it with
+  // the status, once the habit is in the stack: another tab that loses that race
+  // changes nothing, and a write that fails is not passed over on the next try.
+  return tryItem(db, userId, item.id, slot, swapOut, cfgOver, separate, { title, how_long })
 }
 
 /** Put an inbox item's practice in the stack, swapping one out when the stack is full and the dad chose which. */
 export async function tryItem(
   db: SupabaseClient, userId: string, id: string, slot: Slot, swapOut?: string, cfgOver: Partial<PracticeConfig> = {}, separate = false,
+  typed?: { title: string; how_long: string | null },
 ): Promise<ActionResult> {
   const cfg = config(cfgOver)
   if (!SLOTS.includes(slot)) return refused('Pick a time of day.')
   const item = await loadItem(db, id)
   if (!item) return { ok: false, code: 'not_found', message: 'That item is gone.' }
+  if (typed) Object.assign(item, { title: typed.title, practice_what: typed.title, practice_how_long: typed.how_long })
   const rs = item.practice_sources?.read_state ?? 'unreadable'
   const t = canTransition(item.status, 'trying', 'dad', rs)
   if (!t.ok) return refused(t.reason ?? 'not allowed')
@@ -267,10 +268,11 @@ export async function tryItem(
   const facts = await loadFacts(db)
   if (!facts) return dbFail
   const { rows: stackRows, stack, links } = facts
-  const covers = coveredBy(facts, id, item.practice_what, swapOut)
+  const leaving = leavingOf(stack, swapOut, cfg)
+  const covers = coveredBy(facts, id, item.practice_what, leaving)
 
   // Does it contradict a habit he kept, and did he not choose this one? (spec 4.4, 5.2)
-  const keptItems = stackRows.filter(r => r.practice_practices?.status === 'kept' && r.practice_id !== swapOut).map(r => r.practice_practices?.primary_item_id)
+  const keptItems = stackRows.filter(r => r.practice_practices?.status === 'kept' && r.practice_id !== leaving).map(r => r.practice_practices?.primary_item_id)
   const contradictsKept = links.some(l => l.kind === 'contradicts' &&
     ((l.item_id === id && keptItems.includes(l.other_item_id) && (!l.dad_resolution || l.dad_resolution === 'keep_mine')) ||
       (l.other_item_id === id && keptItems.includes(l.item_id) && (!l.dad_resolution || l.dad_resolution === 'switch'))))
@@ -330,8 +332,14 @@ export async function tryItem(
     return add.error.code === '23514' ? refused(`Your stack already holds ${cfg.stackCap}.`)
       : add.error.code === '23505' ? refused('That habit is already in your stack.') : dbFail
   }
-  const okPractice = changed(await db.from('practice_practices').update({ status: 'trying', started_trying_at: new Date().toISOString() }).eq('id', practiceId).select('id'))
-  const okItem = okPractice && changed(await db.from('practice_items').update({ status: 'trying' }).eq('id', id).eq('status', 'inbox').select('id'))
+  // The habit takes its words from the idea every time it goes in, so what a
+  // failed add left on it does not outlive the next one.
+  const okPractice = changed(await db.from('practice_practices').update({
+    status: 'trying', started_trying_at: new Date().toISOString(), title, what: item.practice_what, how_long: item.practice_how_long,
+  }).eq('id', practiceId).select('id'))
+  const okItem = okPractice && changed(await db.from('practice_items').update({
+    status: 'trying', ...(typed ? { title, practice_what: title, practice_how_long: typed.how_long } : {}),
+  }).eq('id', id).eq('status', 'inbox').select('id'))
   if (!okPractice || !okItem) {
     // Half an add is worse than none: take the new row out and restore the old.
     await db.from('practice_stack').update({ removed_at: new Date().toISOString() }).eq('id', (add.data as { id: string }).id)
@@ -340,7 +348,16 @@ export async function tryItem(
   }
   await db.from('practice_stack_events').insert({ user_id: userId, practice_id: practiceId, kind: 'add', actor: 'dad' })
   // He said they are different: that settles each pair, so it is not asked again.
-  if (separate) for (const c of covers) if (c.itemId) await settleDifferent(db, userId, id, c.itemId)
+  // An idea filed into one of those habits is part of it, so its pair is settled too.
+  if (separate) {
+    const byId = new Map(facts.library.map(i => [i.id, i]))
+    for (const c of covers) {
+      if (!c.itemId) continue
+      await settleDifferent(db, userId, id, c.itemId)
+      const parts = links.filter(l => l.kind === 'overlaps' && !l.dad_resolution).flatMap(l => (l.item_id === id ? [l.other_item_id] : l.other_item_id === id ? [l.item_id] : []))
+      for (const p of parts) if (p !== c.itemId && rootOf(p, byId) === c.itemId) await settleDifferent(db, userId, id, p)
+    }
+  }
   return { ok: true, message: `Added to your ${SLOT_LABEL[slot]} habits for a ${cfg.trialDays}-day trial.` }
 }
 

@@ -18,10 +18,13 @@ export function habitWords(text: string): Set<string> {
   return new Set(all.filter(w => !STOP.has(w) && !TIME.test(w)).map(stem))
 }
 
-/** Likely the same habit: at least two words shared, and most of the shorter one's. */
+/**
+ * Likely the same habit: at least two words shared, and most of the shorter
+ * one's; or one word each and the same one ("walk 10 minutes", "walk 20 minutes").
+ */
 export function sounds(a: string, b: string): boolean {
   const x = habitWords(a), y = habitWords(b)
   let n = 0
   for (const w of x) if (y.has(w)) n++
-  return n >= 2 && n / Math.min(x.size, y.size) >= 0.6
+  return (n === 1 && x.size === 1 && y.size === 1) || (n >= 2 && n / Math.min(x.size, y.size) >= 0.6)
 }

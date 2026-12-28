@@ -447,11 +447,11 @@ export default function FuelPage() {
     const stillHad = rebuild ? (list?.items ?? []).filter((i) => i.custom === 'staple' && i.stocked && newKeys.has(i.key)) : []
     if (stillHad.length) await writeHave(newId, stillHad.flatMap((i) => sayHave(i, true, new Map())))
     // Every build stores its nights, and a dinner still on the menu keeps the
-    // one it had (FOR-441). If they do not save, the week is the usual spread
-    // and he is told when there were nights to keep: the list itself did save.
+    // one it had (FOR-441). If they do not save, a reload
+    // finds them from the version before, and he is told: the list itself did save.
     const nights = await settleDays(supabase, userId, built, meals).catch(() => ({ days: null, carried: built.version > 1 }))
     if (nights.days) putDays(built.id, nights.days)
-    else if (nights.carried) setError('your list is saved, but the nights you picked for dinners did not carry over. check the week and move them again')
+    else if (nights.carried) setError('your list is saved, but the nights of your dinners are not up to date here. reload before you move one')
     setBusy(false)
   }
 
