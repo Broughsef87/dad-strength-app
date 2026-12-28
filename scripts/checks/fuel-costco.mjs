@@ -93,6 +93,10 @@ const waitingSetup = renderToStaticMarkup(createElement(StarterList, { sectionOr
 ok('the setup waits for a list that is being re-read', /disabled=""[^>]*>add \d+ to every list/.test(waitingSetup) && !/disabled=""[^>]*>add \d+ to every list/.test(setup))
 const page = readFileSync(new URL('../../src/app/fuel/page.tsx', import.meta.url), 'utf8')
 ok('while the setup saves the page holds still: no step, menu, cycle or settings change can drop the form', /<StarterList [^>]*onSaving=\{setBusy\}/.test(page.replace(/=>/g, '')) && /locked=\{busy\}/.test(page) && ['openLive()', 'openUpcoming()'].every((f) => page.includes(`disabled={busy} onClick={() => void ${f}}`)) && ["setStep('week')}>all bought", "setStep('intake')}>fix it"].every((f) => page.includes(`disabled={busy} onClick={() => ${f}`)))
+ok('and the other way: while a week is being opened the page is busy, and the setup cannot start saving into the week he is leaving', /<StarterList [^>]*waiting=\{busy \|\|/.test(page.replace(/=>/g, '')) && ['openUpcoming', 'openLive'].every((f) => {
+  const body = page.slice(page.indexOf(`const ${f} = async`), page.indexOf('\n  }\n', page.indexOf(`const ${f} = async`)))
+  return body.includes('busyRef.current) return') && body.indexOf('setBusy(true)') > 0 && body.indexOf('setBusy(true)') < body.indexOf('await ') && /finally \{ setBusy\(false\) \}/.test(body)
+}))
 
 if (fails.length) { console.error('fuel-costco FAILED:'); fails.forEach((f) => console.error('  x ' + f)); process.exit(1) }
 console.log(`fuel-costco: ${pass} checks passed`)

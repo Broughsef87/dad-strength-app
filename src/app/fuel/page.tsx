@@ -496,24 +496,32 @@ export default function FuelPage() {
 
   // Resume the cycle planned ahead (Codex, round 4). The live cycle stays
   // held; "back to this week" brings it back (FOR-233, finding 2).
+  // Switching weeks holds the page like a save does: a staples save started
+  // while the other week is on its way would add to the week he is leaving.
   const openUpcoming = async () => {
-    if (!upcoming || !userId) return
-    const l = await loadListFor(supabase, upcoming.id)
-    moved(upcoming)
-    setPlan(upcoming); setList(l); setUpcoming(null); setNextCycle(false)
-    setVersions((await loadVersions(supabase, userId, upcoming.week_start)).map((v) => v.version))
-    setStep(l ? 'list' : 'plan')
+    if (!upcoming || !userId || busyRef.current) return
+    setBusy(true)
+    try {
+      const l = await loadListFor(supabase, upcoming.id)
+      moved(upcoming)
+      setPlan(upcoming); setList(l); setUpcoming(null); setNextCycle(false)
+      setVersions((await loadVersions(supabase, userId, upcoming.week_start)).map((v) => v.version))
+      setStep(l ? 'list' : 'plan')
+    } finally { setBusy(false) }
   }
   // The way back: from any selection made ahead of it, this week's cycle is
   // one tap away, and the cycle just left is offered ahead again.
   const openLive = async () => {
-    if (!live || !userId) return
-    const l = await loadListFor(supabase, live.id)
-    moved(live)
-    setPlan(live); setList(l); setNextCycle(false)
-    setUpcoming(upcomingCycle(recent.map((r) => ({ ...r, ...asCycle(r) })), new Date()))
-    setVersions((await loadVersions(supabase, userId, live.week_start)).map((v) => v.version))
-    setStep(l ? 'list' : 'plan')
+    if (!live || !userId || busyRef.current) return
+    setBusy(true)
+    try {
+      const l = await loadListFor(supabase, live.id)
+      moved(live)
+      setPlan(live); setList(l); setNextCycle(false)
+      setUpcoming(upcomingCycle(recent.map((r) => ({ ...r, ...asCycle(r) })), new Date()))
+      setVersions((await loadVersions(supabase, userId, live.week_start)).map((v) => v.version))
+      setStep(l ? 'list' : 'plan')
+    } finally { setBusy(false) }
   }
 
   const send = useCallback(async (key: string, checked: boolean) => {
@@ -787,7 +795,7 @@ export default function FuelPage() {
                       </div>
                     </section>
                   )}
-                  {starter === 'open' && customOn && <StarterList sectionOrder={sectionOrder} already={staples.map((x) => x.item)} onAdd={onAddCustom} onSaving={setBusy} waiting={refreshing || refreshFailed} onClose={closeStarter} />}
+                  {starter === 'open' && customOn && <StarterList sectionOrder={sectionOrder} already={staples.map((x) => x.item)} onAdd={onAddCustom} onSaving={setBusy} waiting={busy || refreshing || refreshFailed} onClose={closeStarter} />}
                   <Checklist key={listId} listId={listId} version={list.version} versions={versions} items={list.items} sectionOrder={sectionOrder}
                     onRowItems={onRowItems} send={send} refetch={refetch} full={full} onHave={onHave} onSome={onSome}
                     onRegenerate={() => setStep('plan')} locked={busy} paused={refreshing || refreshFailed}
