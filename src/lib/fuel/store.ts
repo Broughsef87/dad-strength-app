@@ -13,6 +13,7 @@ import { ownMealFields, ownMealRow, type OwnMealDraft } from './ownMeal'
 import { snapshot, type RulesSnapshot } from './version'
 import { withoutRecord } from './record'
 import type { StapleRow } from './custom'
+import type { HaveLine } from './havelist'
 import { activeCycle, historyFloor, upcomingCycle, type CycleRow } from './cycle'
 
 // The client util returns a stub when env is missing (build time); this is
@@ -390,6 +391,13 @@ export const SUPERSEDED = 'FU001'
 export async function setItemChecked(db: Db, listId: string, key: string, checked: boolean): Promise<{ items: ListItem[] | null; error: { code?: string; message?: string } | null; superseded: boolean }> {
   if (typeof db.rpc !== 'function') return { items: null, error: { message: 'no client' }, superseded: false }
   const { data, error } = await db.rpc('fuel_set_item_checked', { p_list_id: listId, p_key: key, p_checked: checked })
+  return { items: (data as ListItem[] | null) ?? null, error, superseded: error?.code === SUPERSEDED }
+}
+
+/** Have or need, on the list itself (FOR-446): one guarded write, answered with the row's items, refused on a superseded list exactly as a tick is. */
+export async function setItemHave(db: Db, listId: string, lines: HaveLine[]): Promise<{ items: ListItem[] | null; error: { code?: string; message?: string } | null; superseded: boolean }> {
+  if (typeof db.rpc !== 'function') return { items: null, error: { message: 'no client' }, superseded: false }
+  const { data, error } = await db.rpc('fuel_set_item_have', { p_list_id: listId, p_lines: lines })
   return { items: (data as ListItem[] | null) ?? null, error, superseded: error?.code === SUPERSEDED }
 }
 

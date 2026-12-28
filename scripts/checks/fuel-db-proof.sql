@@ -563,6 +563,56 @@ BEGIN
 END
 $t$;
 
+-- 30. have / need on the list itself (FOR-446): one write, only the named
+--     lines, only the have fields, and a line he has loses its bought tick
+DO $t$
+DECLARE v jsonb; items jsonb; was jsonb; l1 uuid; rice jsonb; chicken jsonb;
+BEGIN
+  v := public.fuel_create_version_with_staples('2027-01-04', '[]'::jsonb, '{}'::jsonb, jsonb_build_array(
+    jsonb_build_object('key','Pantry:rice:cup dry','item','rice','qty',4,'unit','cup dry','section','Pantry','from','["bowl"]'::jsonb,'second_trip',false,'inferred',true,'stocked',false,'checked',false),
+    jsonb_build_object('key','Meat & Seafood:chicken:lb','item','chicken','qty',4,'unit','lb','section','Meat & Seafood','from','[]'::jsonb,'second_trip',false,'inferred',false,'stocked',false,'checked',false)));
+  l1 := (v->>'list_id')::uuid; was := v->'items';
+  PERFORM public.fuel_set_item_checked(l1, 'Pantry:rice:cup dry', true);
+  items := public.fuel_set_item_have(l1, '[{"key":"Pantry:rice:cup dry","stocked":true,"qty":0,"stocked_reason":"you have it","said":"have","some":null,"section":"Moved"},{"key":"no such line","stocked":true,"qty":0}]'::jsonb);
+  SELECT e INTO rice FROM jsonb_array_elements(items) e WHERE e->>'key' = 'Pantry:rice:cup dry';
+  SELECT e INTO chicken FROM jsonb_array_elements(items) e WHERE e->>'key' = 'Meat & Seafood:chicken:lb';
+  IF rice->'stocked' <> 'true' OR rice->'checked' <> 'false' OR (rice->>'qty')::numeric <> 0 OR rice->>'stocked_reason' <> 'you have it' OR rice->>'said' <> 'have' OR rice ? 'some' THEN
+    RAISE EXCEPTION 'FAIL have: %', rice; END IF;
+  IF rice->>'section' <> 'Pantry' OR rice->'from' <> '["bowl"]' OR rice->>'unit' <> 'cup dry' THEN RAISE EXCEPTION 'FAIL have wrote another field: %', rice; END IF;
+  IF chicken IS DISTINCT FROM (SELECT e FROM jsonb_array_elements(was) e WHERE e->>'key' = 'Meat & Seafood:chicken:lb') OR jsonb_array_length(items) <> jsonb_array_length(was) THEN
+    RAISE EXCEPTION 'FAIL have touched another line: %', items; END IF;
+  items := public.fuel_set_item_have(l1, '[{"key":"Pantry:rice:cup dry","stocked":false,"qty":4,"stocked_reason":null,"said":"need","some":null}]'::jsonb);
+  SELECT e INTO rice FROM jsonb_array_elements(items) e WHERE e->>'key' = 'Pantry:rice:cup dry';
+  IF rice->'stocked' <> 'false' OR (rice->>'qty')::numeric <> 4 OR rice ? 'stocked_reason' OR rice->>'said' <> 'need' THEN RAISE EXCEPTION 'FAIL need: %', rice; END IF;
+  items := public.fuel_set_item_have(l1, '[{"key":"Meat & Seafood:chicken:lb","stocked":false,"qty":2.5,"said":"some","some":1.5}]'::jsonb);
+  IF (SELECT l.items FROM public.fuel_lists l WHERE l.id = l1) IS DISTINCT FROM items OR NOT items @> '[{"key":"Meat & Seafood:chicken:lb","qty":2.5,"said":"some","some":1.5}]' THEN
+    RAISE EXCEPTION 'FAIL some, or the answer is not the row: %', items; END IF;
+  PERFORM set_config('t.l446', l1::text, true);
+  RAISE NOTICE 'PASS 30 (FOR-446) have and need write only the named line and only the have fields, and a line he has loses its bought tick';
+END
+$t$;
+
+-- 31. what fuel_set_item_have refuses: junk, a replaced list, someone else's list
+DO $t$
+DECLARE bad jsonb; l1 uuid := current_setting('t.l446')::uuid;
+BEGIN
+  FOR bad IN SELECT * FROM jsonb_array_elements('[{}, [], [1], [{"key":"a","stocked":"yes","qty":1}], [{"key":"a","stocked":true}], [{"key":"a","stocked":true,"qty":-1}], [{"key":"a","stocked":true,"qty":1,"said":"maybe"}], [{"key":"a","stocked":true,"qty":1,"some":"lots"}]]'::jsonb) LOOP
+    BEGIN PERFORM public.fuel_set_item_have(l1, bad); RAISE EXCEPTION 'FAIL junk was written: %', bad;
+    EXCEPTION WHEN SQLSTATE '22023' THEN NULL; END;
+  END LOOP;
+  PERFORM public.fuel_create_version_with_staples('2027-01-04', '[]'::jsonb, '{}'::jsonb, '[]'::jsonb);
+  BEGIN PERFORM public.fuel_set_item_have(l1, '[{"key":"a","stocked":true,"qty":0}]'::jsonb); RAISE EXCEPTION 'FAIL a replaced list took a have';
+  EXCEPTION WHEN SQLSTATE 'FU001' THEN NULL; END;
+  PERFORM set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-0000000002ff","role":"authenticated"}', true);
+  PERFORM set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-0000000002ff', true);
+  BEGIN PERFORM public.fuel_set_item_have(l1, '[{"key":"a","stocked":true,"qty":0}]'::jsonb); RAISE EXCEPTION 'FAIL someone else wrote have';
+  EXCEPTION WHEN SQLSTATE '42501' THEN NULL; END;
+  PERFORM set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000240","role":"authenticated"}', true);
+  PERFORM set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-000000000240', true);
+  RAISE NOTICE 'PASS 31 (FOR-446) have refuses junk (22023), a list a newer version replaced (FU001) and a list that is not yours (42501)';
+END
+$t$;
+
 -- 10. someone else cannot touch the list, see the staples, or plant one
 SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-0000000002ff","role":"authenticated"}', true);
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-0000000002ff', true);
@@ -581,7 +631,7 @@ BEGIN
 END
 $t$;
 
--- 11. the Pro gate holds at the database, and anon cannot call any of the three functions
+-- 11. the Pro gate holds at the database, and anon cannot call any of the four functions
 RESET ROLE;
 CREATE OR REPLACE FUNCTION public.is_premium(user_id uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT false $$;
 SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000240","role":"authenticated"}', true);
@@ -618,7 +668,9 @@ BEGIN
   EXCEPTION WHEN insufficient_privilege THEN NULL; END;
   BEGIN PERFORM public.fuel_create_version_with_staples('2026-09-28', '[]'::jsonb, '{}'::jsonb, '[]'::jsonb); RAISE EXCEPTION 'FAIL anon called fuel_create_version_with_staples';
   EXCEPTION WHEN insufficient_privilege THEN NULL; END;
-  RAISE NOTICE 'PASS 11b anon cannot call any of the three functions';
+  BEGIN PERFORM public.fuel_set_item_have(gen_random_uuid(), '[]'::jsonb); RAISE EXCEPTION 'FAIL anon called fuel_set_item_have';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  RAISE NOTICE 'PASS 11b anon cannot call any of the four functions';
 END
 $t$;
 ROLLBACK;

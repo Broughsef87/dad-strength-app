@@ -95,7 +95,9 @@ export function changed(previous: RulesSnapshot | null | undefined, household: H
  * (FOR-240).
  */
 export function listUnchanged(built: ListItem[], stored: ListItem[]): boolean {
-  const strip = (items: ListItem[]) => canonical(solverLines(items).map((i) => ({ ...i, checked: false })))
+  // What he said on the list (FOR-446) is not solver output either: how the
+  // line stands is compared, not who said so.
+  const strip = (items: ListItem[]) => canonical(solverLines(items).map((i) => ({ ...i, checked: false, said: undefined, some: undefined })))
   return strip(built) === strip(stored)
 }
 

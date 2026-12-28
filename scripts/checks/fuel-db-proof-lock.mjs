@@ -59,6 +59,9 @@ const MUST = [
   ['and their own meal at the database', 'own meals are behind the Pro gate, like every other Fuel write (FOR-242)'],
   // FOR-279: which menu a plan ran is on the plan, written by the database.
   ['the menu a plan was built from is recorded on the plan by both version functions', 'a plan built from rotation-c3 reports c3 at the database, and the record cannot be moved (FOR-279)'],
+  // FOR-446: have / need is written onto the stored row by one function.
+  ['write only the named line and only the have fields', 'have and need touch nothing but the line and the fields they are about (FOR-446)'],
+  ['have refuses junk', 'have refuses junk, a replaced list and a list that is not yours (FOR-446)'],
 ]
 for (const [text, what] of MUST) assert(proof.includes(text), `the proof covers it: ${what}`)
 assert(now.proof.cases >= 29, `the proof keeps all its cases (${now.proof.cases})`)

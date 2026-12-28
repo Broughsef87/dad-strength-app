@@ -1,4 +1,8 @@
-// ── Fuel step 2: what do you already have? (FOR-281) ─────────────────────────
+// ── Fuel: what do you already have? (FOR-281, FOR-446) ──────────────────────
+// Since FOR-446 this is asked on the list itself, with a have/need switch on
+// each row (havelist.ts), not on a step before it. "Step 2" below is that old
+// step; the rows and the rules are the same ones.
+//
 // Andrew, 2026-10-12: "I've basically just been going through the shopping list
 // beforehand and checking off the items I have at home rather than searching
 // and adding everything in the on hand list." This is that, made the flow.
@@ -15,7 +19,6 @@
 // Pure: rows in, rows out. No I/O, no clock.
 import type { Household, InventoryItem, ListItem, MealRow, Plan, ShoppingList } from './types'
 import { buildShoppingList, householdFor, HAVE_IT_REASON } from './solve'
-import { customKey, type StapleRow } from './custom'
 
 const norm = (s: string) => s.trim().toLowerCase()
 const isTick = (r: InventoryItem) => r.covers !== undefined
@@ -56,8 +59,7 @@ export interface PriorBuild {
  * weeks") — it used to be no when a week had been eating the stock since it
  * was saved (FOR-177 rounds 15 to 18). When it counts, the saved rows stand
  * and the lines they cover open ticked. When it does not, nothing about this
- * menu opens ticked — the stock is offered back a line at a time, by
- * `lastTime`, and counts only on a tap.
+ * menu opens ticked.
  *
  * Stock for something this menu does not cook is kept either way: it comes off
  * nothing here, and dropping it would lose the freezer over a week of soup.
@@ -89,9 +91,6 @@ export function startRows(saved: InventoryItem[], draft: Pick<ListItem, 'key' | 
     return counts && (!shown || shown.has(norm(r.item)))
   })
 }
-
-/** The draft a step 2 was working on, as one string: its lines and their amounts. Rows held for one draft are never given back to another — a meal edited between two visits changes the list under the same nights (Codex r4). */
-export const draftSignature = (draft: Pick<ListItem, 'key' | 'qty'>[]): string => JSON.stringify(draft.map((l) => [l.key, l.qty]))
 
 /**
  * A line ticked "have it": covered whole. The stock rows are left as they are,
@@ -178,9 +177,6 @@ export function someQty(rows: InventoryItem[], line: Pick<ListItem, 'item' | 'un
   return mine.length ? Math.round(mine.reduce((n, r) => n + r.qty, 0) * 100) / 100 : null
 }
 
-/** What the household last saved for this ingredient, in the line's have-unit — offered back as "still have it?" when it did not count on its own. */
-export const lastTime = (saved: InventoryItem[], line: Pick<ListItem, 'item' | 'unit'>): number | null => someQty(saved, line)
-
 /** How a draft line stands with these rows on hand: covered, part covered, or bought in full. */
 export interface LineState {
   /** Nothing to buy: ticked, or the stock on hand covers it. */
@@ -198,17 +194,6 @@ export function lineStates(draft: ListItem[], solved: Pick<ShoppingList, 'items'
     const l = byKey.get(d.key)
     return [d.key, l ? { have: l.stocked, buying: l.qty, reason: l.stocked_reason } : { have: false, buying: d.qty }]
   }))
-}
-
-/**
- * The staples as lines on the draft. The database is the only source of staple
- * lines on a built list (FOR-240, ruling A) and that does not change: these are
- * for showing what the list WILL carry, keyed exactly as the database keys
- * them, so a staple ticked "have it" here can be taken off the built list by
- * that key, through the guarded remove.
- */
-export function stapleLines(staples: StapleRow[]): ListItem[] {
-  return staples.map((s) => ({ key: customKey(s.id), item: s.item, qty: 0, unit: '', section: s.store_section, from: [], second_trip: false, inferred: false, stocked: false, checked: false, custom: 'staple' as const }))
 }
 
 // ── FOR-440: what you have carries over, pantry basics open as "have it" ─────

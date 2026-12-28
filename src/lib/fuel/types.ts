@@ -155,6 +155,10 @@ export interface ListItem {
   checked: boolean
   /** FOR-240: a line the athlete added, never solver output — a staple (on every list) or a one-off (this list only). Absent on solver lines. */
   custom?: 'staple' | 'one-off'
+  /** FOR-446: what he said about this line on the list itself. Absent until he taps its switch. */
+  said?: 'have' | 'need' | 'some'
+  /** How much of it he said is on hand, in the have-unit, when he said some. */
+  some?: number
 }
 
 export interface ListSection {
