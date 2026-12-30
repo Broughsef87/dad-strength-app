@@ -4,6 +4,7 @@ import { createClient } from '../../utils/supabase/client'
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Calendar, ChevronLeft, PlayCircle, CheckCircle2, Dumbbell, Flame } from 'lucide-react'
+import { readTrainedDays, weekStreak } from '../../lib/rest'
 import BottomNav from '../../components/BottomNav'
 
 const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
@@ -99,21 +100,8 @@ export default function Schedule() {
       setWeekSessions(Object.keys(byDate).length)
 
       // Streak
-      const { data: allLogs } = await supabase
-        .from('workout_logs')
-        .select('created_at')
-        .eq('user_id', user.id)
-        .eq('completed', true)
-        .order('created_at', { ascending: false })
-
-      const uniqueDays = Array.from(new Set((allLogs || []).map((l: { created_at: string }) => new Date(l.created_at).toDateString()))) as string[]
-      let s = 0
-      for (let i = 0; i < uniqueDays.length; i++) {
-        const d = new Date(uniqueDays[i]); d.setHours(0,0,0,0)
-        const diff = Math.round((today.getTime() - d.getTime()) / 86400000)
-        if (diff === i || (i === 0 && diff <= 1)) s++; else break
-      }
-      setStreak(s)
+      const trained = await readTrainedDays(supabase, user.id)
+      setStreak(trained ? weekStreak(trained, new Date()) : 0)
 
       // Active workout
       const activeId = localStorage.getItem('activeWorkoutId')
@@ -188,7 +176,7 @@ export default function Schedule() {
             <p className="font-display font-semibold text-2xl">{weekSessions}</p>
           </div>
           <div className="bg-card rounded-2xl p-4 border border-border text-center">
-            <p className="text-[9px] font-display font-semibold text-gray-600 lowercase mb-1">Streak</p>
+            <p className="text-[9px] font-display font-semibold text-gray-600 lowercase mb-1">Week streak</p>
             <div className="flex items-center justify-center gap-1">
               <Flame size={14} className="text-brand-text" />
               <p className="font-display font-semibold text-2xl">{streak}</p>

@@ -8,6 +8,7 @@ import { readEntry } from './evening'
 import { readRecovery, RECOVERY_SINCE } from './recovery'
 import { FIXED_MORNING, type MorningPlan } from './morning'
 import { SLOTS, type Slot } from './practice/types'
+import { restDays, theTrainingHabit } from './rest'
 
 /** A calendar month. `m` is 1 to 12. */
 export interface Month { y: number; m: number }
@@ -15,10 +16,11 @@ export interface Month { y: number; m: number }
 /**
  * done: an X. audible: an X in an open box (a workout he called himself).
  * part: a single stroke (some of the morning blocks).
+ * rest: he marked it as a rest day, so training was not asked of it.
  * open: a day that has come and has no mark. off: the day is ahead, or the
  * habit was not in the stack yet, so nothing was asked of it.
  */
-export type Mark = 'done' | 'audible' | 'part' | 'open' | 'off'
+export type Mark = 'done' | 'audible' | 'part' | 'rest' | 'open' | 'off'
 
 export interface MonthRow { key: string; label: string; slot: Slot; marks: Mark[]; done: number; of: number; /** When a habit went into the stack. */ added?: string }
 
@@ -64,7 +66,7 @@ export function monthRows({ month, stack, ticks, sessions, days, hasProgram, now
     const marks = keys.map(k => (k > today ? 'off' : mark(k)))
     const isDone = (x: Mark) => x === 'done' || x === 'audible'
     const done = marks.filter(isDone).length
-    const of = marks.filter((x, i) => x !== 'off' && (keys[i] !== today || isDone(x))).length
+    const of = marks.filter((x, i) => x !== 'off' && x !== 'rest' && (keys[i] !== today || isDone(x))).length
     return { key, label, slot, marks, done, of }
   }
 
@@ -85,6 +87,9 @@ export function monthRows({ month, stack, ticks, sessions, days, hasProgram, now
     tickDays.set(t.ref_id, (tickDays.get(t.ref_id) ?? new Set()).add(localDay(new Date(t.created_at))))
   }
 
+  const box = theTrainingHabit(stack)?.practiceId
+  const resting = restDays(days, [...trained, ...called, ...(box ? tickDays.get(box) ?? [] : [])])
+
   // One row per habit, however many times it went in and out of the stack.
   const habits = new Map<string, StackSpan[]>()
   for (const s of stack) habits.set(s.practiceId, [...(habits.get(s.practiceId) ?? []), s])
@@ -96,7 +101,7 @@ export function monthRows({ month, stack, ticks, sessions, days, hasProgram, now
     // The day it came out is not held against it.
     const asked = (day: string) => spanDays.some(([a, b]) => day >= a && (b === null || day < b))
     const shown = live ?? spans[spans.length - 1]
-    const r = row(`habit:${id}`, shown.title, shown.slot, day => (ticked.has(day) ? 'done' : asked(day) ? 'open' : 'off'))
+    const r = row(`habit:${id}`, shown.title, shown.slot, day => (ticked.has(day) ? 'done' : asked(day) ? (id === box && resting.has(day) ? 'rest' : 'open') : 'off'))
     // A habit he is not running shows only in a month where he did it.
     if (r.done > 0 || (live && r.marks.some(x => x !== 'off'))) habitRows.push({ ...r, added: shown.addedAt })
   }
@@ -104,7 +109,7 @@ export function monthRows({ month, stack, ticks, sessions, days, hasProgram, now
   const out: MonthRow[] = []
   for (const slot of SLOTS) {
     if (slot === 'morning') out.push(row('morning', 'morning blocks', slot, day => (morningDone.has(day) ? 'done' : morningPart.has(day) ? 'part' : 'open')))
-    if (slot === 'training' && (hasProgram || sessions.length > 0)) out.push(row('training', 'training', slot, day => (trained.has(day) ? 'done' : called.has(day) ? 'audible' : 'open')))
+    if (slot === 'training' && (hasProgram || sessions.length > 0)) out.push(row('training', 'training', slot, day => (trained.has(day) ? 'done' : called.has(day) ? 'audible' : resting.has(day) ? 'rest' : 'open')))
     out.push(...habitRows.filter(r => r.slot === slot))
     // Before RECOVERY_SINCE no day was recorded, so those days are blank, not missed.
     if (slot === 'training' && (hasProgram || recovered.size > 0)) {
@@ -142,6 +147,19 @@ export function yesterdayHabits(stack: StackSpan[], ticks: MonthInput['ticks'], 
   return stack
     .filter(s => !s.removedAt && localDay(new Date(s.addedAt)) <= y)
     .map(s => ({ practiceId: s.practiceId, title: s.title, done: ticks.some(t => t.ref_id === s.practiceId && localDay(new Date(t.created_at)) === y) }))
+}
+
+/**
+ * Whether yesterday is marked as a rest day, for the same list. null when there
+ * is nothing to mark: no training habit then, or he trained.
+ */
+export function yesterdayRest({ stack, ticks, sessions, days }: Pick<MonthInput, 'stack' | 'ticks' | 'sessions' | 'days'>, now: Date): { day: string; rest: boolean } | null {
+  const day = localDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1))
+  const box = theTrainingHabit(stack)
+  if (!box || box.removedAt || localDay(new Date(box.addedAt)) > day) return null
+  const on = (r: { created_at: string }) => localDay(new Date(r.created_at)) === day
+  if (sessions.some(on) || ticks.some(t => t.ref_id === box.practiceId && on(t))) return null
+  return { day, rest: restDays(days, []).has(day) }
 }
 
 /**

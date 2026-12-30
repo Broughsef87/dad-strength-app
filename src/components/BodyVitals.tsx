@@ -5,7 +5,7 @@ import { createClient } from '../utils/supabase/client'
 import { useUser } from '../contexts/UserContext'
 import { Dumbbell, Flame, ChevronRight, AlertTriangle, CheckCircle } from 'lucide-react'
 import { useRouter } from 'next/navigation'
-import { getMondayOfWeek, getSundayOfWeek, toLocalDateString, calcStreak } from '../lib/utils'
+import { readTrainedDays, trainedThisWeek, weekStreak } from '../lib/rest'
 import CircularProgress from './ui/CircularProgress'
 import { useCountUp } from '../hooks/useCountUp'
 import { motion } from 'framer-motion'
@@ -46,37 +46,11 @@ export default function BodyVitals() {
         .limit(1)
       if (workouts && workouts.length > 0) setWorkoutId(workouts[0].id)
 
-      const monday = getMondayOfWeek(new Date())
-      const sunday = getSundayOfWeek(monday)
-
-      const { data: weekLogs } = await supabase
-        .from('workout_logs')
-        .select('created_at, workout_id, generated_workout_id')
-        .eq('user_id', user.id)
-        .eq('completed', true)
-        .gte('created_at', monday.toISOString())
-        .lte('created_at', sunday.toISOString())
-
-      // Count unique sessions (date + workout_id combos) not individual set rows
-      const uniqueSessions = new Set(
-        (weekLogs || []).map((l: { created_at: string; workout_id?: string; generated_workout_id?: string }) =>
-          `${toLocalDateString(new Date(l.created_at))}__${l.workout_id ?? l.generated_workout_id ?? 'standalone'}`
-        )
-      )
-      setSessionsThisWeek(uniqueSessions.size)
-
-      const { data: allLogs } = await supabase
-        .from('workout_logs')
-        .select('created_at')
-        .eq('user_id', user.id)
-        .eq('completed', true)
-        .order('created_at', { ascending: false })
-
-      if (allLogs && allLogs.length > 0) {
-        const localDates = allLogs.map((l: { created_at: string }) =>
-          toLocalDateString(new Date(l.created_at))
-        )
-        setStreak(calcStreak(localDates))
+      // The same days feed the week's count and the streak.
+      const days = await readTrainedDays(supabase, user.id)
+      if (days) {
+        setSessionsThisWeek(trainedThisWeek(days, new Date()))
+        setStreak(weekStreak(days, new Date()))
       }
 
       setLoading(false)
@@ -90,7 +64,8 @@ export default function BodyVitals() {
   const streakDisplay = useCountUp(streak)
   const sessionsDisplay = useCountUp(sessionsThisWeek)
 
-  const streakPercent = Math.min((streak / 7) * 100, 100)
+  // Full at four weeks, a month of them.
+  const streakPercent = Math.min((streak / 4) * 100, 100)
   const sessionsPercent = Math.min((sessionsThisWeek / weeklyTarget) * 100, 100)
 
   if (loading) {
@@ -129,7 +104,7 @@ export default function BodyVitals() {
             color="hsl(16 80% 54%)"
             trackColor="hsl(240 5% 16%)"
             label={`${streakDisplay}`}
-            sublabel="days"
+            sublabel={streak === 1 ? 'week' : 'weeks'}
           />
           <div className="flex items-center gap-1 text-muted-foreground">
             <Flame size={10} strokeWidth={1.5} />
@@ -174,7 +149,7 @@ export default function BodyVitals() {
         <div className="p-3 bg-brand/8 border border-brand/20 rounded-lg flex items-center gap-2.5">
           <Dumbbell size={12} className="text-brand shrink-0" />
           <p className="text-xs text-brand lowercase font-medium">
-            The iron waits. First session starts the streak.
+            The iron waits. No sessions yet this week.
           </p>
         </div>
       ) : (
