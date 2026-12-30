@@ -24,7 +24,7 @@ export default function Schedule() {
   const router = useRouter()
   const [weekDays, setWeekDays] = useState<DayData[]>([])
   const [activeWorkout, setActiveWorkout] = useState<{ id: string; name: string; description?: string; exercises?: unknown[] } | null>(null)
-  const [streak, setStreak] = useState(0)
+  const [streak, setStreak] = useState<number | null>(null)
   const [weekVolume, setWeekVolume] = useState(0)
   const [weekSessions, setWeekSessions] = useState(0)
   const [loading, setLoading] = useState(true)
@@ -101,7 +101,7 @@ export default function Schedule() {
 
       // Streak
       const trained = await readTrainedDays(supabase, user.id)
-      setStreak(trained ? weekStreak(trained, new Date()) : 0)
+      setStreak(trained && weekStreak(trained, new Date()))
 
       // Active workout
       const activeId = localStorage.getItem('activeWorkoutId')
@@ -179,7 +179,7 @@ export default function Schedule() {
             <p className="text-[9px] font-display font-semibold text-gray-600 lowercase mb-1">Week streak</p>
             <div className="flex items-center justify-center gap-1">
               <Flame size={14} className="text-brand-text" />
-              <p className="font-display font-semibold text-2xl">{streak}</p>
+              <p className="font-display font-semibold text-2xl">{streak ?? '–'}</p>
             </div>
           </div>
           <div className="bg-card rounded-2xl p-4 border border-border text-center">

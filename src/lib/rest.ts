@@ -4,7 +4,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { localDay } from '../utils/day'
 import type { Slot } from './practice/types'
-import { findTrainingHabit } from './today'
+import { findTrainingHabit, isTrainingHabit } from './today'
 import { getMondayOfWeek } from './utils'
 
 export interface RestRow { date: string; mind_state: Record<string, unknown> | null }
@@ -49,22 +49,32 @@ export function weekStreak(days: Iterable<string>, now: Date): number {
  * read failed.
  */
 export async function readTrainedDays(supabase: SupabaseClient, userId: string): Promise<string[] | null> {
-  const [logs, stack] = await Promise.all([
+  const [logs, st] = await Promise.all([
     supabase.from('workout_logs').select('created_at').eq('user_id', userId).eq('completed', true).order('created_at', { ascending: false }),
-    supabase.from('practice_stack').select('practice_id, slot, removed_at, practice_practices(title)').eq('user_id', userId).order('position'),
+    supabase.from('practice_stack').select('practice_id, slot, added_at, removed_at, practice_practices(title)').eq('user_id', userId).order('position'),
   ])
-  if (logs.error || stack.error) return null
-  const habits = ((stack.data ?? []) as unknown as { practice_id: string; slot: Slot; removed_at: string | null; practice_practices: { title: string } | null }[])
-    .map(r => ({ practiceId: r.practice_id, slot: r.slot, title: r.practice_practices?.title ?? '', removedAt: r.removed_at }))
-  const box = theTrainingHabit(habits)
-  const ticks = box
-    ? await supabase.from('practice_checkins').select('created_at').eq('user_id', userId).eq('kind', 'habit_done').eq('ref_id', box.practiceId).order('created_at', { ascending: false })
+  if (logs.error || st.error) return null
+  const stack = ((st.data ?? []) as unknown as { practice_id: string; slot: Slot; added_at: string; removed_at: string | null; practice_practices: { title: string } | null }[])
+    .map(r => ({ practiceId: r.practice_id, slot: r.slot, title: r.practice_practices?.title ?? '', addedAt: r.added_at, removedAt: r.removed_at }))
+  const ids = [...new Set(stack.filter(isTrainingHabit).map(h => h.practiceId))]
+  const ticks = ids.length
+    ? await supabase.from('practice_checkins').select('ref_id, created_at').eq('user_id', userId).eq('kind', 'habit_done').in('ref_id', ids).order('created_at', { ascending: false })
     : { data: [], error: null }
   if (ticks.error) return null
-  return [...new Set([...(logs.data ?? []), ...(ticks.data ?? [])].map(r => localDay(new Date(r.created_at as string))))]
+  const day = (r: { created_at: string }) => localDay(new Date(r.created_at))
+  return [...new Set([
+    ...((logs.data ?? []) as { created_at: string }[]).map(day),
+    ...((ticks.data ?? []) as { ref_id: string; created_at: string }[]).filter(t => trainingHabitsOn(stack, day(t)).has(t.ref_id)).map(day),
+  ])]
 }
 
-/** The training habit of a whole stack: the one he runs now, else one he took out. */
-export function theTrainingHabit<T extends { slot: Slot; title: string; removedAt: string | null }>(stack: T[]): T | undefined {
-  return findTrainingHabit(stack.filter(s => !s.removedAt)) ?? findTrainingHabit(stack)
+/**
+ * The training habit as the stack was on that day, so changing it later does
+ * not rewrite the days before. Two only on the day one replaced the other.
+ */
+export function trainingHabitsOn(stack: { practiceId: string; title: string; slot: Slot; addedAt: string; removedAt: string | null }[], day: string): Set<string> {
+  const out = (s: { removedAt: string | null }) => (s.removedAt ? localDay(new Date(s.removedAt)) : null)
+  const there = stack.filter(s => localDay(new Date(s.addedAt)) <= day && (out(s) ?? day) >= day)
+  const picks = [findTrainingHabit(there), findTrainingHabit(there.filter(s => out(s) !== day)), findTrainingHabit(there.filter(s => out(s) === day))]
+  return new Set(picks.flatMap(h => (h ? [h.practiceId] : [])))
 }

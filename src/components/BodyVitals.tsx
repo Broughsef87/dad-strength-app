@@ -20,6 +20,8 @@ export default function BodyVitals() {
   const [loading, setLoading] = useState(true)
   const [sessionsThisWeek, setSessionsThisWeek] = useState(0)
   const [streak, setStreak] = useState(0)
+  /** The days did not load: say so, never show a 0 he did not earn. */
+  const [failed, setFailed] = useState(false)
   const [weeklyTarget, setWeeklyTarget] = useState(DEFAULT_WEEKLY_TARGET)
   const [workoutId, setWorkoutId] = useState<string | null>(null)
 
@@ -48,6 +50,7 @@ export default function BodyVitals() {
 
       // The same days feed the week's count and the streak.
       const days = await readTrainedDays(supabase, user.id)
+      setFailed(days === null)
       if (days) {
         setSessionsThisWeek(trainedThisWeek(days, new Date()))
         setStreak(weekStreak(days, new Date()))
@@ -103,7 +106,7 @@ export default function BodyVitals() {
             strokeWidth={6}
             color="hsl(16 80% 54%)"
             trackColor="hsl(240 5% 16%)"
-            label={`${streakDisplay}`}
+            label={failed ? '–' : `${streakDisplay}`}
             sublabel={streak === 1 ? 'week' : 'weeks'}
           />
           <div className="flex items-center gap-1 text-muted-foreground">
@@ -121,7 +124,7 @@ export default function BodyVitals() {
             strokeWidth={6}
             color={crushing ? 'hsl(142 76% 36%)' : onTrack ? 'hsl(48 96% 53%)' : 'hsl(16 80% 54%)'}
             trackColor="hsl(240 5% 16%)"
-            label={`${sessionsDisplay}/${weeklyTarget}`}
+            label={failed ? '–' : `${sessionsDisplay}/${weeklyTarget}`}
             sublabel="sessions"
           />
           <div className="flex items-center gap-1 text-muted-foreground">
@@ -131,7 +134,9 @@ export default function BodyVitals() {
         </div>
       </div>
 
-      {crushing ? (
+      {failed ? (
+        <p className="p-3 text-xs text-status-danger-ink" role="status">Could not load your week. Open this page again.</p>
+      ) : crushing ? (
         <div className="p-3 bg-status-good-fill/10 border border-status-good-fill/30 rounded-lg flex items-center gap-2.5">
           <CheckCircle size={12} className="text-status-good-ink shrink-0" />
           <p className="text-xs text-status-good-ink lowercase font-medium">

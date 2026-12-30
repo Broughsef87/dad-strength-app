@@ -8,7 +8,7 @@ import { readEntry } from './evening'
 import { readRecovery, RECOVERY_SINCE } from './recovery'
 import { FIXED_MORNING, type MorningPlan } from './morning'
 import { SLOTS, type Slot } from './practice/types'
-import { restDays, theTrainingHabit } from './rest'
+import { restDays, trainingHabitsOn } from './rest'
 
 /** A calendar month. `m` is 1 to 12. */
 export interface Month { y: number; m: number }
@@ -87,8 +87,9 @@ export function monthRows({ month, stack, ticks, sessions, days, hasProgram, now
     tickDays.set(t.ref_id, (tickDays.get(t.ref_id) ?? new Set()).add(localDay(new Date(t.created_at))))
   }
 
-  const box = theTrainingHabit(stack)?.practiceId
-  const resting = restDays(days, [...trained, ...called, ...(box ? tickDays.get(box) ?? [] : [])])
+  // The training habit is the one he had that day, so replacing it leaves past days as they were.
+  const boxes = new Map(keys.map(k => [k, trainingHabitsOn(stack, k)]))
+  const resting = restDays(days, [...trained, ...called, ...keys.filter(k => [...boxes.get(k)!].some(id => tickDays.get(id)?.has(k)))])
 
   // One row per habit, however many times it went in and out of the stack.
   const habits = new Map<string, StackSpan[]>()
@@ -101,7 +102,7 @@ export function monthRows({ month, stack, ticks, sessions, days, hasProgram, now
     // The day it came out is not held against it.
     const asked = (day: string) => spanDays.some(([a, b]) => day >= a && (b === null || day < b))
     const shown = live ?? spans[spans.length - 1]
-    const r = row(`habit:${id}`, shown.title, shown.slot, day => (ticked.has(day) ? 'done' : asked(day) ? (id === box && resting.has(day) ? 'rest' : 'open') : 'off'))
+    const r = row(`habit:${id}`, shown.title, shown.slot, day => (ticked.has(day) ? 'done' : asked(day) ? (boxes.get(day)!.has(id) && resting.has(day) ? 'rest' : 'open') : 'off'))
     // A habit he is not running shows only in a month where he did it.
     if (r.done > 0 || (live && r.marks.some(x => x !== 'off'))) habitRows.push({ ...r, added: shown.addedAt })
   }
@@ -155,10 +156,10 @@ export function yesterdayHabits(stack: StackSpan[], ticks: MonthInput['ticks'], 
  */
 export function yesterdayRest({ stack, ticks, sessions, days }: Pick<MonthInput, 'stack' | 'ticks' | 'sessions' | 'days'>, now: Date): { day: string; rest: boolean } | null {
   const day = localDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1))
-  const box = theTrainingHabit(stack)
-  if (!box || box.removedAt || localDay(new Date(box.addedAt)) > day) return null
+  const boxes = trainingHabitsOn(stack, day)
+  if (boxes.size === 0) return null
   const on = (r: { created_at: string }) => localDay(new Date(r.created_at)) === day
-  if (sessions.some(on) || ticks.some(t => t.ref_id === box.practiceId && on(t))) return null
+  if (sessions.some(on) || ticks.some(t => t.ref_id !== null && boxes.has(t.ref_id) && on(t))) return null
   return { day, rest: restDays(days, []).has(day) }
 }
 

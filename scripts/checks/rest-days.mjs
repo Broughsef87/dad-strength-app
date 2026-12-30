@@ -1,5 +1,6 @@
 // Rest days and the weekly streak (FOR-564). Its own file, so reverting the
 // feature does not take the check with it.
+import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import gridModule from '../../src/components/MonthGrid.tsx'
@@ -66,17 +67,37 @@ ok('training on a rest day wins over the mark', restDays([rest(1)], [d(1)]).size
 {
   const db = (tables, bad) => ({ from: (t) => {
     const f = []
-    const q = { select: () => q, order: () => q, eq: (k, v) => { f.push(r => r[k] === undefined || r[k] === v); return q },
+    const q = { select: () => q, order: () => q, in: (k, v) => { f.push(r => v.includes(r[k])); return q }, eq: (k, v) => { f.push(r => r[k] === undefined || r[k] === v); return q },
       then: (res) => res(t === bad ? { data: null, error: { message: 'x' } } : { data: (tables[t] ?? []).filter(r => f.every(x => x(r))), error: null }) }
     return q
   } })
   const tables = {
     workout_logs: [{ created_at: at(7, 23) }, { created_at: at(9) }],
-    practice_stack: [{ practice_id: 'box', slot: 'training', removed_at: null, practice_practices: { title: 'About 90 minutes, most days' } }, { practice_id: 'li', slot: 'training', removed_at: null, practice_practices: { title: 'Li app' } }],
+    practice_stack: [{ practice_id: 'box', slot: 'training', added_at: at(1), removed_at: null, practice_practices: { title: 'About 90 minutes, most days' } }, { practice_id: 'li', slot: 'training', added_at: at(1), removed_at: null, practice_practices: { title: 'Li app' } }],
     practice_checkins: [{ ref_id: 'box', created_at: at(9) }, { ref_id: 'box', created_at: at(10) }, { ref_id: 'li', created_at: at(11) }],
   }
   ok('sessions and the training box, once a day, on the local day', (await readTrainedDays(db(tables), 'u')).sort().join() === [d(7), d(9), d(10)].join())
+  // Codex: replacing the habit rewrote the weeks before it.
+  const habit = (id, from, to, title) => ({ practice_id: id, slot: 'training', added_at: at(from), removed_at: to && at(to), practice_practices: { title } })
+  const swap = {
+    practice_stack: [habit('new', 14, null, 'Lift weights'), habit('box', 1, 14, 'About 90 minutes, most days'), habit('li', 1, null, 'About 20 minutes')],
+    practice_checkins: [...[7, 9, 11, 13, 14].map(n => ({ ref_id: 'box', created_at: at(n) })), { ref_id: 'new', created_at: at(16) }, { ref_id: 'li', created_at: at(17) }],
+  }
+  const kept = await readTrainedDays(db(swap), 'u')
+  ok('replacing the training habit keeps the weeks before it', weekStreak(kept, now) === 1 && [...kept].sort().join() === [7, 9, 11, 13, 14, 16].map(d).join())
+  const stack = swap.practice_stack.map(r => ({ practiceId: r.practice_id, title: r.practice_practices.title, slot: r.slot, addedAt: r.added_at, removedAt: r.removed_at }))
+  const month = monthRows({ month: { y: 2026, m: 12 }, stack, ticks: swap.practice_checkins, sessions: [], days: [rest(8), rest(9), rest(15)], hasProgram: true, now })
+  const marks = (k) => month.find(r => r.key === k).marks
+  ok('and its rest days, on the habit he had then', marks('habit:box')[7] === 'rest' && marks('habit:box')[8] === 'done' && marks('habit:new')[14] === 'rest' && marks('habit:li')[7] === 'open')
   ok('a failed read is no answer, not a streak of 0', (await Promise.all(Object.keys(tables).map(t => readTrainedDays(db(tables, t), 'u')))).every(x => x === null))
+}
+
+// ── a failed read on screen ───────────────────────────────────────────────
+{
+  const src = (p) => readFileSync(new URL(`../../src/${p}`, import.meta.url), 'utf8')
+  const vitals = src('components/BodyVitals.tsx')
+  ok('Profile and the schedule show no number when the days did not load',
+    (vitals.match(/label=\{failed \? '–'/g) ?? []).length === 2 && vitals.includes('{failed ? (') && src('app/profile/page.tsx').includes("{stats.streak ?? '–'}") && src('app/schedule/page.tsx').includes("{streak ?? '–'}"))
 }
 
 console.log(`${checks - fails}/${checks} rest day checks passed`)
