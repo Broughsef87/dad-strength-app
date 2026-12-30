@@ -52,7 +52,8 @@ import { withoutSetPlan } from './setPlan'
 //
 // 13-week macro: Build W1-4 · Strength W5-8 · Peak W9-11 · deload W12 · test
 // W13 (power clean, bench, strict press; squats to a 3RM, optional). Every gym
-// day caps at 6 blocks. All loads are computed here — deterministic, never AI.
+// day is main lifts plus supersets, built to finish in about an hour (Andrew
+// 2026-12-29, FOR-559), and stays under the 6-block cap. All loads are computed here — deterministic, never AI.
 // ═══════════════════════════════════════════════════════════════════════════════
 
 interface MacroPos {
@@ -274,22 +275,23 @@ const SN: SlotMeso[] = [
   },
 ]
 
-// Monday — Back squat, MODERATE (ceiling 76).
+// Monday — Back squat, MODERATE (ceiling 81). Three sets, as the bench and
+// front squat are, so the day fits an hour (Andrew 2026-12-29, FOR-559).
 // Andrew 2026-12-06: no slow lowering anywhere ("all of this crazy slow
 // eccentric/lowering phase is starting to really wear on me"). The Build block
 // runs the plain lift at the old tempo weights. Andrew 2026-11-29: +5 points
 // across the macro.
 const BS: SlotMeso[] = [
-  { names: same('Back Squat'), sets: 4, reps: 5, pctStart: 68, pctStep: 2, note: 'Smooth down, smooth up, nothing grinds. Knee above 3/10 today: take 10% off.' },
-  { names: same('Pause Back Squat (2s)'), sets: 4, reps: 4, pctStart: 75, pctStep: 2, note: 'Two seconds in the hole, stay tight, stand. Knee above 3/10 today: take 10% off.' },
-  { names: same('Back Squat'), sets: 4, reps: 3, pctStart: 77, pctStep: 2, note: 'Capped at 81%. Crisp triples, nothing grinds.' },
+  { names: same('Back Squat'), sets: 3, reps: 5, pctStart: 68, pctStep: 2, note: 'Smooth down, smooth up, nothing grinds. Knee above 3/10 today: take 10% off.' },
+  { names: same('Pause Back Squat (2s)'), sets: 3, reps: 4, pctStart: 75, pctStep: 2, note: 'Two seconds in the hole, stay tight, stand. Knee above 3/10 today: take 10% off.' },
+  { names: same('Back Squat'), sets: 3, reps: 3, pctStart: 77, pctStep: 2, note: 'Capped at 81%. Crisp triples, nothing grinds.' },
 ]
 
 // Monday — Bench, heavy.
 const BENCH: SlotMeso[] = [
-  { names: same('Pause Bench Press (2s)'), sets: 4, reps: 5, pctStart: 72, pctStep: 2, note: 'Two seconds still on the chest, then press.' },
-  { names: same('Spoto Press'), sets: 4, reps: 4, pctStart: 78, pctStep: 2, note: 'Stop an inch off the chest, hold, press.' },
-  { names: same('Bench Press'), sets: 4, reps: 2, pctStart: 84, pctStep: 2 },
+  { names: same('Pause Bench Press (2s)'), sets: 3, reps: 5, pctStart: 72, pctStep: 2, note: 'Two seconds still on the chest, then press.' },
+  { names: same('Spoto Press'), sets: 3, reps: 4, pctStart: 78, pctStep: 2, note: 'Stop an inch off the chest, hold, press.' },
+  { names: same('Bench Press'), sets: 3, reps: 2, pctStart: 84, pctStep: 2 },
 ]
 
 // Wednesday — Push press, off the clean (press strength, as it always was).
@@ -319,8 +321,8 @@ const CL: SlotMeso[] = [
 
 // Friday — Front squat, MODERATE (ceiling 76). Front squats help his knee.
 const FS: SlotMeso[] = [
-  { names: same('Pause Front Squat (2s)'), sets: 4, reps: 4, pctStart: 66, pctStep: 2, note: 'Two seconds in the hole, elbows high. Knee above 3/10 today: take 10% off.' },
-  { names: same('Front Squat'), sets: 4, reps: 3, pctStart: 65, pctStep: 2, note: 'Elbows high, smooth down, smooth up. Knee above 3/10 today: take 10% off.' },
+  { names: same('Pause Front Squat (2s)'), sets: 3, reps: 4, pctStart: 66, pctStep: 2, note: 'Two seconds in the hole, elbows high. Knee above 3/10 today: take 10% off.' },
+  { names: same('Front Squat'), sets: 3, reps: 3, pctStart: 65, pctStep: 2, note: 'Elbows high, smooth down, smooth up. Knee above 3/10 today: take 10% off.' },
   { names: same('Front Squat'), sets: 3, reps: 3, pctStart: 72, pctStep: 2, note: 'Capped at 76%. Crisp triples.' },
 ]
 
@@ -333,8 +335,6 @@ const OHP: SlotMeso[] = [
   { names: same('Overhead Press'), sets: 4, reps: 2, pctStart: 83, pctStep: 1.5, note: 'Strict, no leg drive, glutes tight.' },
 ]
 
-// Accessories (Andrew 2026-11-29): no weekly rotation. Monday's change once
-// a block (Build, Strength, Peak); everything else stays put all macro.
 // Accessories (Andrew 2026-11-29): a new exercise every block, the same one
 // all block, RPE climbing through it (accessoryRpe).
 const per = (a: string, b: string, c: string): Four<string>[] => [same(a), same(b), same(c)]
@@ -346,8 +346,7 @@ const PRESS_W = per('Incline DB Press', 'DB Bench Press', 'Landmine Press')
 const SHOULDER_W = per('Face Pull', 'Rear Delt Fly', 'Rear Delt DB Row')
 const ARMS = per('Overhead Triceps Extension', 'Skull Crusher', 'Rope Pushdown')
 const HIP = per('Hip Thrust', 'B-Stance Hip Thrust', 'Single-Leg Hip Thrust')
-const LOW_BACK = per('45° Back Extension', 'Reverse Hyper', 'Good Morning')
-// Andrew 2026-11-29: dips go where there is room — Friday, the shortest day.
+// Andrew 2026-11-29: dips go where there is room — Friday.
 const DIP = per('Weighted Dip', 'Weighted Dip, Pause at Bottom', 'Weighted Dip')
 const TRUNK = per('Ab Wheel Rollout', 'Hanging Leg Raise', 'Landmine Rotation')
 // Saturday (FOR-407): a new pick each block, kept inside the family Andrew
@@ -366,6 +365,16 @@ const ROW: SlotMeso[] = [
   { names: same('Pendlay Row'), sets: 4, reps: 6, pctStart: 72, pctStep: 2, note: 'Dead stop on the floor every rep. Explode up, flat back.' },
   { names: same('Barbell Row'), sets: 4, reps: 5, pctStart: 78, pctStep: 2, note: 'Strict, a little body English at most.' },
 ]
+
+/**
+ * Rest after a superset round (Andrew 2026-12-29, FOR-559): accessories are
+ * paired and rest 60 seconds a round, so a gym day finishes in about an hour.
+ * Main lifts carry no number and keep the page's two minutes.
+ */
+const PAIR_REST_SECONDS = 60
+function pair(id: string, a: LiftPrescription, b: LiftPrescription): LiftPrescription[] {
+  return [a, b].map((i) => ({ ...i, superset: id, restSeconds: PAIR_REST_SECONDS }))
+}
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // THURSDAY — sprint-return ladder + engine
@@ -554,27 +563,27 @@ function buildDay(weekNumber: number, dayNumber: number, maxes: Record<string, n
     case 1:
       return {
         dayNumber, dayName: 'Snatch + Back Squat + Bench', dayType: 'gym',
-        sessionIntent: pos.isDeload ? 'Deload — light, fast, out feeling fresh.' : 'Snatch first while fresh, then the back squat, bench and hamstrings.',
+        sessionIntent: pos.isDeload ? 'Deload — light, fast, out feeling fresh.' : 'Snatch first while fresh, then the back squat, bench and one hinge.',
         items: deload([
           lift('sn_top', SN[m], 'snatch'),
           lift('back_squat_heavy', BS[m], 'back_squat', BACK_SQUAT_CEILING, undefined, CHART),
           lift('bench_heavy', BENCH[m], 'bench', undefined, undefined, CHART),
           rotating('acc_hinge', HINGE[m], w, 3, 8, 'Hips back, flat back, feel the hamstrings.', r),
-          rotating('acc_ham', HAM[m], w, 3, 10, undefined, r),
-          rotating('acc_lateral', LATERAL[m], w, 3, 12, undefined, r),
         ]),
       }
     case 3:
       return {
         dayNumber, dayName: 'Push Press + Upper', dayType: 'gym',
-        sessionIntent: pos.isDeload ? 'Deload — light presses, out quick.' : 'Push press and a heavy barbell row, then pull-ups, a press, shoulders and arms.',
+        sessionIntent: pos.isDeload ? 'Deload — light presses, out quick.' : 'Push press and a heavy barbell row, then two supersets: pull-ups with a press, shoulders with triceps.',
         items: deload([
           lift('push_press', PP[m], 'clean_jerk', undefined, undefined, PUSH_PRESS_CHART),
           lift('bb_row', ROW[m], 'barbell_row', undefined, undefined, CHART),
-          rotating('acc_wpu', PULLUP[m], w, 4, 6, 'Add load when every rep is crisp. Log added lbs as the weight.', r),
-          rotating('db_incline', PRESS_W[m], w, 3, 10, undefined, r),
-          rotating('acc_shoulder', SHOULDER_W[m], w, 3, 15, undefined, r),
-          rotating('acc_arms', ARMS[m], w, 3, 10, undefined, r),
+          ...pair('wed_pull_press',
+            rotating('acc_wpu', PULLUP[m], w, 3, 6, 'Add load when every rep is crisp. Log added lbs as the weight.', r),
+            rotating('db_incline', PRESS_W[m], w, 3, 10, undefined, r)),
+          ...pair('wed_delts_arms',
+            rotating('acc_shoulder', SHOULDER_W[m], w, 3, 15, undefined, r),
+            rotating('acc_arms', ARMS[m], w, 3, 10, undefined, r)),
         ]),
       }
     case 4:
@@ -582,14 +591,16 @@ function buildDay(weekNumber: number, dayNumber: number, maxes: Record<string, n
     case 5:
       return {
         dayNumber, dayName: 'Clean + Front Squat', dayType: 'gym',
-        sessionIntent: pos.isDeload ? 'Deload — a few crisp cleans, nothing else heavy.' : 'Cleans first, then a moderate front squat, hips, low back, dips and trunk.',
+        sessionIntent: pos.isDeload ? 'Deload — a few crisp cleans, nothing else heavy.' : 'Cleans first, then a moderate front squat, then two supersets: dips with leg curls, hips with trunk.',
         items: deload([
           lift('cl_top', CL[m], 'clean_jerk'),
           lift('front_squat', FS[m], 'front_squat', SQUAT_CEILING, undefined, CHART),
-          rotating('acc_hip', HIP[m], w, 3, 8, undefined, r),
-          rotating('acc_lowback', LOW_BACK[m], w, 3, 12, undefined, r),
-          rotating('acc_dip', DIP[m], w, 3, 8, undefined, r),
-          rotating('acc_trunk', TRUNK[m], w, 3, 10, undefined, r),
+          ...pair('fri_dip_ham',
+            rotating('acc_dip', DIP[m], w, 3, 8, undefined, r),
+            rotating('acc_ham', HAM[m], w, 3, 10, undefined, r)),
+          ...pair('fri_hip_trunk',
+            rotating('acc_hip', HIP[m], w, 3, 8, undefined, r),
+            rotating('acc_trunk', TRUNK[m], w, 3, 10, undefined, r)),
         ]),
       }
     case 6:
@@ -598,15 +609,18 @@ function buildDay(weekNumber: number, dayNumber: number, maxes: Record<string, n
       // He picked cable rows over chest-supported DB rows for the range.
       return {
         dayNumber, dayName: 'Press + Pump', dayType: 'gym',
-        sessionIntent: pos.isDeload ? 'Deload — move, don\'t grind.' : 'Strict press, then pump work: incline DB press, cable row, laterals, rear delts, arms.',
+        sessionIntent: pos.isDeload ? 'Deload — move, don\'t grind.' : 'Strict press, then three supersets: incline press with cable row, laterals with rear delts, curls with pushdowns.',
         items: deload([
           lift('ohp_press', OHP[m], 'ohp', undefined, { shortDay: true }, PRESS_CHART),
-          rotating('sat_incline_db', SAT_INCLINE[m], w, 3, 10, undefined, r),
-          { ...rotating('sat_cable_row', CABLE_ROW[m], w, 3, 10, 'Full stretch forward, pull to the stomach.', r), shortDay: true },
-          rotating('sat_lateral', LATERAL[m], w, 3, 15, undefined, r),
-          rotating('acc_rear_delt', REAR_DELT[m], w, 3, 15, undefined, r),
-          { ...rotating('sat_curl', CURL[m], w, 3, 12, undefined, r), superset: 'sat_arms' },
-          { ...rotating('sat_pushdown', PUSHDOWN[m], w, 3, 12, undefined, r), superset: 'sat_arms' },
+          ...pair('sat_press_row',
+            rotating('sat_incline_db', SAT_INCLINE[m], w, 3, 10, undefined, r),
+            { ...rotating('sat_cable_row', CABLE_ROW[m], w, 3, 10, 'Full stretch forward, pull to the stomach.', r), shortDay: true }),
+          ...pair('sat_delts',
+            rotating('sat_lateral', LATERAL[m], w, 3, 15, undefined, r),
+            rotating('acc_rear_delt', REAR_DELT[m], w, 3, 15, undefined, r)),
+          ...pair('sat_arms',
+            rotating('sat_curl', CURL[m], w, 3, 12, undefined, r),
+            rotating('sat_pushdown', PUSHDOWN[m], w, 3, 12, undefined, r)),
         ]),
       }
     case 2:
@@ -623,7 +637,7 @@ export const hybridPower: ProgramConfig = {
   name: 'Power Dad',
   tagline: 'Athletic power · sprint return · knees first',
   description:
-    'Built to make you a faster, leaner, more powerful athlete without wrecking your knees. Four gym days: snatch, moderate back squat and heavy bench on Monday; push press, a heavy barbell row and upper on Wednesday; cleans and a moderate front squat on Friday; on Saturday a strict press and lighter pump work for the upper body, with no deadlift. Thursday brings sprinting and jumping back on a slow, level-by-level ramp, then 15 minutes of low-impact engine. Each main lift runs one variation per block (pauses, Spoto, 1¼ reps, Z-press), then the lift itself in the peak block; The Friday cleans run as complexes. Five days a week, 6 blocks max per gym day. 13-week macro: build, strength, peak, deload week 12, test week 13.',
+    'Built to make you a faster, leaner, more powerful athlete without wrecking your knees. Four gym days: snatch, moderate back squat and heavy bench on Monday; push press, a heavy barbell row and upper on Wednesday; cleans and a moderate front squat on Friday; on Saturday a strict press and lighter pump work for the upper body, with no deadlift. Thursday brings sprinting and jumping back on a slow, level-by-level ramp, then 15 minutes of low-impact engine. Each main lift runs one variation per block (pauses, Spoto, Z-press), then the lift itself in the peak block. The Friday cleans run as complexes. Accessories run as supersets, so a gym day takes about an hour. Five days a week. 13-week macro: build, strength, peak, deload week 12, test week 13.',
   daysPerWeek: 5,
   gymDayNumbers: [1, 3, 5, 6],
   macroWeeks: 13,

@@ -59,6 +59,7 @@ export interface LiftPrescription {
   appliedAdjustmentPct?: number // autoreg delta baked into `percent` (display)
   note?: string            // "1+1 — one clean, one jerk" / "90s rest"
   superset?: string        // items sharing this id (and adjacent in the day) render linked
+  restSeconds?: number     // rest after a round of this superset; absent = the page's default
   subbedFrom?: string      // set client-side when a user substitution renamed this item
   /**
    * Kept on a time-constrained day. When any lift in a day carries it, the

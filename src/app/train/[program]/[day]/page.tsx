@@ -40,6 +40,7 @@ import { withSetCount } from '../../../../lib/programs/setPlan'
 import { BAR, plateString } from '../../../../lib/plates'
 import { TIME_CONSTRAINED_MAX_SETS } from '../../../../lib/programs/timeConstrained'
 import { RECORDED, isRecorded, isTrained, samePlan, serialWriter, sessionPlan } from '../../../../lib/programs/sessionPlan'
+import { REST_SECONDS, restAfterSet } from '../../../../lib/programs/rest'
 import { editSets, sessionWriter, setEntries, setLog, setRows, type SessionLogRow, type SessionWriter, type SetEntry } from '../../../../lib/programs/sessionLogs'
 import { saveSessionSet } from '../../../../lib/setVersion'
 import type { ProgramConfig } from '../../../../lib/programs/types'
@@ -394,22 +395,26 @@ function restBeep() {
   } catch { /* audio blocked — the visual countdown still works */ }
 }
 
-const REST_SECONDS = 120
-
-function RestTimer({ trigger }: { trigger: number }) {
+function RestTimer({ trigger, seconds }: { trigger: number; seconds: number }) {
   const [remaining, setRemaining] = useState(0)
   const [active, setActive] = useState(false)
   const endRef = useRef(0)
   const beeped = useRef(false)
+  // The done state hides itself after a moment. A new rest, or more time, cancels that.
+  const hide = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(hide.current), [])
 
   // Each set-log bumps `trigger` → (re)start the countdown.
   useEffect(() => {
     if (trigger === 0) return
-    endRef.current = Date.now() + REST_SECONDS * 1000
+    clearTimeout(hide.current)
+    // Mid-round of a superset: the next exercise is the rest.
+    if (seconds === 0) { setActive(false); return }
+    endRef.current = Date.now() + seconds * 1000
     beeped.current = false
-    setRemaining(REST_SECONDS)
+    setRemaining(seconds)
     setActive(true)
-  }, [trigger])
+  }, [trigger, seconds])
 
   useEffect(() => {
     if (!active) return
@@ -420,7 +425,7 @@ function RestTimer({ trigger }: { trigger: number }) {
         beeped.current = true
         restBeep()
         try { navigator.vibrate?.([120, 60, 120]) } catch { /* unsupported */ }
-        setTimeout(() => setActive(false), 2600)
+        hide.current = setTimeout(() => setActive(false), 2600)
       }
     }, 250)
     return () => clearInterval(t)
@@ -430,7 +435,7 @@ function RestTimer({ trigger }: { trigger: number }) {
   const done = remaining <= 0
   const mm = Math.floor(remaining / 60)
   const ss = remaining % 60
-  const pct = Math.max(0, Math.min(100, (remaining / REST_SECONDS) * 100))
+  const pct = Math.max(0, Math.min(100, (remaining / Math.max(1, seconds)) * 100))
 
   return (
     <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[80] w-[calc(100%-2rem)] max-w-sm panel-mount">
@@ -442,7 +447,7 @@ function RestTimer({ trigger }: { trigger: number }) {
           </div>
           <span className="stat-num text-2xl tabular-nums text-foreground">{String(mm).padStart(2, '0')}:{String(ss).padStart(2, '0')}</span>
           <div className="flex items-center gap-1.5 shrink-0">
-            <button onClick={() => { endRef.current += 30_000; setRemaining(r => r + 30); beeped.current = false }}
+            <button onClick={() => { clearTimeout(hide.current); endRef.current += 30_000; setRemaining(r => r + 30); beeped.current = false }}
               className="border border-border/70 text-[10px] font-semibold lowercase text-muted-foreground hover:text-foreground px-2 py-1.5 transition-colors">+0:30</button>
             <button onClick={() => setActive(false)}
               className="border border-brand/50 text-[10px] font-semibold lowercase text-brand hover:bg-brand/10 px-2 py-1.5 transition-colors">Skip</button>
@@ -1262,7 +1267,8 @@ export default function TrainingDayPage() {
   const loggedCount = useRef(0)
   const [liftHistory, setLiftHistory] = useState<LiftHistory>({})
   const [logWriteError, setLogWriteError] = useState<string | null>(null)
-  const [restTrigger, setRestTrigger] = useState(0)
+  const [rest, setRest] = useState({ trigger: 0, seconds: REST_SECONDS })
+  const startRest = (seconds: number) => setRest(r => ({ trigger: r.trigger + 1, seconds }))
   const [overrides, setOverrides] = useState<SessionOverrides>({})
   const [showAddExercise, setShowAddExercise] = useState(false)
   // PR tracking: all-time completed sets per exercise name → records detection.
@@ -2223,7 +2229,8 @@ export default function TrainingDayPage() {
               {item.kind === 'lift' && (
                 <LiftCard item={item} index={i} initialLogs={logsFor(item)} onLog={sets => logLiftSets(item, sets)} onSwap={swapFor(item)} history={liftHistory[item.slot]?.filter(h => h.name === item.name)}
                   onSetComplete={entry => {
-                    setRestTrigger(t => t + 1)
+                    startRest(restAfterSet(plan.items, item, entry.setIndex + 1, (p, n) =>
+                      setLog(p, logsFor(p), n)?.completed === true))
                     // A classic lift waits for its lights: a miss is not a PR.
                     if (!usesLights(item.slot, item.name, item.maxKey)) checkPR(item, entry)
                   }}
@@ -2231,7 +2238,7 @@ export default function TrainingDayPage() {
                   onSetCountChange={n => void changeSetCount(item, n)} onRemove={() => removeExercise(item)} />
               )}
               {item.kind === 'plyo' && (
-                <PlyoCard item={item} index={i} initialLogs={logsFor(item)} onLog={(sets, n) => logPlyoSets(item, sets, n)} onSwap={swapFor(item)} onSetComplete={() => setRestTrigger(t => t + 1)}
+                <PlyoCard item={item} index={i} initialLogs={logsFor(item)} onLog={(sets, n) => logPlyoSets(item, sets, n)} onSwap={swapFor(item)} onSetComplete={() => startRest(REST_SECONDS)}
                   onSetCountChange={n => void changeSetCount(item, n)} onRemove={() => removeExercise(item)} />
               )}
               {item.kind === 'metcon' && (
@@ -2345,7 +2352,7 @@ export default function TrainingDayPage() {
         </div>
       )}
 
-      <RestTimer trigger={restTrigger} />
+      <RestTimer trigger={rest.trigger} seconds={rest.seconds} />
     </div>
   )
 }
