@@ -26,6 +26,9 @@ import DailyObjectivesCard from './DailyObjectivesCard'
 import AddHabit from './AddHabit'
 import RecoveryProtocol from './RecoveryProtocol'
 import TonightDinner, { useTonight } from './fuel/TonightDinner'
+import { patchCheckin } from '../lib/checkins'
+import { restDays, type RestRow } from '../lib/rest'
+import { localDay as dayKey } from '../utils/day'
 import { useSubscription } from '../contexts/SubscriptionContext'
 import { SLOTS, SLOT_LABEL as SLOT_NAMES, type Slot } from '../lib/practice/types'
 import { todayGroups, localMidnightIso, localDay, ringArcs, nowSlot, weekStrip, weekStartIso, trialDay, findTrainingHabit, type TodayHabit, type RingArc } from '../lib/today'
@@ -55,11 +58,11 @@ const SLOT_LABEL: Record<Slot | 'anytime', string> = {
   ...SLOT_NAMES, anytime: 'anytime',
 }
 
-/** The tick: a 24px ring, filled ink-on-brand when done. The row around it is the 48px target. */
-function Tick({ on }: { on: boolean }) {
+/** The tick: a 24px ring, filled ink-on-brand when done, with a dash on a rest day. The row around it is the 48px target. */
+function Tick({ on, rest = false }: { on: boolean; rest?: boolean }) {
   return on
     ? <span aria-hidden className="h-6 w-6 shrink-0 rounded-full bg-brand text-brand-ink flex items-center justify-center"><Check size={14} strokeWidth={3} /></span>
-    : <span aria-hidden className="h-6 w-6 shrink-0 rounded-full border-[1.5px] border-muted-foreground" />
+    : <span aria-hidden className="h-6 w-6 shrink-0 rounded-full border-[1.5px] border-muted-foreground flex items-center justify-center">{rest && <span className="h-[2px] w-2.5 rounded-full bg-muted-foreground" />}</span>
 }
 
 const GLYPH: Record<Slot | 'anytime', typeof Sunrise> = {
@@ -104,11 +107,14 @@ function DayRing({ arcs, pct }: { arcs: RingArc[]; pct: number }) {
   )
 }
 
-/** Seven dots, oldest first: volt where that day's check-in landed, today outlined until done. */
-function WeekDots({ days }: { days: boolean[] }) {
+/** Seven dots, oldest first: volt where that day's check-in landed, a dash on a rest day, today outlined until done. */
+function WeekDots({ days, rest = [] }: { days: boolean[]; rest?: boolean[] }) {
+  const rests = rest.filter(Boolean).length
   return (
-    <span className="flex gap-1 shrink-0" aria-label={`${days.filter(Boolean).length} of the last 7 days`} data-check="week-dots">
-      {days.map((on, i) => (
+    <span className="flex gap-1 shrink-0" aria-label={`${days.filter(Boolean).length} of the last 7 days${rests ? `, ${rests} rest` : ''}`} data-check="week-dots">
+      {days.map((on, i) => rest[i] ? (
+        <span key={i} aria-hidden data-rest className="h-[7px] w-[7px] flex items-center"><span className="h-[2px] w-full rounded-full bg-muted-foreground" /></span>
+      ) : (
         <span key={i} aria-hidden className={`h-[7px] w-[7px] rounded-full ${on ? 'bg-brand border border-brand-text' : i === 6 ? 'border-2 border-muted-foreground' : 'border border-muted-foreground'}`} />
       ))}
     </span>
@@ -129,6 +135,9 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
   /** Past check-ins per habit for the week strip (today's dot comes from doneIds). */
   const [week, setWeek] = useState<Map<string, string[]>>(new Map())
   const [completions, setCompletions] = useState<Completion[] | null>(null)
+  /** The last 7 days' rows, for the rest marks, and the days of that week with a session. */
+  const [restRows, setRestRows] = useState<RestRow[]>([])
+  const [sessionDays, setSessionDays] = useState<string[]>([])
   const trainedToday = !!completions?.length
   const audible = completions?.find(isAudible)
   /** Groups he opened after they folded as done. */
@@ -161,14 +170,17 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
       const { data: { user } } = await supabase.auth.getUser()
       if (!user) return
       const day = localMidnightIso(new Date())
-      const [st, ck, wk, tr] = await Promise.all([
+      const [st, ck, wk, tr, rd] = await Promise.all([
         supabase.from('practice_stack').select('practice_id, slot, added_at, practice_practices(title, what, how_long, status)').is('removed_at', null).order('position'),
         supabase.from('practice_checkins').select('ref_id').eq('kind', 'habit_done').gte('created_at', day),
         supabase.from('practice_checkins').select('ref_id, created_at').eq('kind', 'habit_done').gte('created_at', weekStartIso(new Date())).lt('created_at', day),
-        supabase.from('ares_session_logs').select('id, notes, log_type, created_at').eq('user_id', user.id).eq('log_type', 'session_complete').gte('created_at', day).order('created_at', { ascending: false }),
+        supabase.from('ares_session_logs').select('id, notes, log_type, created_at').eq('user_id', user.id).eq('log_type', 'session_complete').gte('created_at', weekStartIso(new Date())).order('created_at', { ascending: false }),
+        supabase.from('daily_checkins').select('date, mind_state').eq('user_id', user.id).gte('date', dayKey(new Date(weekStartIso(new Date())))),
       ])
-      setCompletions(tr.error ? null : tr.data ?? [])
-      if (tr.error) setHabitsFailed(true)
+      setCompletions(tr.error ? null : ((tr.data ?? []) as Completion[]).filter(r => Date.parse(r.created_at) >= Date.parse(day)))
+      if (tr.error || rd.error) setHabitsFailed(true)
+      if (!tr.error) setSessionDays(((tr.data ?? []) as Completion[]).map(r => dayKey(new Date(r.created_at))))
+      if (!rd.error) setRestRows((rd.data ?? []) as RestRow[])
       if (st.error || ck.error) { setHabitsFailed(true); return }
       setHabits(((st.data ?? []) as unknown as { practice_id: string; slot: Slot; added_at: string | null; practice_practices: { title: string; what: string | null; how_long: string | null; status: string | null } | null }[])
         // A kept habit is past its trial, whatever day it is (Codex r1 P2).
@@ -246,10 +258,36 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
     } finally { setBusy(null) }
   }
 
+  // Marks today as a rest day, or takes the mark back.
+  const toggleRest = async (h: TodayHabit, rest: boolean) => {
+    if (busy) return
+    if (loadedFor !== localMidnightIso(new Date())) { setTickError('A new day started. Your list is fresh now.'); await load(); return }
+    const date = dayKey(new Date())
+    setBusy(h.practiceId)
+    setTickError(null)
+    const landed = await patchCheckin('mind_state', date, [{ path: ['restDay'], value: rest }]) === 'landed'
+    setBusy(null)
+    if (!landed) { setTickError('That did not save. Tap it again.'); return }
+    setRestRows(rs => [...rs.filter(r => r.date !== date), { date, mind_state: { ...rs.find(r => r.date === date)?.mind_state, restDay: rest } }])
+    // With the rest of the group done this folds it, and the way back would go with it.
+    if (rest) setUnfolded(u => new Set(u).add(h.slot))
+    onDayChanged()
+  }
+
   const tonight = useTonight(isPro, localMidnightIso(now))
   const groups = todayGroups(habits, { training: trainingLine !== null, evening: tonight !== null })
   const current = nowSlot(now.getHours())
   const TRIAL = PRACTICE_DEFAULTS.trialDays
+
+  const trainingHabit = findTrainingHabit(habits)
+  const today = dayKey(now)
+  // Checking the box or finishing a session wins over the rest mark.
+  const resting = restDays(restRows, [
+    ...sessionDays,
+    ...(trainingHabit ? (week.get(trainingHabit.practiceId) ?? []).map(c => dayKey(new Date(c))) : []),
+    ...(trainingHabit && doneIds.has(trainingHabit.practiceId) ? [today] : []),
+  ])
+  const restToday = !!trainingHabit && resting.has(today)
 
   // What each group holds and how much of it is done: the ring, the numeral
   // and the folds all read this one tally.
@@ -258,6 +296,8 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
     const g = groups[slot]
     if (!g.show) continue
     let total = g.habits.length, done = g.habits.filter(h => doneIds.has(h.practiceId)).length
+    // Training is not asked of a rest day.
+    if (restToday && slot === trainingHabit?.slot) total--
     // The blocks count while their record is read, so the group cannot fold
     // as done before it has been read.
     if (slot === 'morning') { total += progress?.total ?? FIXED_MORNING.steps.length; done += progress?.done ?? 0 }
@@ -275,7 +315,6 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
 
   // One home for recovery: under the training box when he has one, else under
   // the session card once the workout is done.
-  const trainingHabit = findTrainingHabit(habits)
   // Training done, by the box, a finish or an audible, folds the session card to one line, and a folded Midday puts
   // it away. Not done, it always shows: other habits done must not hide his workout.
   const sessionDone = trainedToday || (!!trainingHabit && doneIds.has(trainingHabit.practiceId))
@@ -293,11 +332,14 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
     const on = doneIds.has(h.practiceId)
     const days = weekStrip(week.get(h.practiceId) ?? [], now)
     days[6] = on
+    const isBox = h.practiceId === trainingHabit?.practiceId
+    const rest = isBox && restToday
+    const restWeek = isBox ? days.map((_, i) => resting.has(dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6 + i)))) : undefined
     const trial = h.addedAt ? trialDay(h.addedAt, now, TRIAL) : null
     // A typed habit's practice is its title: say it once.
     const what = h.what === h.title ? null : h.what
     // Title plus one short line; the full practice opens under the row (Andrew 12-15).
-    const short = trial !== null ? `trying · day ${trial} of ${TRIAL}` : (h.howLong || what || '')
+    const short = rest ? 'rest day' : trial !== null ? `trying · day ${trial} of ${TRIAL}` : (h.howLong || what || '')
     const full = [what, h.howLong].filter(Boolean).join(' · ')
     const open = openHabits.has(h.practiceId)
     return (
@@ -305,14 +347,20 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
         <div className="flex items-center">
           <button type="button" onClick={() => tick(h)} disabled={busy !== null} aria-pressed={on}
             className="flex-1 min-w-0 min-h-12 pl-3 pr-2 py-2 flex items-center gap-3 text-left disabled:saturate-[.15]">
-            <Tick on={on} />
+            <Tick on={on} rest={rest} />
             <span className="flex-1 min-w-0">
-              <span className={`block text-sm leading-snug line-clamp-2 ${on ? 'line-through text-muted-foreground' : 'text-foreground'}`}>{h.title}</span>
-              {short && <span className={`block text-[12px] text-muted-foreground truncate ${trial !== null ? 'font-mono' : ''}`}>{short}</span>}
+              <span className={`block text-sm leading-snug line-clamp-2 ${on ? 'line-through text-muted-foreground' : rest ? 'text-muted-foreground' : 'text-foreground'}`}>{h.title}</span>
+              {short && <span className={`block text-[12px] text-muted-foreground truncate ${trial !== null && !rest ? 'font-mono' : ''}`}>{short}</span>}
               {/* Under the text, so a 320px screen keeps the title readable (Codex). */}
-              <span className="block mt-1.5"><WeekDots days={days} /></span>
+              <span className="block mt-1.5"><WeekDots days={days} rest={restWeek} /></span>
             </span>
           </button>
+          {isBox && !on && !trainedToday && (
+            <button type="button" disabled={busy !== null} onClick={() => void toggleRest(h, !rest)} data-check="rest-day"
+              className={`min-h-11 px-3 shrink-0 rounded-full border text-[12px] disabled:saturate-[.15] ${rest ? 'bg-muted border-muted-foreground text-foreground font-medium' : 'border-border bg-card text-foreground'}`}>
+              {rest ? 'undo rest' : 'rest day'}
+            </button>
+          )}
           {full ? (
             <button type="button" aria-expanded={open} aria-label={open ? 'Hide details' : 'Show details'} data-check="habit-more"
               onClick={() => setOpenHabits(o => { const n = new Set(o); if (n.has(h.practiceId)) n.delete(h.practiceId); else n.add(h.practiceId); return n })}
@@ -322,7 +370,7 @@ const TodayCard = forwardRef<HTMLDivElement, Props>(function TodayCard(
           ) : <span className="w-3 shrink-0" />}
         </div>
         {open && full && <p className="pl-12 pr-4 pb-3 text-[12px] leading-relaxed text-muted-foreground">{full}</p>}
-        {on && h.practiceId === trainingHabit?.practiceId && recovery()}
+        {on && isBox && recovery()}
       </li>
     )
   }

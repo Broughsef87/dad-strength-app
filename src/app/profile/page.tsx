@@ -12,6 +12,7 @@ import BottomNav from '../../components/BottomNav'
 import DadOfMonth from '../../components/DadOfMonth'
 import { useSubscription } from '../../contexts/SubscriptionContext'
 import UpgradeModal from '../../components/UpgradeModal'
+import { readTrainedDays, weekStreak, STREAK_MIN } from '../../lib/rest'
 import BodyVitals from '../../components/BodyVitals';
 
 export default function Profile() {
@@ -21,7 +22,7 @@ export default function Profile() {
   const [showUpgrade, setShowUpgrade] = useState(false)
 
   const [user, setUser] = useState<{ id: string; email?: string } | null>(null)
-  const [stats, setStats] = useState({ totalSessions: 0, totalVolume: 0, topLift: '', streak: 0 })
+  const [stats, setStats] = useState({ totalSessions: 0, totalVolume: 0, topLift: '', streak: null as number | null })
   const [programName, setProgramName] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [displayName, setDisplayName] = useState('')
@@ -43,11 +44,11 @@ export default function Profile() {
 
       setDisplayName(profile?.display_name || data.user.email?.split('@')[0] || 'Dad')
 
-      // Session days + streak come from the workout_logs streak shims (one
-      // row per completed session). Volume and top lift come from
+      // Session days come from the workout_logs shims (one row per completed
+      // session). The streak is weeks trained (src/lib/rest.ts). Volume and top lift come from
       // ares_session_logs — the shims are always 0 lbs × 0 reps, so summing
       // workout_logs here reported 0 volume forever.
-      const [{ data: logs }, { data: sets }] = await Promise.all([
+      const [{ data: logs }, { data: sets }, trained] = await Promise.all([
         supabase
           .from('workout_logs')
           .select('created_at')
@@ -59,6 +60,7 @@ export default function Profile() {
           .select('block_name, weight_lbs, reps, log_type, completed')
           .eq('user_id', data.user.id)
           .eq('log_type', 'strength_set'),
+        readTrainedDays(supabase, data.user.id),
       ])
 
       if (logs) {
@@ -78,20 +80,11 @@ export default function Profile() {
           null
         )
 
-        const days: string[] = Array.from(uniqueDays)
-        let streak = 0
-        const today = new Date(); today.setHours(0, 0, 0, 0)
-        for (let i = 0; i < days.length; i++) {
-          const d = new Date(days[i]); d.setHours(0, 0, 0, 0)
-          const diff = Math.round((today.getTime() - d.getTime()) / 86400000)
-          if (diff === i || (i === 0 && diff <= 1)) streak++; else break
-        }
-
         setStats({
           totalSessions: uniqueDays.size,
           totalVolume: Math.round(totalVolume),
           topLift: topLog ? `${topLog.block_name} · ${topLog.weight_lbs}lbs` : 'None yet',
-          streak,
+          streak: trained && weekStreak(trained, new Date()),
         })
       }
 
@@ -222,7 +215,8 @@ export default function Profile() {
             <div className="tile p-4">
               <Flame className="text-brand mb-2" size={16} />
               <p className="text-xs text-muted-foreground lowercase font-medium font-display">Streak</p>
-              <p className="font-light text-2xl mt-1 font-display">{stats.streak} <span className="text-xs text-muted-foreground">days</span></p>
+              <p className="font-light text-2xl mt-1 font-display">{stats.streak ?? '–'} <span className="text-xs text-muted-foreground">{stats.streak === 1 ? 'week' : 'weeks'}</span></p>
+              <p className="text-xs text-muted-foreground mt-0.5">{STREAK_MIN}+ workouts a week</p>
             </div>
             <div className="tile p-4">
               <Dumbbell className="text-muted-foreground mb-2" size={16} />

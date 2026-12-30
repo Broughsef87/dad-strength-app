@@ -20,7 +20,7 @@ import { patchCheckin, setMorning } from '../../lib/checkins'
 import { localDay, localMidnightIso } from '../../lib/today'
 import { readMonth, saveMonthOrder, type MonthData } from '../../lib/monthData'
 import {
-  addMonths, GOALS_CAP, GOAL_MAX, inOrder, mergeOrder, monthDays, monthOf, monthRows, readGoals, sameMonth, yesterdayBlocks, yesterdayHabits,
+  addMonths, GOALS_CAP, GOAL_MAX, inOrder, mergeOrder, monthDays, monthOf, monthRows, readGoals, sameMonth, yesterdayBlocks, yesterdayHabits, yesterdayRest,
   type Goal, type Month,
 } from '../../lib/month'
 
@@ -78,8 +78,10 @@ export default function MonthPage() {
   // On the 1st, yesterday is on last month's page.
   const showY = data !== null && sameMonth(month, monthOf(y))
   const yMorning = data && showY ? yesterdayBlocks(data.days, now) : null
+  const yRest = data && showY ? yesterdayRest(data, now) : null
   const yRows = data && showY && yMorning ? [
     ...yMorning.blocks.map((b, i) => ({ key: `block:${i}`, title: b.title, done: b.done, save: () => saveBlock(i, !b.done) })),
+    ...(yRest ? [{ key: 'rest', title: 'rest day, no training', done: yRest.rest, save: () => saveRest(yRest.day, !yRest.rest) }] : []),
     ...yesterdayHabits(data.stack, data.ticks, now).map(h => ({ key: h.practiceId, title: h.title, done: h.done, save: () => saveHabit(h.practiceId, !h.done) })),
   ] : []
 
@@ -114,6 +116,8 @@ export default function MonthPage() {
   // Each returns what to say when it did not land, or null when it did.
   const saveBlock = async (index: number, done: boolean): Promise<string | null> =>
     yMorning && await setMorning(yMorning.day, yMorning.plan, { [index]: done }) ? null : 'That block did not save. Tap it again.'
+  const saveRest = async (day: string, rest: boolean): Promise<string | null> =>
+    await patchCheckin('mind_state', day, [{ path: ['restDay'], value: rest }]) === 'landed' ? null : 'That did not save. Tap it again.'
   const saveHabit = async (practiceId: string, done: boolean): Promise<string | null> => {
     try {
       const r = await fetch('/api/practice/action', {

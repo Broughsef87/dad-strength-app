@@ -19,7 +19,7 @@ export const SWIPE: Record<Slot, string> = {
   night: 'text-category-pull bg-category-pull/10',
 }
 
-const WORD: Record<Mark, string> = { done: 'done', audible: 'audible', part: 'partly', open: 'not done', off: '' }
+const WORD: Record<Mark, string> = { done: 'done', audible: 'audible', part: 'partly', rest: 'rest day', open: 'not done', off: '' }
 
 export function MarkCell({ mark, today = false, fill = false }: { mark: Mark; today?: boolean; /** Fill the square of the grid, edge to edge. */ fill?: boolean }) {
   const box = mark === 'done' ? 'bg-brand text-brand-ink'
@@ -29,6 +29,7 @@ export function MarkCell({ mark, today = false, fill = false }: { mark: Mark; to
   return (
     <span aria-hidden data-mark={mark} className={`flex w-full items-center justify-center ${fill ? 'h-full' : 'aspect-square rounded-[3px]'} ${box}`}>
       {mark === 'open' && !today && <span className="h-[3px] w-[3px] rounded-full bg-current" />}
+      {mark === 'rest' && <span className="h-[2px] w-[45%] rounded-full bg-current" />}
       {(mark === 'done' || mark === 'audible' || mark === 'part') && (
         <svg viewBox="0 0 10 10" className="aspect-square w-[78%]" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round">
           <path d="M2 8.1 8 1.9" />
@@ -41,7 +42,7 @@ export function MarkCell({ mark, today = false, fill = false }: { mark: Mark; to
 
 function summary(row: MonthRow): string {
   const list = (m: Mark) => row.marks.map((x, i) => (x === m ? i + 1 : 0)).filter(Boolean).join(', ')
-  const parts = (['done', 'audible', 'part'] as const).map(m => [WORD[m], list(m)]).filter(([, d]) => d).map(([w, d]) => `${w} on ${d}`)
+  const parts = (['done', 'audible', 'part', 'rest'] as const).map(m => [WORD[m], list(m)]).filter(([, d]) => d).map(([w, d]) => `${w} on ${d}`)
   // The time of day is only a color on screen, so it is said here.
   return `${row.label}, ${SLOT_LABEL[row.slot]}: ${row.done} of ${row.of} days${parts.length ? `. ${parts.join('. ')}` : ''}`
 }

@@ -41,7 +41,7 @@ export function MonthCardView({ rows, month, now, link = false, add, onOrder }: 
       <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-2 mb-4">
         <p><span className="stat-num text-[44px]">{total}</span> <span className="text-[12px] text-muted-foreground">done this month</span></p>
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
-          {([['done', 'done'], ['part', 'partly'], ['audible', 'audible']] as const)
+          {([['done', 'done'], ['part', 'partly'], ['audible', 'audible'], ['rest', 'rest']] as const)
             .filter(([m]) => m === 'done' || rows.some(r => r.marks.includes(m)))
             .map(([m, w]) => <span key={m} className="inline-flex items-center gap-1.5"><span className="w-3"><MarkCell mark={m} /></span>{w}</span>)}
         </p>
