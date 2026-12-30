@@ -400,10 +400,14 @@ function RestTimer({ trigger, seconds }: { trigger: number; seconds: number }) {
   const [active, setActive] = useState(false)
   const endRef = useRef(0)
   const beeped = useRef(false)
+  // The done state hides itself after a moment. A new rest, or more time, cancels that.
+  const hide = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(hide.current), [])
 
   // Each set-log bumps `trigger` → (re)start the countdown.
   useEffect(() => {
     if (trigger === 0) return
+    clearTimeout(hide.current)
     // Mid-round of a superset: the next exercise is the rest.
     if (seconds === 0) { setActive(false); return }
     endRef.current = Date.now() + seconds * 1000
@@ -421,7 +425,7 @@ function RestTimer({ trigger, seconds }: { trigger: number; seconds: number }) {
         beeped.current = true
         restBeep()
         try { navigator.vibrate?.([120, 60, 120]) } catch { /* unsupported */ }
-        setTimeout(() => setActive(false), 2600)
+        hide.current = setTimeout(() => setActive(false), 2600)
       }
     }, 250)
     return () => clearInterval(t)
@@ -443,7 +447,7 @@ function RestTimer({ trigger, seconds }: { trigger: number; seconds: number }) {
           </div>
           <span className="stat-num text-2xl tabular-nums text-foreground">{String(mm).padStart(2, '0')}:{String(ss).padStart(2, '0')}</span>
           <div className="flex items-center gap-1.5 shrink-0">
-            <button onClick={() => { endRef.current += 30_000; setRemaining(r => r + 30); beeped.current = false }}
+            <button onClick={() => { clearTimeout(hide.current); endRef.current += 30_000; setRemaining(r => r + 30); beeped.current = false }}
               className="border border-border/70 text-[10px] font-semibold lowercase text-muted-foreground hover:text-foreground px-2 py-1.5 transition-colors">+0:30</button>
             <button onClick={() => setActive(false)}
               className="border border-brand/50 text-[10px] font-semibold lowercase text-brand hover:bg-brand/10 px-2 py-1.5 transition-colors">Skip</button>
@@ -2226,7 +2230,7 @@ export default function TrainingDayPage() {
                 <LiftCard item={item} index={i} initialLogs={logsFor(item)} onLog={sets => logLiftSets(item, sets)} onSwap={swapFor(item)} history={liftHistory[item.slot]?.filter(h => h.name === item.name)}
                   onSetComplete={entry => {
                     startRest(restAfterSet(plan.items, item, entry.setIndex + 1, (p, n) =>
-                      logsFor(p).some(l => l.set_number === n && l.completed === true)))
+                      setLog(p, logsFor(p), n)?.completed === true))
                     // A classic lift waits for its lights: a miss is not a PR.
                     if (!usesLights(item.slot, item.name, item.maxKey)) checkPR(item, entry)
                   }}

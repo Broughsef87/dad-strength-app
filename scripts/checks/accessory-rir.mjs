@@ -53,6 +53,8 @@ ok('round done the other way round: 60 seconds', restAfterSet(fri, dip, 1, (p, n
 ok('a set the partner does not have rests 60', restAfterSet(fri, dip, ham.sets + 1, () => false) === 60)
 ok('a main lift rests 120', restAfterSet(fri, main, 1, () => false) === 120)
 ok('a hidden partner leaves 120', restAfterSet(fri.filter((i) => i !== ham), dip, 1, () => false) === 120)
+const shortSat = pd.buildDay(5, 6, MAXES, {}, { timeConstrained: true }).items.find((i) => i.slot === 'sat_cable_row')
+ok('short Saturday: the cable row stands alone and keeps its form cue', shortSat && !shortSat.superset && shortSat.restSeconds == null && /stretch/.test(shortSat.note ?? ''))
 
 // Hybrid Dad: a hold and a carry have no reps to keep, so they stay on RPE.
 const hd = PROGRAMS['hybrid-dad']

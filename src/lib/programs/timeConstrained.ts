@@ -78,7 +78,11 @@ export function reduceForTime(plan: DayPlan): DayPlan {
     // dropped work loses the note; the link, if any, still has its partner.
     const rest = { ...item }
     delete rest.superset
-    delete rest.note
+    // An accessory pair that only shares a rest clock (restSeconds) keeps its
+    // note: it is a form cue, not the pairing (FOR-561).
+    const formCue = orphanedPair && !namesDropped && item.kind === 'lift' && item.restSeconds != null
+    if (!formCue) delete rest.note
+    if (orphanedPair && rest.kind === 'lift') delete rest.restSeconds
     return orphanedPair ? rest : { ...rest, ...(item.superset != null ? { superset: item.superset } : {}) }
   })
   // The intent is REWRITTEN from what was kept, never the full session's
