@@ -12,6 +12,7 @@ import { SLOTS, SLOT_LABEL, STATUSES, TOPICS, type PracticeItem, type ReadState,
 import { counts as sourceCounts, rootOf } from '../../lib/practice/merge'
 import { localDate } from '../../lib/practice/schedule'
 import { PRACTICE_DEFAULTS } from '../../lib/practice/config'
+import { stackCount } from '../../lib/practice/stack'
 
 const { stackCap: CAP, trialDays: TRIAL } = PRACTICE_DEFAULTS
 
@@ -105,7 +106,7 @@ export default function PracticePage() {
   const [notice, setNotice] = useState<{ id: string; text: string; danger?: boolean } | null>(null)
   const [swap, setSwap] = useState<{ itemId: string; slot: Slot; out: string | null; separate: boolean } | null>(null)
   // The server said an idea is already covered by a habit in the stack (FOR-420).
-  const [covered, setCovered] = useState<{ itemId: string; slot: Slot; swapOut?: string; text: string; into: { id: string; title: string } | null } | null>(null)
+  const [covered, setCovered] = useState<{ itemId: string; slot: Slot; swapOut?: string; over: boolean; text: string; into: { id: string; title: string } | null } | null>(null)
   const [constraints, setConstraints] = useState<string[]>([])
   const [settling, setSettling] = useState(false)
   const [notes, setNotes] = useState<Record<string, string>>({})
@@ -191,7 +192,7 @@ export default function PracticePage() {
     if (r.data.code === 'covered' && body.action === 'try') {
       const c = (r.data.covers as { title: string; itemId: string | null }[] | undefined)?.[0]
       setSwap(null)
-      setCovered({ itemId: String(body.id), slot: body.slot as Slot, swapOut: body.swapOut as string | undefined, text: String(r.data.message), into: c?.itemId ? { id: c.itemId, title: c.title } : null })
+      setCovered({ itemId: String(body.id), slot: body.slot as Slot, swapOut: body.swapOut as string | undefined, over: body.over === true, text: String(r.data.message), into: c?.itemId ? { id: c.itemId, title: c.title } : null })
       return false
     }
     setNotice({ id: key, text: String(r.data.message ?? r.data.error ?? 'Saved.'), danger: !r.ok })
@@ -239,9 +240,9 @@ export default function PracticePage() {
     return l.kind === 'contradicts' && !l.dad_resolution && a !== b && inPlay(a) && inPlay(b)
   })
   const answered = (id: string) => links.filter(l => l.kind === 'contradicts' && l.dad_resolution && (l.item_id === id || l.other_item_id === id) && otherOf(l, id))
-  const tryLabel = `Try for ${TRIAL} days · ${stack.length} of ${CAP}`
-  const startTry = async (key: string, id: string, slot: Slot, swapOut?: string, separate = false) => {
-    if (await act(key, { action: 'try', id, slot, ...(swapOut ? { swapOut } : {}), ...(separate ? { separate } : {}) })) {
+  const tryLabel = `Try for ${TRIAL} days · ${stackCount(stack.length, CAP)}`
+  const startTry = async (key: string, id: string, slot: Slot, swapOut?: string, separate = false, over = false) => {
+    if (await act(key, { action: 'try', id, slot, ...(swapOut ? { swapOut } : {}), ...(separate ? { separate } : {}), ...(over ? { over } : {}) })) {
       setToast({ text: `In your stack. We'll ask on day ${TRIAL} whether to keep it.` })
     }
   }
@@ -290,14 +291,14 @@ export default function PracticePage() {
                 </section>
               )}
 
-              {/* The stack: at most 5 (FOR-420). */}
+              {/* The stack: full at 5 (FOR-420), past it only when he chose to (FOR-569). */}
               <section className="tile p-5" aria-label="habit stack">
                 <div className="flex items-baseline justify-between">
                   <p className="eyebrow-mono">your stack</p>
-                  <p className="data-mono"><b>{stack.length}</b> of {CAP}</p>
+                  <p className="data-mono"><b>{stack.length}</b> {stack.length > CAP ? 'habits' : <>of {CAP}</>}</p>
                 </div>
-                <div className="led-bar mt-3" role="img" aria-label={`${stack.length} of ${CAP} habits`}>
-                  {Array.from({ length: CAP }, (_, n) => n).map(n => <span key={n} className={`led-cell${n < stack.length ? ' lit' : ''}`} />)}
+                <div className="led-bar mt-3" role="img" aria-label={`${stackCount(stack.length, CAP)}${stack.length > CAP ? '' : ' habits'}`}>
+                  {Array.from({ length: Math.max(CAP, stack.length) }, (_, n) => n).map(n => <span key={n} className={`led-cell${n < stack.length ? ' lit' : ''}`} />)}
                 </div>
                 <NextLink href="/month" className="mt-2 min-h-12 inline-flex items-center text-sm lowercase text-foreground">see the month ›</NextLink>
                 {stack.length === 0 && <p className="text-sm text-muted-foreground mt-2">Empty. Add a habit, or pick a new idea below and press try.</p>}
@@ -495,7 +496,7 @@ export default function PracticePage() {
                       <div className="flex items-center gap-2 mt-3">
                         {canTry && picking !== i.id && (
                           <button type="button" className="pill-volt flex-1 min-h-12 text-sm" disabled={busy !== null}
-                            aria-label={`Try for ${TRIAL} days. ${stack.length} of ${CAP} habits in your stack.`}
+                            aria-label={`Try for ${TRIAL} days. ${stackCount(stack.length, CAP)}${stack.length > CAP ? '' : ' habits'} in your stack.`}
                             onClick={() => { setSwap(null); setMenuFor(null); setPicking(i.id) }}>{tryLabel}</button>
                         )}
                         {i.status === 'trying' && (
@@ -567,7 +568,7 @@ export default function PracticePage() {
                           <p className="text-[12px] text-muted-foreground mt-2">
                             {stack.length < CAP
                               ? `Your stack has room: ${stack.length} of ${CAP} in use.`
-                              : `Your stack is full (${CAP} of ${CAP}). You'll see which habit comes out before anything changes.`}
+                              : `${stack.length > CAP ? `You have ${stackCount(stack.length, CAP)}.` : `Your stack is full (${stackCount(stack.length, CAP)}).`} Next you choose: swap one out, or add this without swapping.`}
                           </p>
                           <button type="button" className="pill-quiet text-xs px-4 min-h-12 mt-2" onClick={() => setPicking(null)}>Cancel</button>
                         </div>
@@ -576,9 +577,11 @@ export default function PracticePage() {
                         <div className="row-recessed p-3 mt-3" data-check="swap-prompt">
                           <SwapPicker stack={stack.map(h => ({ practiceId: h.practice_id, title: h.practice_practices?.title ?? 'habit' }))}
                             out={swap.out} disabled={busy !== null} onPick={out => setSwap({ ...swap, out })} />
-                          <div className="flex gap-2 mt-2">
+                          <div className="flex flex-wrap gap-2 mt-2">
                             <button type="button" className="pill-volt text-xs px-4 min-h-12 disabled:saturate-[.15]" disabled={busy !== null || !swap.out}
                               onClick={() => startTry(key, i.id, swap.slot, swap.out ?? undefined, swap.separate)}>Swap them</button>
+                            <button type="button" className="pill-quiet text-xs px-4 min-h-12" disabled={busy !== null}
+                              onClick={() => startTry(key, i.id, swap.slot, undefined, swap.separate, true)}>Add without swapping</button>
                             <button type="button" className="pill-quiet text-xs px-4 min-h-12" onClick={() => { setSwap(null); setPicking(null) }}>Not now</button>
                           </div>
                         </div>
@@ -592,7 +595,7 @@ export default function PracticePage() {
                                 onClick={() => act(key, { action: 'status', id: i.id, to: 'merged', into: covered.into!.id })}>Combine them</button>
                             )}
                             <button type="button" className="pill-quiet text-xs px-4 min-h-12" disabled={busy !== null}
-                              onClick={() => startTry(key, i.id, covered.slot, covered.swapOut, true)}>They&apos;re different, add it</button>
+                              onClick={() => startTry(key, i.id, covered.slot, covered.swapOut, true, covered.over)}>They&apos;re different, add it</button>
                             <button type="button" className="pill-quiet text-xs px-4 min-h-12" onClick={() => { setCovered(null); setPicking(null) }}>Not now</button>
                           </div>
                         </div>

@@ -224,6 +224,10 @@
     {
       "file": "20270102_month_order.sql",
       "reason": "not a Fuel migration: one new table holding the order of the month tracker's lines (FOR-544), proved in scripts/proofs/month-order.sql"
+    },
+    {
+      "file": "20270103_practice_over_cap.sql",
+      "reason": "not a Fuel migration: one column on practice_stack and its cap trigger's function (FOR-569), proved in scripts/proofs/practice-over-cap.sql"
     }
   ]
 }

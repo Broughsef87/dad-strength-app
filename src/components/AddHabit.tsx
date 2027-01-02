@@ -31,6 +31,8 @@ export default function AddHabit({ stack, onAdded }: Props) {
   /** The server said the stack is full, and which habit comes out. */
   const [full, setFull] = useState(false)
   const [out, setOut] = useState<string | null>(null)
+  /** He chose to add it to a full stack without taking one out (FOR-569). */
+  const [over, setOver] = useState(false)
   /** The server said this looks like one he has. Null until it asks; `separate` once he says it is not. */
   const [covered, setCovered] = useState<string | null>(null)
   const [separate, setSeparate] = useState(false)
@@ -40,17 +42,18 @@ export default function AddHabit({ stack, onAdded }: Props) {
   const [added, setAdded] = useState<string | null>(null)
 
   // The clock is read when he opens the form, not when the page last drew.
-  const start = () => { setTitle(''); setHowLong(''); setSlot(nowSlot(new Date().getHours())); setFull(false); setOut(null); setCovered(null); setSeparate(false); setError(null); setAdded(null); setOpen(true) }
+  const start = () => { setTitle(''); setHowLong(''); setSlot(nowSlot(new Date().getHours())); setFull(false); setOut(null); setOver(false); setCovered(null); setSeparate(false); setError(null); setAdded(null); setOpen(true) }
 
-  const save = async (different = separate) => {
+  const save = async (different = separate, without = over) => {
     if (inFlight.current || !title.trim()) return
     inFlight.current = true
+    setOver(without)
     setSaving(true)
     setError(null)
     try {
       const r = await fetch('/api/practice/action', {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ action: 'add_habit', title, slot, ...(howLong.trim() ? { howLong } : {}), ...(out ? { swapOut: out } : {}), ...(different ? { separate: true } : {}) }),
+        body: JSON.stringify({ action: 'add_habit', title, slot, ...(howLong.trim() ? { howLong } : {}), ...(without ? { over: true } : out ? { swapOut: out } : {}), ...(different ? { separate: true } : {}) }),
       })
       const d = await r.json().catch(() => ({}))
       if (r.ok) {
@@ -89,7 +92,7 @@ export default function AddHabit({ stack, onAdded }: Props) {
   const chip = (on: boolean) => `pill text-xs px-4 min-h-12 ${on ? 'bg-brand text-brand-ink' : 'pill-quiet'}`
   return (
     <form data-check="add-habit" aria-label="add a habit" className="row-recessed p-3 mt-2 space-y-3"
-      onSubmit={e => { e.preventDefault(); void save() }}>
+      onSubmit={e => { e.preventDefault(); void save(separate, false) }}>
       <div>
         <label htmlFor={`${id}-what`} className="eyebrow-mono-sm eyebrow-mono">habit</label>
         <input id={`${id}-what`} type="text" autoFocus value={title} maxLength={120} readOnly={saving}
@@ -119,11 +122,12 @@ export default function AddHabit({ stack, onAdded }: Props) {
           </div>
         </div>
       ) : (
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button type="submit" disabled={saving || !title.trim() || (full && !out)} className="pill-volt flex-1 min-h-12 text-sm disabled:saturate-[.15]">
             {saving ? 'saving…' : full ? 'swap and add' : `add for ${TRIAL} days`}
           </button>
           <button type="button" disabled={saving} onClick={() => setOpen(false)} className="pill-quiet px-4 min-h-12 text-sm">cancel</button>
+          {full && <button type="button" disabled={saving || !title.trim()} onClick={() => void save(separate, true)} className="pill-quiet basis-full min-h-12 text-sm">add without swapping</button>}
         </div>
       )}
     </form>

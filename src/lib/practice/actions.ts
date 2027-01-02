@@ -1,6 +1,6 @@
 // The dad's own actions on his library and stack (FOR-418, FOR-420). Every
 // change goes through the plain-code rules (canTransition, tryAdd); the route
-// only authenticates. The database still refuses a 6th habit whatever calls it.
+// only authenticates. The database still refuses a 6th habit he did not choose to add.
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { config, type PracticeConfig } from './config'
 import { canTransition } from './status'
@@ -172,7 +172,7 @@ const askCovered = (covers: Cover[]): ActionResult => ({
 const ruledOut = (raw: string): ActionResult => refused(`Not added: "${constraintLabel(raw)}" is on your "doesn't work for me" list.`)
 
 const askSwap = (out: StackHabit | undefined, cfg: PracticeConfig): ActionResult => ({
-  ok: false, code: 'swap_required', message: `Your stack holds ${cfg.stackCap}. Take one out to add this.`,
+  ok: false, code: 'swap_required', message: `Your stack is full at ${cfg.stackCap}. Swap one out, or add this without swapping.`,
   ...(out ? { suggestOut: { practiceId: out.practiceId, title: out.title } } : {}),
 })
 
@@ -187,7 +187,7 @@ const oneLine = (s: string) => s.trim().replace(/\s+/g, ' ')
  * its history on the month page carries on.
  */
 export async function addHabit(
-  db: SupabaseClient, userId: string, typed: string, slot: Slot, howLong?: string, swapOut?: string, cfgOver: Partial<PracticeConfig> = {}, separate = false,
+  db: SupabaseClient, userId: string, typed: string, slot: Slot, howLong?: string, swapOut?: string, cfgOver: Partial<PracticeConfig> = {}, separate = false, over = false,
 ): Promise<ActionResult> {
   const cfg = config(cfgOver)
   if (!SLOTS.includes(slot)) return refused('Pick a time of day.')
@@ -209,11 +209,11 @@ export async function addHabit(
   const found = await findSource()
   if (found.error) return dbFail
   const known = (found.data as { id: string } | null)?.id
-  const covers = separate ? [] : coveredBy(facts, facts.library.find(i => i.sourceId === known)?.id ?? null, title, leavingOf(stack, swapOut, cfg))
+  const covers = separate ? [] : coveredBy(facts, facts.library.find(i => i.sourceId === known)?.id ?? null, title, leavingOf(stack, over ? undefined : swapOut, cfg))
   if (covers.length) return askCovered(covers)
   const no = hitConstraint(facts.constraints, title, slot)
   if (no) return ruledOut(no)
-  if (stack.length >= cfg.stackCap && !stack.some(h => h.practiceId === swapOut)) return askSwap(swappable(stack, new Date(), cfg)[0], cfg)
+  if (!over && stack.length >= cfg.stackCap && !stack.some(h => h.practiceId === swapOut)) return askSwap(swappable(stack, new Date(), cfg)[0], cfg)
 
   let sourceId = known
   if (!sourceId) {
@@ -242,13 +242,13 @@ export async function addHabit(
   // What he typed this time is what the habit says now. tryItem writes it with
   // the status, once the habit is in the stack: another tab that loses that race
   // changes nothing, and a write that fails is not passed over on the next try.
-  return tryItem(db, userId, item.id, slot, swapOut, cfgOver, separate, { title, how_long })
+  return tryItem(db, userId, item.id, slot, swapOut, cfgOver, separate, { title, how_long }, over)
 }
 
-/** Put an inbox item's practice in the stack, swapping one out when the stack is full and the dad chose which. */
+/** Put an inbox item's practice in the stack. When it is full: swapping out the one the dad chose, or past the cap when he chose that (`over`, FOR-569). */
 export async function tryItem(
   db: SupabaseClient, userId: string, id: string, slot: Slot, swapOut?: string, cfgOver: Partial<PracticeConfig> = {}, separate = false,
-  typed?: { title: string; how_long: string | null },
+  typed?: { title: string; how_long: string | null }, over = false,
 ): Promise<ActionResult> {
   const cfg = config(cfgOver)
   if (!SLOTS.includes(slot)) return refused('Pick a time of day.')
@@ -268,7 +268,7 @@ export async function tryItem(
   const facts = await loadFacts(db)
   if (!facts) return dbFail
   const { rows: stackRows, stack, links } = facts
-  const leaving = leavingOf(stack, swapOut, cfg)
+  const leaving = leavingOf(stack, over ? undefined : swapOut, cfg)
   const covers = coveredBy(facts, id, item.practice_what, leaving)
 
   // Does it contradict a habit he kept, and did he not choose this one? (spec 4.4, 5.2)
@@ -281,7 +281,7 @@ export async function tryItem(
   const decision = tryAdd(stack, {
     practiceId: practiceId ?? `new:${id}`, title, slot, sources: counts(id, facts.library).sources, dadAsked: true, fitsWindow: true,
     contradictsKept, coveredBy: separate ? null : covers[0]?.practiceId ?? null, minutes: minutesOf(item.practice_how_long), hitsConstraint: no !== null,
-  }, cfg)
+  }, cfg, new Date(), over)
 
   if (decision.kind === 'merge') return askCovered(covers)
   if (decision.kind === 'refused') return no ? ruledOut(no) : refused(`Not added: ${decision.reason}.`)
@@ -319,14 +319,17 @@ export async function tryItem(
     const r = await removeHabit(db, userId, swapped.practiceId, false, 'swap_out')
     if (!r.ok) return r
   }
+  // Past the cap already, a swap still lands past it. The database takes a 6th
+  // only from a row that says so.
+  const past = over || stack.length - (swapped ? 1 : 0) >= cfg.stackCap ? { over_cap: true } : {}
   const putBack = async () => {
     if (!swapped) return
-    await db.from('practice_stack').update({ removed_at: null }).eq('id', swapped.stackId)
+    await db.from('practice_stack').update({ removed_at: null, ...past }).eq('id', swapped.stackId)
     await db.from('practice_practices').update({ status: swapped.practiceStatus }).eq('id', swapped.practiceId)
     if (swapped.itemId && swapped.itemStatus) await db.from('practice_items').update({ status: swapped.itemStatus }).eq('id', swapped.itemId)
   }
 
-  const add = await db.from('practice_stack').insert({ user_id: userId, practice_id: practiceId, slot, position: stack.length }).select('id').single()
+  const add = await db.from('practice_stack').insert({ user_id: userId, practice_id: practiceId, slot, position: stack.length, ...past }).select('id').single()
   if (add.error) {
     await putBack()
     return add.error.code === '23514' ? refused(`Your stack already holds ${cfg.stackCap}.`)
@@ -367,7 +370,11 @@ export async function removeHabit(
 ): Promise<ActionResult> {
   const { data: row } = await db.from('practice_stack').select('id').eq('practice_id', practiceId).is('removed_at', null).maybeSingle()
   if (!row) return { ok: false, code: 'not_found', message: 'That habit isn\'t in your stack.' }
-  if (!changed(await db.from('practice_stack').update({ removed_at: new Date().toISOString() }).eq('id', (row as { id: string }).id).select('id'))) return dbFail
+  // Only one of two requests can take it out: the second finds it already gone,
+  // so two swaps of the same habit cannot both put a new one in.
+  const out = await db.from('practice_stack').update({ removed_at: new Date().toISOString() }).eq('id', (row as { id: string }).id).is('removed_at', null).select('id')
+  if (out.error) return dbFail
+  if (!out.data?.length) return { ok: false, code: 'not_found', message: 'That habit isn\'t in your stack.' }
   const next = statusAfterRemoval(drop)
   if ((await db.from('practice_practices').update({ status: drop ? 'dropped' : 'candidate' }).eq('id', practiceId)).error) return dbFail
   const { data: p } = await db.from('practice_practices').select('primary_item_id').eq('id', practiceId).maybeSingle()

@@ -31,7 +31,7 @@ function fakeDb(state, fail = {}) {
       if (op === 'insert') {
         const r = { id: `${t}-${++seq}`, status: t === 'practice_items' ? 'inbox' : 'candidate', merged_into: null, core_ideas: [], added_at: new Date(seq * 1000).toISOString(), removed_at: null, ...payload }
         if (UNIQUE[t] && rows.some(x => UNIQUE[t](x, r))) return { data: null, error: { code: '23505' } }
-        if (t === 'practice_stack' && rows.filter(x => !x.removed_at).length >= 5) return { data: null, error: { code: '23514' } }
+        if (t === 'practice_stack' && rows.filter(x => !x.removed_at).length >= 5 && !(Array.isArray(payload) ? payload : [payload]).every(x => x.over_cap)) return { data: null, error: { code: '23514' } }
         rows.push(r)
         return { data: one ? r : [r], error: null }
       }
@@ -81,6 +81,8 @@ const pid = (s, title) => s.practice_practices.find(p => p.title === title)?.id
   const c = pid(s, 'c')
   const r = await addHabit(db, UID, 'f', 'evening', undefined, c)
   ok('swap: the one he chose leaves for his ideas, the new one is in, still five', r.ok && live(s).length === 5 && !live(s).some(x => x.practice_id === c) && s.practice_items.find(i => i.title === 'c').status === 'inbox')
+  const over = await addHabit(db, UID, 'past five', 'night', undefined, undefined, {}, false, true)
+  ok('over: he can add it without swapping, and all six are in (FOR-569)', over.ok && live(s).length === 6 && live(s).some(x => x.over_cap && x.slot === 'night'))
 }
 {
   const s = fresh(), db = fakeDb(s)
@@ -132,6 +134,7 @@ ok('the action route runs addHabit, behind the pro gate', /b\.action === 'add_ha
 ok('the form posts there with a slot and his swap choice, and never writes a table itself', /action: 'add_habit', title, slot/.test(form) && /swapOut: out/.test(form) && !/supabase/.test(form))
 ok('the form is on the Today card for pro, and on /practice', /\{isPro && <AddHabit /.test(read('components/TodayCard.tsx')) && /<AddHabit /.test(read('app/practice/page.tsx')))
 
+ok('a full stack offers adding without swapping beside the swap, and only that button sends it', /full && <button type="button"[^>]*onClick=\{\(\) => void save\(separate, true\)\}[^>]*>add without swapping</.test(form) && /void save\(separate, false\)/.test(form) && /without \? \{ over: true \} : out/.test(form))
 ok('a full stack always re-reads the list he picks from', /setOut\(pick\)\n[^\n]*\n\s*await onAdded\(\)/.test(form))
 ok('the form reads the clock when it opens', /const start = [^\n]*setSlot\(nowSlot\(new Date\(\)\.getHours\(\)\)\)/.test(form))
 console.log(`add-habit: ${checks - fails}/${checks} checks passed`)
