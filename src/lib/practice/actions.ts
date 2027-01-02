@@ -370,7 +370,11 @@ export async function removeHabit(
 ): Promise<ActionResult> {
   const { data: row } = await db.from('practice_stack').select('id').eq('practice_id', practiceId).is('removed_at', null).maybeSingle()
   if (!row) return { ok: false, code: 'not_found', message: 'That habit isn\'t in your stack.' }
-  if (!changed(await db.from('practice_stack').update({ removed_at: new Date().toISOString() }).eq('id', (row as { id: string }).id).select('id'))) return dbFail
+  // Only one of two requests can take it out: the second finds it already gone,
+  // so two swaps of the same habit cannot both put a new one in.
+  const out = await db.from('practice_stack').update({ removed_at: new Date().toISOString() }).eq('id', (row as { id: string }).id).is('removed_at', null).select('id')
+  if (out.error) return dbFail
+  if (!out.data?.length) return { ok: false, code: 'not_found', message: 'That habit isn\'t in your stack.' }
   const next = statusAfterRemoval(drop)
   if ((await db.from('practice_practices').update({ status: drop ? 'dropped' : 'candidate' }).eq('id', practiceId)).error) return dbFail
   const { data: p } = await db.from('practice_practices').select('primary_item_id').eq('id', practiceId).maybeSingle()

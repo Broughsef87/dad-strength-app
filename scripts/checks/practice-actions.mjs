@@ -150,6 +150,16 @@ ok('minutes: "5 min" is 5, unclear or empty is 0', minutesOf('5 min') === 5 && m
   ok('over: a swap at six works and stays at six', swap.ok && live(s).length === 6 && !live(s).some(r => r.practice_id === outId))
 }
 
+{ // Two swaps of the same habit at once, past the cap: one wins, the stack does not grow.
+  const s = library(7), db = fakeDb(s)
+  for (const id of ['i1', 'i2', 'i3', 'i4', 'i5']) await tryItem(db, UID, id, 'morning')
+  s.practice_stack.push({ id: 'six', user_id: UID, practice_id: 'p-six', slot: 'night', over_cap: true, added_at: new Date(0).toISOString(), removed_at: null })
+  s.practice_practices.push({ id: 'p-six', user_id: UID, title: 'Six', what: 'whittle', status: 'kept', primary_item_id: null })
+  const outId = practiceOf(s, 'i2').id
+  const both = await Promise.all(['i6', 'i7'].map(id => tryItem(db, UID, id, 'evening', outId)))
+  ok('swap race: two swaps of one habit at six, one goes through and it stays six', both.filter(r => r.ok).length === 1 && live(s).length === 6)
+}
+
 { // A habit he kept blocks one that contradicts it.
   const s = library(3), db = fakeDb(s)
   await tryItem(db, UID, 'i1', 'morning')
