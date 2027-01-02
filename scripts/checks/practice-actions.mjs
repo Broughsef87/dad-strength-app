@@ -28,7 +28,7 @@ function fakeDb(state, { capTrigger = true } = {}) {
         if (op === 'insert') {
           const list = (Array.isArray(payload) ? payload : [payload]).map(r => ({ id: `${table.slice(9, 13)}-${++seq}`, added_at: new Date(seq * 1000).toISOString(), removed_at: null, ...r }))
           if (table === 'practice_stack' && faults.stackInsert) { const code = faults.stackInsert; faults.stackInsert = null; return { data: null, error: { code, message: 'injected' } } }
-          if (capTrigger && table === 'practice_stack' && rows.filter(o => o.user_id === UID && !o.removed_at).length + list.length > 5)
+          if (capTrigger && table === 'practice_stack' && rows.filter(o => o.user_id === UID && !o.removed_at).length + list.length > 5 && !list.every(r => r.over_cap))
             return { data: null, error: { code: '23514', message: 'stack cap' } }
           if (table === 'practice_practices' && list.some(r => r.primary_item_id && rows.some(o => o.primary_item_id === r.primary_item_id)))
             return { data: null, error: { code: '23505', message: 'one practice per item' } }
@@ -130,6 +130,24 @@ ok('minutes: "5 min" is 5, unclear or empty is 0', minutesOf('5 min') === 5 && m
   const staleDb = { from(t) { const q = db.from(t); if (t !== 'practice_stack') return q; const sel = q.select.bind(q); q.select = (c) => { const r = sel(c); return c && c.includes('practice_practices(') ? { is: async () => ({ data: [], error: null }) } : r }; return q } }
   const r = await tryItem(staleDb, UID, 'i6', 'evening')
   ok('cap: the database refuses a 6th habit the code missed (23514 → refused)', !r.ok && r.code === 'refused' && live(s).length === 5 && item(s, 'i6').status === 'inbox')
+}
+
+{ // FOR-569: he chooses to add past the cap without taking one out.
+  const s = library(7), db = fakeDb(s)
+  for (const id of ['i1', 'i2', 'i3', 'i4', 'i5']) await tryItem(db, UID, id, 'morning')
+  ok('over: rows inside the cap never carry the over_cap mark', live(s).every(r => !r.over_cap))
+  const add = (id, out, over) => tryItem(db, UID, id, 'evening', out, {}, false, undefined, over)
+  const six = await add('i6', practiceOf(s, 'i2').id, true)
+  ok('over: a 6th goes in and nothing comes out, even if a swap was named too', six.ok && live(s).length === 6 && live(s).some(r => r.practice_id === practiceOf(s, 'i2').id) && !s.practice_stack_events.some(e => e.kind === 'swap_out'))
+  ok('over: the new row says he chose it', live(s).find(r => r.practice_id === practiceOf(s, 'i6').id).over_cap === true && item(s, 'i6').status === 'trying')
+  const ask = await add('i7')
+  ok('over: past the cap the next one still asks', !ask.ok && ask.code === 'swap_required' && live(s).length === 6)
+  const outId = practiceOf(s, 'i2').id
+  faults.stackInsert = '57014'
+  const failed = await add('i7', outId)
+  ok('over: a failed swap at six puts the old one back in a way the database takes', !failed.ok && live(s).length === 6 && live(s).find(r => r.practice_id === outId)?.over_cap === true)
+  const swap = await add('i7', outId)
+  ok('over: a swap at six works and stays at six', swap.ok && live(s).length === 6 && !live(s).some(r => r.practice_id === outId))
 }
 
 { // A habit he kept blocks one that contradicts it.

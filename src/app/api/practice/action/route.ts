@@ -15,9 +15,10 @@ export const dynamic = 'force-dynamic'
 // this route only authenticates and validates the shape.
 const Body = z.discriminatedUnion('action', [
   z.object({ action: z.literal('status'), id: z.string().uuid(), to: z.enum(STATUSES), into: z.string().uuid().optional() }),
-  z.object({ action: z.literal('try'), id: z.string().uuid(), slot: z.enum(SLOTS), swapOut: z.string().uuid().optional(), separate: z.boolean().optional() }),
+  // FOR-569: `over` is his choice to add to a full stack without taking one out.
+  z.object({ action: z.literal('try'), id: z.string().uuid(), slot: z.enum(SLOTS), swapOut: z.string().uuid().optional(), separate: z.boolean().optional(), over: z.boolean().optional() }),
   // FOR-532: a habit he typed. Filed, then put in the stack by the same rules as try.
-  z.object({ action: z.literal('add_habit'), title: z.string().min(1).max(HABIT_MAX * 2), slot: z.enum(SLOTS), howLong: z.string().max(40).optional(), swapOut: z.string().uuid().optional(), separate: z.boolean().optional() }),
+  z.object({ action: z.literal('add_habit'), title: z.string().min(1).max(HABIT_MAX * 2), slot: z.enum(SLOTS), howLong: z.string().max(40).optional(), swapOut: z.string().uuid().optional(), separate: z.boolean().optional(), over: z.boolean().optional() }),
   z.object({ action: z.literal('remove'), practiceId: z.string().uuid(), drop: z.boolean() }),
   z.object({ action: z.literal('keep_both'), id: z.string().uuid(), other: z.string().uuid() }),
   // FOR-419: which of two ideas that disagree he keeps, or both with a note.
@@ -45,8 +46,8 @@ export async function POST(request: Request) {
 
   const b = parsed.data
   const result = b.action === 'status' ? await setItemStatus(supabase, user.id, b.id, b.to, b.into)
-    : b.action === 'try' ? await tryItem(supabase, user.id, b.id, b.slot, b.swapOut, {}, b.separate)
-    : b.action === 'add_habit' ? await addHabit(supabase, user.id, b.title, b.slot, b.howLong, b.swapOut, {}, b.separate)
+    : b.action === 'try' ? await tryItem(supabase, user.id, b.id, b.slot, b.swapOut, {}, b.separate, undefined, b.over)
+    : b.action === 'add_habit' ? await addHabit(supabase, user.id, b.title, b.slot, b.howLong, b.swapOut, {}, b.separate, b.over)
     : b.action === 'remove' ? await removeHabit(supabase, user.id, b.practiceId, b.drop)
     : b.action === 'keep_both' ? await keepBoth(supabase, b.id, b.other)
     : b.action === 'contradiction' ? await answerContradiction(supabase, b.id, b.other, b.keep, b.note)

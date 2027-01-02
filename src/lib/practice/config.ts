@@ -3,7 +3,7 @@
 // Every rule reads them from here; none is written down a second time.
 
 export const PRACTICE_DEFAULTS = {
-  /** Habits in the stack. The database also refuses a 6th (practice_stack_cap). */
+  /** Habits that fill the stack. A 6th needs a swap, or his choice to add it anyway; the database holds that too (practice_stack_cap). */
   stackCap: 5,
   /** Days a habit stays "trying" before the review may propose kept or dropped. */
   trialDays: 7,
